@@ -71,6 +71,7 @@ object BackupConfig {
     private const val coverConfigKey = "coverConfig"
     private const val localBookKey = "localBook"
     private const val mangaKey = "mangaConfig"
+    private const val mainNavigationKey = "mainNavigation"
 
     //数据库忽略key
     private const val dbKeyBookmark = "bookmark"
@@ -151,7 +152,8 @@ object BackupConfig {
         PreferKey.showRss,
         PreferKey.threadCount,
         localBookKey,
-        mangaKey
+        mangaKey,
+        mainNavigationKey
     )
 
     //配置忽略标题
@@ -164,7 +166,8 @@ object BackupConfig {
         appCtx.getString(R.string.show_rss),
         appCtx.getString(R.string.thread_count),
         appCtx.getString(R.string.local_book),
-        appCtx.getString(R.string.manga_config)
+        appCtx.getString(R.string.manga_config),
+        appCtx.getString(R.string.main_navigation_settings),
     )
 
     //备份忽略key
@@ -177,7 +180,8 @@ object BackupConfig {
         PreferKey.showRss,
         PreferKey.threadCount,
         localBookKey,
-        mangaKey
+        mangaKey,
+        mainNavigationKey
     )
 
     //备份忽略标题
@@ -190,9 +194,31 @@ object BackupConfig {
         appCtx.getString(R.string.show_rss),
         appCtx.getString(R.string.thread_count),
         appCtx.getString(R.string.local_book),
-        appCtx.getString(R.string.manga_config)
+        appCtx.getString(R.string.manga_config),
+        appCtx.getString(R.string.main_navigation_settings),
     )
 
+    // 主界面导航配置：与 AppShellSettings.toPrefMap 保持一致。
+    private val mainNavigationPrefKeys = arrayOf(
+        PreferKey.showHome,
+        PreferKey.showDiscovery,
+        PreferKey.showRss,
+        PreferKey.showBottomView,
+        PreferKey.defaultHomePage,
+        PreferKey.mainNavigationOrder,
+        PreferKey.navExtended,
+        PreferKey.labelVisibilityMode,
+        PreferKey.navIconHome,
+        PreferKey.navIconBookshelf,
+        PreferKey.navIconExplore,
+        PreferKey.navIconRss,
+        PreferKey.navIconMy,
+        PreferKey.navIconHomeSelected,
+        PreferKey.navIconBookshelfSelected,
+        PreferKey.navIconExploreSelected,
+        PreferKey.navIconRssSelected,
+        PreferKey.navIconMySelected,
+    )
     //阅读配置
     private val readPrefKeys = arrayOf(
         PreferKey.readStyleSelect,
@@ -212,6 +238,63 @@ object BackupConfig {
         PreferKey.clickActionBL,
         PreferKey.clickActionBC,
         PreferKey.clickActionBR,
+        // 阅读界面与操作：必须与 ReadSettings.toGatewayPrefMap 保持完整覆盖。
+        PreferKey.screenOrientation,
+        PreferKey.keepLight,
+        PreferKey.paddingDisplayCutouts,
+        PreferKey.menuAlpha,
+        PreferKey.readBodyToLh,
+        PreferKey.defaultSourceChangeAll,
+        PreferKey.textFullJustify,
+        PreferKey.textBottomJustify,
+        PreferKey.adaptSpecialStyle,
+        PreferKey.useZhLayout,
+        PreferKey.brightness,
+        PreferKey.brightnessAuto,
+        PreferKey.useUnderline,
+        PreferKey.readSliderMode,
+        PreferKey.doublePageHorizontal,
+        PreferKey.progressBarBehavior,
+        PreferKey.mouseWheelPage,
+        PreferKey.volumeKeyPage,
+        PreferKey.volumeKeyPageOnPlay,
+        PreferKey.keyPageOnLongPress,
+        PreferKey.swipeToAddBookmark,
+        PreferKey.bookmarkBadgeImage,
+        PreferKey.bookmarkBadgeSize,
+        PreferKey.pageTouchSlop,
+        PreferKey.sliderVibrator,
+        PreferKey.useNewTocSheet,
+        PreferKey.maxLengthWithNoToc,
+        PreferKey.selectVibrator,
+        PreferKey.autoChangeSource,
+        PreferKey.autoSuggestDayNight,
+        PreferKey.readingAnchorEnabled,
+        PreferKey.readAloudDetachReminderEnabled,
+        PreferKey.selectText,
+        PreferKey.noAnimScrollPage,
+        PreferKey.clickImgWay,
+        PreferKey.optimizeRender,
+        PreferKey.disableReturnKey,
+        PreferKey.expandTextMenu,
+        PreferKey.showSelectMenuIcon,
+        PreferKey.textSelectMenuConfig,
+        PreferKey.lastMarkingStyle,
+        PreferKey.showReadTitleAddition,
+        PreferKey.systemTypefaces,
+        PreferKey.preDownloadNum,
+        PreferKey.preDownloadNumPrev,
+        PreferKey.prevKeys,
+        PreferKey.nextKeys,
+        PreferKey.tocUiUseReplace,
+        PreferKey.tocCountWords,
+        PreferKey.readUrlOpenInBrowser,
+        PreferKey.fontFolder,
+        PreferKey.themeGridColumns,
+        PreferKey.paragraphBubblePackage,
+        PreferKey.forceSoftwareParagraphBubble,
+        PreferKey.paragraphCommentHeightPercent,
+
         // 阅读进度条
         PreferKey.readBarStyle,
         PreferKey.readBarStyleFollowPage,
@@ -258,6 +341,12 @@ object BackupConfig {
         PreferKey.showMenuIcon,
         PreferKey.titleBarMode,
         PreferKey.shouldShowExpandButton,
+        PreferKey.chineseConverterType,
+        PreferKey.titleBarCompact,
+        PreferKey.moreActionsConfig,
+        PreferKey.titleBarButtons,
+        PreferKey.bottomBarButtons,
+        PreferKey.titleBarActions,
     )
 
     private val themePrefKeys = arrayOf(
@@ -356,17 +445,7 @@ object BackupConfig {
         // 自定义标签色
         PreferKey.enableCustomTagColors,
         PreferKey.customTagColors,
-        // 底部导航自定义图标（缺组会导致恢复后被清空）
-        PreferKey.navIconHome,
-        PreferKey.navIconBookshelf,
-        PreferKey.navIconExplore,
-        PreferKey.navIconRss,
-        PreferKey.navIconMy,
-        PreferKey.navIconHomeSelected,
-        PreferKey.navIconBookshelfSelected,
-        PreferKey.navIconExploreSelected,
-        PreferKey.navIconRssSelected,
-        PreferKey.navIconMySelected,
+
     )
 
     private val bookshelfPrefKeys = arrayOf(
@@ -474,6 +553,7 @@ object BackupConfig {
                 backupIgnoreCoverConfig && coverPrefKeys.contains(key) -> false
                 backupIgnoreBookshelfLayout && bookshelfPrefKeys.contains(key) -> false
                 backupIgnoreManga && mangaPrefKeys.contains(key) -> false
+                backupIgnoreMainNavigation && mainNavigationPrefKeys.contains(key) -> false
                 PreferKey.themeMode == key && backupIgnoreThemeMode -> false
                 PreferKey.showRss == key && backupIgnoreShowRss -> false
                 PreferKey.threadCount == key && backupIgnoreThreadCount -> false
@@ -486,6 +566,7 @@ object BackupConfig {
             ignoreCoverConfig && coverPrefKeys.contains(key) -> false
             ignoreBookshelfLayout && bookshelfPrefKeys.contains(key) -> false
             ignoreManga && mangaPrefKeys.contains(key) -> false
+            ignoreMainNavigation && mainNavigationPrefKeys.contains(key) -> false
             PreferKey.themeMode == key && ignoreThemeMode -> false
             PreferKey.showRss == key && ignoreShowRss -> false
             PreferKey.threadCount == key && ignoreThreadCount -> false
@@ -511,6 +592,8 @@ object BackupConfig {
         get() = ignoreConfig[localBookKey] == true
     val ignoreManga: Boolean
         get() = ignoreConfig[mangaKey] == true
+    val ignoreMainNavigation: Boolean
+        get() = ignoreConfig[mainNavigationKey] == true
 
     val backupIgnoreReadConfig: Boolean
         get() = backupIgnoreConfig[readConfigKey] == true
@@ -530,6 +613,8 @@ object BackupConfig {
         get() = backupIgnoreConfig[localBookKey] == true
     val backupIgnoreManga: Boolean
         get() = backupIgnoreConfig[mangaKey] == true
+    val backupIgnoreMainNavigation: Boolean
+        get() = backupIgnoreConfig[mainNavigationKey] == true
 
     fun saveIgnoreConfig() {
         val json = GSON.toJson(ignoreConfig)
