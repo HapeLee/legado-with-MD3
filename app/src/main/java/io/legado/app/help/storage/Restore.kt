@@ -523,6 +523,11 @@ object Restore : KoinComponent {
             }?.onFailure {
                 AppLog.put("恢复阅读界面出错\n${it.localizedMessage}", it)
             }
+            if (mode != RestoreMode.KEEP_APPLICATION &&
+                isSelected("readConfig", selectedCategories)
+            ) {
+                restoreBackgrounds(path)
+            }
             // 两个文件都落地后再整体重读：分开重读会让 shareConfig 的兜底
             // （configList[5]）取到还没被覆盖的旧列表。refresh 顺带发布 state。
             get<ReadStyleGateway>().refresh()
@@ -536,6 +541,15 @@ object Restore : KoinComponent {
                     ConfigUpdateAction.ReloadContent,
                     ConfigUpdateAction.RebuildWholeBookPageIndex,
                 )
+            )
+        }
+        if (mode != RestoreMode.KEEP_APPLICATION &&
+            isSelected("backgroundResources", selectedCategories) &&
+            !isSelected("readConfig", selectedCategories)
+        ) {
+            restoreBackgrounds(path)
+            ReadConfigUpdateBus.post(
+                setOf(ConfigUpdateAction.UpdateBackground, ConfigUpdateAction.UpdateStyle)
             )
         }
         // 恢复段评气泡包：新版备份是整棵 bubblePackages/ 目录，走目录事务整体替换；
@@ -567,6 +581,7 @@ object Restore : KoinComponent {
             configFile.exists()
         ) {
             try {
+                restoreConfigResources(path)
                 val map = readXmlToMap(configFile)
                 if (map.isNotEmpty()) {
                     applyConfigMap(map, aes)
@@ -588,6 +603,28 @@ object Restore : KoinComponent {
             }
             ThemeConfigStore.applyDayNight(appCtx)
         }
+    }
+
+    private suspend fun restoreConfigResources(path: String) = withContext(IO) {
+        val sourceDir = File(path, Backup.configResourceDirName)
+        if (!sourceDir.isDirectory) return@withContext
+        val targetDir = appCtx.externalFiles.getFile("config-resources").apply { mkdirs() }
+        sourceDir.listFiles()
+            ?.filter { it.isFile }
+            ?.forEach { source ->
+                source.copyTo(File(targetDir, source.name), overwrite = true)
+            }
+    }
+
+    private suspend fun restoreBackgrounds(path: String) = withContext(IO) {
+        val sourceDir = File(path, Backup.backgroundDirName)
+        if (!sourceDir.isDirectory) return@withContext
+        val targetDir = appCtx.externalFiles.getFile("bg").apply { mkdirs() }
+        sourceDir.listFiles()
+            ?.filter { it.isFile }
+            ?.forEach { source ->
+                source.copyTo(File(targetDir, source.name), overwrite = true)
+            }
     }
 
     /**
@@ -766,8 +803,19 @@ object Restore : KoinComponent {
     }
 
     private suspend fun applyConfigMap(map: Map<String, Any?>, aes: BackupAES) {
+        val resolvedMap = map.mapValues { (_, value) ->
+            val marker = (value as? String)?.takeIf { it.startsWith("backup-resource:") }
+            if (marker == null) {
+                value
+            } else {
+                appCtx.externalFiles.getFile(
+                    "config-resources",
+                    marker.removePrefix("backup-resource:")
+                ).absolutePath
+            }
+        }
         val finalMap = normalizeConfigMap(
-            map = map,
+            map = resolvedMap,
             keyIsNotIgnore = { BackupConfig.keyIsNotIgnore(it) },
             decryptWebDavPassword = { runCatching { aes.decryptStr(it) }.getOrNull() },
             hasLocalWebDavPassword = !appCtx.getPrefString(PreferKey.webDavPassword)

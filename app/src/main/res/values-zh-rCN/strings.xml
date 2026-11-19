@@ -4036,4 +4036,14 @@
     <string name="restore_mode_keep_application">保留应用内容</string>
     <string name="restore_mode_clear_then_restore">清空所选数据后恢复</string>
     <string name="restore_clear_confirm">清空所选备份类别会先删除本机对应数据，再导入备份内容；未选择的类别不会改变。是否继续？</string>
+    <string name="restore_background_resources">阅读与主题背景资源</string>
+    <string name="restore_config_resources">主题、导航图标与字体资源</string>
+    <string name="webdav_test_invalid_address">WebDAV 地址为空或格式不正确</string>
+    <string name="webdav_test_account_empty">WebDAV 账号为空</string>
+    <string name="webdav_test_password_empty">WebDAV 密码为空</string>
+    <string name="webdav_test_authentication_failed">WebDAV 账号或密码验证失败</string>
+    <string name="webdav_test_network_failed">无法连接 WebDAV 服务，请检查网络和地址</string>
+    <string name="webdav_test_remote_failed">WebDAV 服务拒绝了请求，或不支持所需操作</string>
+    <string name="webdav_test_unknown_failure">WebDAV 配置测试失败，请检查地址和账号设置</string>
+    <string name="webdav_no_backup_file">WebDAV 中没有找到备份文件</string>
 </resources>

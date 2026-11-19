@@ -13,6 +13,8 @@ import io.legado.app.help.storage.Backup
 import io.legado.app.help.storage.BackupRestoreLock
 import io.legado.app.help.storage.Restore
 import io.legado.app.domain.model.RestoreMode
+import io.legado.app.domain.model.WebDavFailureException
+import io.legado.app.domain.model.WebDavFailureKind
 import io.legado.app.lib.webdav.Authorization
 import io.legado.app.lib.webdav.WebDav
 import io.legado.app.lib.webdav.WebDavException
@@ -272,29 +274,52 @@ object AppWebDav {
     }
 
     suspend fun testWebDav(): Boolean {
-        return kotlin.runCatching {
-            val account = backupGateway.currentSettings.webDavAccount
-            val password = backupGateway.currentSettings.webDavPassword
-            if (account.isNullOrEmpty() || password.isNullOrEmpty()) {
-                appCtx.toastOnUi("账号或密码为空")
-                return false
-            }
+        val settings = backupGateway.currentSettings
+        val account = settings.webDavAccount.trim()
+        val password = settings.webDavPassword
+        val configuredUrl = settings.webDavUrl.trim()
+        if (account.isEmpty()) {
+            throw WebDavFailureException(WebDavFailureKind.ACCOUNT_EMPTY)
+        }
+        if (password.isEmpty()) {
+            throw WebDavFailureException(WebDavFailureKind.PASSWORD_EMPTY)
+        }
+        if (configuredUrl.isNotEmpty() &&
+            !configuredUrl.startsWith("http://", true) &&
+            !configuredUrl.startsWith("https://", true)
+        ) {
+            throw WebDavFailureException(WebDavFailureKind.INVALID_ADDRESS)
+        }
 
+        return try {
             val auth = Authorization(account, password)
             checkAuthorization(auth)
-
-            // 上游 check() 会真正建立 configuredWebDav；这里同样落一次配置，
-            // 否则「测试同步」通过后 authorization 仍是空，阅读界面的进度同步入口不会出现。
+            // testWebDav 成功后落一次配置，确保当前进程立即拥有最新授权。
             upConfig()
-
-            appCtx.toastOnUi("WebDAV 服务可用")
-            true
-        }.getOrElse {
-            it.printStackTrace()
-            if (it !is WebDavException) {
-                appCtx.toastOnUi(it.message ?: "未知错误")
+            if (!isOk) {
+                throw WebDavFailureException(WebDavFailureKind.REMOTE_SERVICE)
             }
-            false
+            true
+        } catch (error: WebDavFailureException) {
+            throw error
+        } catch (error: Throwable) {
+            throw WebDavFailureException(classifyWebDavFailure(error), error)
+        }
+    }
+
+    private fun classifyWebDavFailure(error: Throwable): WebDavFailureKind {
+        val message = error.localizedMessage.orEmpty().lowercase()
+        return when {
+            "401" in message || "认证" in message || "授权" in message ||
+                "authentication" in message || "unauthorized" in message ->
+                WebDavFailureKind.AUTHENTICATION
+            "unknownhost" in message || "timeout" in message ||
+                "连接" in message || "network" in message || "failed to connect" in message ->
+                WebDavFailureKind.NETWORK
+            "501" in message || "405" in message || "不支持" in message ||
+                "not implemented" in message ->
+                WebDavFailureKind.REMOTE_SERVICE
+            else -> WebDavFailureKind.UNKNOWN
         }
     }
 

@@ -4039,4 +4039,14 @@
     <string name="restore_mode_keep_application">Keep application content</string>
     <string name="restore_mode_clear_then_restore">Clear selected data, then restore</string>
     <string name="restore_clear_confirm">The selected backup categories will delete the corresponding data on this device before restoring. Categories not selected will not be changed. Continue?</string>
+    <string name="restore_background_resources">Reading and theme background resources</string>
+    <string name="restore_config_resources">Theme, navigation and font resources</string>
+    <string name="webdav_test_invalid_address">WebDAV address is empty or invalid</string>
+    <string name="webdav_test_account_empty">WebDAV account is empty</string>
+    <string name="webdav_test_password_empty">WebDAV password is empty</string>
+    <string name="webdav_test_authentication_failed">WebDAV account or password verification failed</string>
+    <string name="webdav_test_network_failed">Unable to connect to the WebDAV service. Check the network and address</string>
+    <string name="webdav_test_remote_failed">The WebDAV service rejected the request or does not support the required operation</string>
+    <string name="webdav_test_unknown_failure">WebDAV configuration test failed. Check the address and account settings</string>
+    <string name="webdav_no_backup_file">No backup file was found on WebDAV</string>
 </resources>

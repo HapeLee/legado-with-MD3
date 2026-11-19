@@ -577,6 +577,8 @@ private fun restorePreviewCategoryTitle(categoryId: String, count: Int): String 
         "rssSource" -> stringResource(R.string.rss_source)
         "readRecord" -> stringResource(R.string.read_record)
         "themeConfig" -> stringResource(R.string.theme)
+        "backgroundResources" -> stringResource(R.string.restore_background_resources)
+        "configResources" -> stringResource(R.string.restore_config_resources)
         else -> categoryId
     }
     return stringResource(R.string.restore_preview_category, title, count)
@@ -649,7 +651,12 @@ private fun BackupConfigDialogs(
     ConfirmDialog(
         show = fallback != null,
         title = stringResource(R.string.restore),
-        text = stringResource(R.string.webdav_restore_fallback_message, fallback?.error.orEmpty()),
+        text = fallback?.let {
+            stringResource(
+                R.string.webdav_restore_fallback_message,
+                stringResource(it.reasonRes),
+            )
+        }.orEmpty(),
         onConfirm = { onIntent(BackupConfigIntent.ConfirmLocalRestoreFallback) },
         onDismiss = { onIntent(BackupConfigIntent.DismissDialog) },
     )

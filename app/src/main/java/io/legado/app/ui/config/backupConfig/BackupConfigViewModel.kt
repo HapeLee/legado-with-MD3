@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import io.legado.app.R
 import io.legado.app.domain.gateway.BackupSettingsGateway
 import io.legado.app.domain.model.RestoreMode
+import io.legado.app.domain.model.WebDavFailureException
+import io.legado.app.domain.model.WebDavFailureKind
 import io.legado.app.domain.model.settings.BackupSettings
 import io.legado.app.domain.usecase.BackupRestoreUseCase
 import io.legado.app.domain.usecase.WebDavBackupUseCase
@@ -173,15 +175,44 @@ class BackupConfigViewModel(
     private fun testWebDav() {
         _uiState.update { it.copy(activeDialog = BackupConfigDialog.Loading(R.string.test_sync_loading_text)) }
         viewModelScope.launch {
-            val success = withContext(Dispatchers.IO) {
-                runCatching { webDavBackupUseCase.test() }.getOrDefault(false)
+            val result = withContext(Dispatchers.IO) {
+                runCatching { webDavBackupUseCase.test() }
             }
             _uiState.update { it.copy(activeDialog = null) }
-            _effects.tryEmit(
-                BackupConfigEffect.ShowMessage(
-                    if (success) R.string.test_sync_status_success else R.string.test_sync_status_fail
-                )
-            )
+            val messageRes = result.exceptionOrNull()
+                ?.let(::webDavFailureMessageRes)
+                ?: if (result.getOrDefault(false)) {
+                    R.string.test_sync_status_success
+                } else {
+                    R.string.webdav_test_unknown_failure
+                }
+            _effects.tryEmit(BackupConfigEffect.ShowMessage(messageRes))
+        }
+    }
+
+    private fun webDavFailureMessageRes(error: Throwable): Int = when {
+        error is WebDavFailureException -> when (error.kind) {
+            WebDavFailureKind.INVALID_ADDRESS -> R.string.webdav_test_invalid_address
+            WebDavFailureKind.ACCOUNT_EMPTY -> R.string.webdav_test_account_empty
+            WebDavFailureKind.PASSWORD_EMPTY -> R.string.webdav_test_password_empty
+            WebDavFailureKind.AUTHENTICATION -> R.string.webdav_test_authentication_failed
+            WebDavFailureKind.NETWORK -> R.string.webdav_test_network_failed
+            WebDavFailureKind.REMOTE_SERVICE -> R.string.webdav_test_remote_failed
+            WebDavFailureKind.UNKNOWN -> R.string.webdav_test_unknown_failure
+        }
+        else -> {
+            val message = error.localizedMessage.orEmpty().lowercase()
+            when {
+                "401" in message || "认证" in message || "授权" in message ||
+                    "authentication" in message || "unauthorized" in message ->
+                    R.string.webdav_test_authentication_failed
+                "timeout" in message || "unknownhost" in message ||
+                    "连接" in message || "network" in message ->
+                    R.string.webdav_test_network_failed
+                "501" in message || "405" in message || "not implemented" in message ->
+                    R.string.webdav_test_remote_failed
+                else -> R.string.webdav_test_unknown_failure
+            }
         }
     }
 
@@ -303,7 +334,14 @@ class BackupConfigViewModel(
                     withContext(Dispatchers.Main) {
                         _uiState.update { it.copy(activeDialog = null) }
                         _effects.tryEmit(
-                            BackupConfigEffect.ShowMessage(R.string.backup_fail, error.localizedMessage)
+                            if (mode == "webdav") {
+                                BackupConfigEffect.ShowMessage(webDavFailureMessageRes(error))
+                            } else {
+                                BackupConfigEffect.ShowMessage(
+                                    R.string.backup_fail,
+                                    error.localizedMessage,
+                                )
+                            }
                         )
                     }
                 }
@@ -334,7 +372,7 @@ class BackupConfigViewModel(
                             }
                         }
                     },
-                    onFailure = { finishRestoreFailure(it.localizedMessage) },
+                    onFailure = { finishRestoreFailure(it) },
                 )
         }
     }
@@ -374,7 +412,7 @@ class BackupConfigViewModel(
             }
                 .fold(
                     onSuccess = { finishRestoreSuccess() },
-                    onFailure = { finishRestoreFailure(it.localizedMessage) },
+                    onFailure = { finishRestoreFailure(it) },
                 )
         }
     }
@@ -418,8 +456,15 @@ class BackupConfigViewModel(
                         _uiState.update {
                             it.copy(
                                 activeDialog = null,
-                                activeSheet = BackupConfigSheet.RestoreFiles,
+                                activeSheet = names.takeIf { it.isNotEmpty() }?.let {
+                                    BackupConfigSheet.RestoreFiles
+                                },
                                 backupNames = names.toImmutableList(),
+                            )
+                        }
+                        if (names.isEmpty()) {
+                            _effects.tryEmit(
+                                BackupConfigEffect.ShowMessage(R.string.webdav_no_backup_file)
                             )
                         }
                     }
@@ -429,7 +474,7 @@ class BackupConfigViewModel(
                         _uiState.update {
                             it.copy(
                                 activeDialog = BackupConfigDialog.ConfirmLocalRestoreFallback(
-                                    error.localizedMessage
+                                    webDavFailureMessageRes(error)
                                 )
                             )
                         }
@@ -459,7 +504,7 @@ class BackupConfigViewModel(
                             }
                         }
                     },
-                    onFailure = { finishRestoreFailure(it.localizedMessage, webDav = true) },
+                    onFailure = { finishRestoreFailure(it, webDav = true) },
                 )
         }
     }
@@ -478,7 +523,7 @@ class BackupConfigViewModel(
             }
                 .fold(
                     onSuccess = { finishRestoreSuccess() },
-                    onFailure = { finishRestoreFailure(it.localizedMessage, webDav = true) },
+                    onFailure = { finishRestoreFailure(it, webDav = true) },
                 )
         }
     }
@@ -488,15 +533,19 @@ class BackupConfigViewModel(
         _effects.tryEmit(BackupConfigEffect.ShowMessage(R.string.restore_success))
     }
 
-    private suspend fun finishRestoreFailure(message: String?, webDav: Boolean = false) =
+    private suspend fun finishRestoreFailure(error: Throwable, webDav: Boolean = false) =
         withContext(Dispatchers.Main) {
             _uiState.update { it.copy(activeDialog = null) }
-            _effects.tryEmit(
-                BackupConfigEffect.ShowMessage(
-                    if (webDav) R.string.webdav_restore_fail else R.string.restore_fail_with_error,
-                    message,
+            if (webDav) {
+                _effects.tryEmit(BackupConfigEffect.ShowMessage(webDavFailureMessageRes(error)))
+            } else {
+                _effects.tryEmit(
+                    BackupConfigEffect.ShowMessage(
+                        R.string.restore_fail_with_error,
+                        error.localizedMessage,
+                    )
                 )
-            )
+            }
         }
 
     private companion object {

@@ -56,7 +56,7 @@ sealed interface BackupConfigDialog {
         val passwordVisible: Boolean = false,
     ) : BackupConfigDialog
 
-    data class ConfirmLocalRestoreFallback(val error: String?) : BackupConfigDialog
+    data class ConfirmLocalRestoreFallback(@StringRes val reasonRes: Int) : BackupConfigDialog
     data class ConfirmClearRestore(val selectedCount: Int) : BackupConfigDialog
     data class Loading(@StringRes val titleRes: Int) : BackupConfigDialog
 }

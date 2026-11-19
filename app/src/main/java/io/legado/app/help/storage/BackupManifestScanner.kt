@@ -46,6 +46,20 @@ object BackupManifestScanner {
                 files = listOf(Backup.bubblePackagesDirName),
             )
         }
+        if (File(root, Backup.backgroundDirName).isDirectory) {
+            categories += BackupScanCategory(
+                id = "backgroundResources",
+                status = BACKUP_MANIFEST_STATUS_DATA,
+                files = listOf(Backup.backgroundDirName),
+            )
+        }
+        if (File(root, Backup.configResourceDirName).isDirectory) {
+            categories += BackupScanCategory(
+                id = "configResources",
+                status = BACKUP_MANIFEST_STATUS_DATA,
+                files = listOf(Backup.configResourceDirName),
+            )
+        }
         return BackupScanResult(manifest = manifest, categories = categories)
     }
 

@@ -68,6 +68,8 @@ object Backup {
 
     /** 段评气泡包在备份里的目录名：整棵 `bubblePackages/` 树跟着备份走（与 Legado-Arc 对齐）。 */
     const val bubblePackagesDirName = "bubblePackages"
+    const val backgroundDirName = "background"
+    const val configResourceDirName = "resources"
 
     /** 旧版备份把全部气泡包打成一个 zip；仅用于恢复旧备份。 */
     const val legacyBubblePackagesFileName = "bubblePackages.zip"
@@ -253,6 +255,7 @@ object Backup {
                     if (legacy) "1" else "0"
             }
         }
+        backupConfigResources(configMap, backupPath)
         val xmlBuilder = StringBuilder()
         xmlBuilder.append("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n")
         xmlBuilder.append("<map>\n")
@@ -282,14 +285,19 @@ object Backup {
         FileUtils.createFileIfNotExist(backupPath + File.separator + "config.xml")
             .writeText(xmlBuilder.toString())
 
-        writeBackupManifest(backupPath)
         currentCoroutineContext().ensureActive()
+        backupBackgrounds(backupPath)
         backupBubblePackages(backupPath)
+        writeBackupManifest(backupPath)
         val zipFileName = getNowZipFileName()
         val paths = (
             backupFileNames.map { File(backupPath, it) } +
                 listOf(File(backupPath, BACKUP_MANIFEST_FILE_NAME)) +
-                listOfNotNull(File(backupPath, bubblePackagesDirName).takeIf { it.isDirectory })
+                listOfNotNull(
+                    File(backupPath, bubblePackagesDirName).takeIf { it.isDirectory },
+                    File(backupPath, backgroundDirName).takeIf { it.isDirectory },
+                    File(backupPath, configResourceDirName).takeIf { it.isDirectory },
+                )
             )
             .filter { it.isFile || it.isDirectory }
             .map(File::getAbsolutePath)
@@ -321,6 +329,7 @@ object Backup {
                     AppWebDav.backUpWebDav(zipFileName)
                 } catch (e: Exception) {
                     AppLog.put("上传备份至webdav失败\n$e", e)
+                    if (mode == "webdav") throw e
                 }
             }
         }
@@ -336,6 +345,33 @@ object Backup {
         }.let {
             AppWebDav.upBgs(it.toTypedArray())
         }
+    }
+
+    private fun backupConfigResources(configMap: MutableMap<String, Any?>, path: String) {
+        val resourceKeys = setOf(
+            PreferKey.appFontPath,
+            PreferKey.largeContainerBackgroundImageLight,
+            PreferKey.largeContainerBackgroundImageDark,
+            PreferKey.itemBackgroundImageLight,
+            PreferKey.itemBackgroundImageDark,
+            PreferKey.bgImage,
+            PreferKey.bgImageN,
+        )
+        val targetDir = File(path, configResourceDirName)
+        FileUtils.delete(targetDir)
+        var copied = false
+        configMap.entries.toList().forEach { (key, rawValue) ->
+            if (key !in resourceKeys && !key.startsWith("navIcon")) return@forEach
+            val source = (rawValue as? String)?.takeIf { it.isNotBlank() }?.let(::File)
+                ?: return@forEach
+            if (!source.isFile) return@forEach
+            targetDir.mkdirs()
+            val targetName = "${key}_${source.name}"
+            source.copyTo(File(targetDir, targetName), overwrite = true)
+            configMap[key] = "backup-resource:$targetName"
+            copied = true
+        }
+        if (!copied) FileUtils.delete(targetDir)
     }
 
     /**
@@ -366,13 +402,49 @@ object Backup {
                 },
             )
         }
+        val resourceCategories = buildList {
+            if (File(path, backgroundDirName).isDirectory) {
+                add(
+                    BackupManifestCategory(
+                        id = "backgroundResources",
+                        status = BACKUP_MANIFEST_STATUS_DATA,
+                    )
+                )
+            }
+            if (File(path, configResourceDirName).isDirectory) {
+                add(
+                    BackupManifestCategory(
+                        id = "configResources",
+                        status = BACKUP_MANIFEST_STATUS_DATA,
+                    )
+                )
+            }
+        }
         val manifest = BackupManifestDocument(
             appVersion = BuildConfig.VERSION_NAME,
             createdAt = System.currentTimeMillis(),
-            categories = categories,
+            categories = categories + resourceCategories,
         )
         FileUtils.createFileIfNotExist(path + File.separator + BACKUP_MANIFEST_FILE_NAME)
             .writeText(GSON.toJson(manifest))
+    }
+
+    /** 只复制阅读配置实际引用的背景图，按文件名复用，避免把整个用户目录放进备份。 */
+    private suspend fun backupBackgrounds(path: String) = withContext(IO) {
+        val target = File(path, backgroundDirName)
+        FileUtils.delete(target)
+        val sources = readStyleGateway.allBackgroundImagePaths()
+            .mapNotNull { value ->
+                if (value.contains(File.separator)) File(value)
+                else appCtx.externalFiles.getFile("bg", value)
+            }
+            .filter { it.isFile }
+            .distinctBy { it.name }
+        if (sources.isEmpty()) return@withContext
+        target.mkdirs()
+        sources.forEach { source ->
+            source.copyTo(File(target, source.name), overwrite = true)
+        }
     }
 
     /**
