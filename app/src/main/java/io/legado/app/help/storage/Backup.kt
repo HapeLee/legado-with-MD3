@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
+import io.legado.app.BuildConfig
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.repository.HttpTtsRepository
@@ -72,38 +73,7 @@ object Backup {
     const val legacyBubblePackagesFileName = "bubblePackages.zip"
 
     private val backupFileNames by lazy {
-        arrayOf(
-            "bookshelf.json",
-            "bookmark.json",
-            "bookMarking.json",
-            "bookGroup.json",
-            "bookSource.json",
-            "rssSources.json",
-            "rssStar.json",
-            "replaceRule.json",
-            "readRecord.json",
-            "readRecordDetail.json",
-            "readRecordSession.json",
-            "searchHistory.json",
-            "sourceSub.json",
-            "txtTocRule.json",
-            "httpTTS.json",
-            "httpTtsVoices.json",
-            "keyboardAssists.json",
-            "dictRule.json",
-            "homepageModules.json",
-            "homepageCustomSets.json",
-            "highlightRule.json",
-            "highlightTagRule.json",
-            "tagGroupRule.json",
-            "servers.json",
-            DirectLinkUpload.ruleFileName,
-            ReadBookConfig.configFileName,
-            ReadBookConfig.shareConfigFileName,
-            ThemeConfigStore.configFileName,
-            BookCover.configFileName,
-            "config.xml"
-        )
+        BackupRestoreCategoryCatalog.allPayloadFileNames.toTypedArray()
     }
 
     private fun getNowZipFileName(): String {
@@ -312,11 +282,13 @@ object Backup {
         FileUtils.createFileIfNotExist(backupPath + File.separator + "config.xml")
             .writeText(xmlBuilder.toString())
 
+        writeBackupManifest(backupPath)
         currentCoroutineContext().ensureActive()
         backupBubblePackages(backupPath)
         val zipFileName = getNowZipFileName()
         val paths = (
             backupFileNames.map { File(backupPath, it) } +
+                listOf(File(backupPath, BACKUP_MANIFEST_FILE_NAME)) +
                 listOfNotNull(File(backupPath, bubblePackagesDirName).takeIf { it.isDirectory })
             )
             .filter { it.isFile || it.isDirectory }
@@ -364,6 +336,43 @@ object Backup {
         }.let {
             AppWebDav.upBgs(it.toTypedArray())
         }
+    }
+
+    /**
+     * 写入用户层清单。清单只从实际生成的载荷文件推导，不把忽略项、永久排除项或恢复技术字段写入。
+     * 旧备份没有该文件时，恢复扫描仍应按 [BackupRestoreCategoryCatalog] 做兼容判断。
+     */
+    private fun writeBackupManifest(path: String) {
+        val categories = BackupRestoreCategoryCatalog.filesByCategory.mapNotNull { (category, files) ->
+            val payloads = files.map { File(path, it) }.filter(File::isFile)
+            if (payloads.isEmpty()) return@mapNotNull null
+
+            val isConfig = category in setOf(
+                "directLinkUploadRule",
+                "readConfig",
+                "themeConfig",
+                "coverConfig",
+                "settings",
+            )
+            val isEmpty = !isConfig && payloads.all { file ->
+                file.readText().trim().let { text -> text.isEmpty() || text == "[]" || text == "{}" }
+            }
+            BackupManifestCategory(
+                id = category,
+                status = if (isEmpty) BACKUP_MANIFEST_STATUS_EMPTY else if (isConfig) {
+                    BACKUP_MANIFEST_STATUS_CONFIGURED
+                } else {
+                    BACKUP_MANIFEST_STATUS_DATA
+                },
+            )
+        }
+        val manifest = BackupManifestDocument(
+            appVersion = BuildConfig.VERSION_NAME,
+            createdAt = System.currentTimeMillis(),
+            categories = categories,
+        )
+        FileUtils.createFileIfNotExist(path + File.separator + BACKUP_MANIFEST_FILE_NAME)
+            .writeText(GSON.toJson(manifest))
     }
 
     /**
