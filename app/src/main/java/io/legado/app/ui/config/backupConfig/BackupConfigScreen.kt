@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -313,6 +315,7 @@ fun BackupConfigScreen(
 
     BackupConfigSheets(state, onIntent)
     BackupConfigDialogs(state, onIntent)
+    RestorePreviewDialog(state, onIntent)
 }
 
 @Composable
@@ -478,6 +481,108 @@ private fun IgnoreItemsSheet(
 }
 
 @Composable
+private fun RestorePreviewDialog(
+    state: BackupConfigUiState,
+    onIntent: (BackupConfigIntent) -> Unit,
+) {
+    val previewState = state.restorePreview ?: return
+    val preview = previewState.preview
+    val selectedCount = previewState.selectedCategories.size
+    val totalCount = preview.categories.size
+    AppAlertDialog(
+        show = true,
+        onDismissRequest = { onIntent(BackupConfigIntent.DismissRestorePreview) },
+        title = stringResource(R.string.restore_preview),
+        text = buildString {
+            append(stringResource(R.string.restore_preview_summary, totalCount, preview.categories.values.sum()))
+            append("\n")
+            append(stringResource(R.string.restore_preview_selected, selectedCount, totalCount))
+            if (preview.legacyFormat) {
+                append("\n")
+                append(stringResource(R.string.restore_preview_legacy))
+            }
+        },
+        content = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(
+                        when (previewState.mode) {
+                            io.legado.app.domain.model.RestoreMode.USE_BACKUP -> R.string.restore_mode_use_backup
+                            io.legado.app.domain.model.RestoreMode.KEEP_APPLICATION -> R.string.restore_mode_keep_application
+                            io.legado.app.domain.model.RestoreMode.CLEAR_THEN_RESTORE -> R.string.restore_mode_clear_then_restore
+                        }
+                    ),
+                    color = LegadoTheme.colorScheme.primary,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MediumTonalButton(
+                        text = stringResource(R.string.restore_preview_select_all),
+                        onClick = { onIntent(BackupConfigIntent.SelectAllRestoreCategories) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    MediumTonalButton(
+                        text = stringResource(R.string.restore_preview_clear_all),
+                        onClick = { onIntent(BackupConfigIntent.ClearRestoreCategories) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MediumTonalButton(
+                        text = stringResource(R.string.restore_mode_use_backup),
+                        onClick = {
+                            onIntent(BackupConfigIntent.SetRestoreMode(io.legado.app.domain.model.RestoreMode.USE_BACKUP))
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    MediumTonalButton(
+                        text = stringResource(R.string.restore_mode_keep_application),
+                        onClick = {
+                            onIntent(BackupConfigIntent.SetRestoreMode(io.legado.app.domain.model.RestoreMode.KEEP_APPLICATION))
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                MediumTonalButton(
+                    text = stringResource(R.string.restore_mode_clear_then_restore),
+                    onClick = {
+                        onIntent(BackupConfigIntent.SetRestoreMode(io.legado.app.domain.model.RestoreMode.CLEAR_THEN_RESTORE))
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                preview.categories.toSortedMap().forEach { (categoryId, count) ->
+                    CheckboxItem(
+                        title = restorePreviewCategoryTitle(categoryId, count),
+                        checked = categoryId in previewState.selectedCategories,
+                        onCheckedChange = { selected ->
+                            onIntent(BackupConfigIntent.ToggleRestoreCategory(categoryId, selected))
+                        },
+                    )
+                }
+            }
+        },
+        confirmText = stringResource(R.string.restore),
+        confirmEnabled = selectedCount > 0,
+        onConfirm = { onIntent(BackupConfigIntent.ConfirmRestorePreview) },
+        dismissText = stringResource(R.string.close),
+        onDismiss = { onIntent(BackupConfigIntent.DismissRestorePreview) },
+    )
+}
+
+@Composable
+private fun restorePreviewCategoryTitle(categoryId: String, count: Int): String {
+    val title = when (categoryId) {
+        "bookshelf" -> stringResource(R.string.bookshelf)
+        "bookmark" -> stringResource(R.string.bookmark)
+        "bookSource" -> stringResource(R.string.book_source)
+        "rssSource" -> stringResource(R.string.rss_source)
+        "readRecord" -> stringResource(R.string.read_record)
+        "themeConfig" -> stringResource(R.string.theme)
+        else -> categoryId
+    }
+    return stringResource(R.string.restore_preview_category, title, count)
+}
+
+@Composable
 private fun BackupConfigDialogs(
     state: BackupConfigUiState,
     onIntent: (BackupConfigIntent) -> Unit,
@@ -546,6 +651,15 @@ private fun BackupConfigDialogs(
         title = stringResource(R.string.restore),
         text = stringResource(R.string.webdav_restore_fallback_message, fallback?.error.orEmpty()),
         onConfirm = { onIntent(BackupConfigIntent.ConfirmLocalRestoreFallback) },
+        onDismiss = { onIntent(BackupConfigIntent.DismissDialog) },
+    )
+
+    val clearRestore = dialog as? BackupConfigDialog.ConfirmClearRestore
+    ConfirmDialog(
+        show = clearRestore != null,
+        title = stringResource(R.string.restore_mode_clear_then_restore),
+        text = stringResource(R.string.restore_clear_confirm),
+        onConfirm = { onIntent(BackupConfigIntent.ConfirmClearRestore) },
         onDismiss = { onIntent(BackupConfigIntent.DismissDialog) },
     )
 

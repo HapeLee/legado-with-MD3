@@ -401,16 +401,11 @@ object Backup {
     private suspend fun writeListToJson(list: List<Any>, fileName: String, path: String) {
         currentCoroutineContext().ensureActive()
         withContext(IO) {
-            if (list.isNotEmpty()) {
-                LogUtils.d(TAG, "阅读备份 $fileName 列表大小 ${list.size}")
-                val file = FileUtils.createFileIfNotExist(path + File.separator + fileName)
-                file.outputStream().buffered().use {
-                    GSON.writeToOutputStream(it, list)
-                }
-                LogUtils.d(TAG, "阅读备份 $fileName 写入大小 ${file.length()}")
-            } else {
-                LogUtils.d(TAG, "阅读备份 $fileName 列表为空")
+            val file = FileUtils.createFileIfNotExist(path + File.separator + fileName)
+            file.outputStream().buffered().use {
+                GSON.writeToOutputStream(it, list)
             }
+            LogUtils.d(TAG, "阅读备份 $fileName 列表大小 ${list.size}，写入大小 ${file.length()}")
         }
     }
 

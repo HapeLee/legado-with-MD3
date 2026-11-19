@@ -1,6 +1,8 @@
 package io.legado.app.domain.usecase
 
 import io.legado.app.domain.gateway.WebDavBackupGateway
+import io.legado.app.domain.model.RestoreMode
+import io.legado.app.domain.model.RestorePreview
 import io.legado.app.domain.model.WebDavBackup
 
 class WebDavBackupUseCase(
@@ -37,5 +39,19 @@ class WebDavBackupUseCase(
     suspend fun restore(name: String) {
         webDavBackupGateway.syncConfig()
         webDavBackupGateway.restore(name)
+    }
+
+    suspend fun restore(
+        name: String,
+        mode: RestoreMode,
+        selectedCategories: Set<String> = emptySet(),
+    ) {
+        webDavBackupGateway.syncConfig()
+        webDavBackupGateway.restore(name, mode, selectedCategories)
+    }
+
+    suspend fun preview(name: String): RestorePreview {
+        webDavBackupGateway.syncConfig()
+        return webDavBackupGateway.preview(name)
     }
 }

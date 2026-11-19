@@ -4025,4 +4025,15 @@
     <string name="a11y_reorder_position">第 %1$d 项，共 %2$d 项</string>
     <string name="hyper_os4_components">HyperOS 4 风格组件</string>
     <string name="hyper_os4_components_summary">在 Miuix 主题下使用玻璃顶栏、标签页与下拉菜单。需要 Android 13 与系统模糊支持。</string>
+    <string name="restore_preview">恢复预览</string>
+    <string name="restore_preview_summary">备份包含 %1$d 个类别、%2$d 项数据</string>
+    <string name="restore_preview_selected">已选择类别：%1$d/%2$d</string>
+    <string name="restore_preview_select_all">全选类别</string>
+    <string name="restore_preview_clear_all">全不选类别</string>
+    <string name="restore_preview_category">%1$s（%2$d 项）</string>
+    <string name="restore_preview_legacy">旧版备份，文件中没有清单</string>
+    <string name="restore_mode_use_backup">使用备份内容</string>
+    <string name="restore_mode_keep_application">保留应用内容</string>
+    <string name="restore_mode_clear_then_restore">清空所选数据后恢复</string>
+    <string name="restore_clear_confirm">清空所选备份类别会先删除本机对应数据，再导入备份内容；未选择的类别不会改变。是否继续？</string>
 </resources>

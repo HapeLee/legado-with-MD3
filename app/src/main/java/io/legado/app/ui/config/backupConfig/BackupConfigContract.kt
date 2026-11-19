@@ -2,9 +2,13 @@ package io.legado.app.ui.config.backupConfig
 
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
+import io.legado.app.domain.model.RestoreMode
+import io.legado.app.domain.model.RestorePreview
 import io.legado.app.domain.model.settings.BackupSettings
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.persistentSetOf
 
 @Stable
 data class BackupConfigUiState(
@@ -16,6 +20,16 @@ data class BackupConfigUiState(
     val backupIgnoreItems: ImmutableList<BackupIgnoreItem> = persistentListOf(),
     val dbIgnoreItems: ImmutableList<BackupIgnoreItem> = persistentListOf(),
     val backupDbIgnoreItems: ImmutableList<BackupIgnoreItem> = persistentListOf(),
+    val restorePreview: RestorePreviewState? = null,
+)
+
+@Stable
+data class RestorePreviewState(
+    val uri: String? = null,
+    val networkName: String? = null,
+    val mode: RestoreMode = RestoreMode.USE_BACKUP,
+    val preview: RestorePreview,
+    val selectedCategories: ImmutableSet<String> = persistentSetOf(),
 )
 
 @Stable
@@ -43,6 +57,7 @@ sealed interface BackupConfigDialog {
     ) : BackupConfigDialog
 
     data class ConfirmLocalRestoreFallback(val error: String?) : BackupConfigDialog
+    data class ConfirmClearRestore(val selectedCount: Int) : BackupConfigDialog
     data class Loading(@StringRes val titleRes: Int) : BackupConfigDialog
 }
 
@@ -81,6 +96,13 @@ sealed interface BackupConfigIntent {
     data class PerformBackup(val path: String, val mode: String) : BackupConfigIntent
     data object RequestLocalRestore : BackupConfigIntent
     data class RestoreLocal(val uri: String) : BackupConfigIntent
+    data class ToggleRestoreCategory(val categoryId: String, val selected: Boolean) : BackupConfigIntent
+    data class SetRestoreMode(val mode: RestoreMode) : BackupConfigIntent
+    data object SelectAllRestoreCategories : BackupConfigIntent
+    data object ClearRestoreCategories : BackupConfigIntent
+    data object DismissRestorePreview : BackupConfigIntent
+    data object ConfirmRestorePreview : BackupConfigIntent
+    data object ConfirmClearRestore : BackupConfigIntent
     data object RequestNetworkRestore : BackupConfigIntent
     data class RestoreNetwork(val name: String) : BackupConfigIntent
     data object ConfirmLocalRestoreFallback : BackupConfigIntent

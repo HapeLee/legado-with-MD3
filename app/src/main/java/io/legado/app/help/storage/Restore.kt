@@ -39,6 +39,8 @@ import io.legado.app.data.entities.readRecord.ReadRecordSession
 import io.legado.app.data.repository.ReadRecordRepository
 import io.legado.app.domain.gateway.AppLocaleGateway
 import io.legado.app.domain.gateway.ReadStyleGateway
+import io.legado.app.domain.model.RestoreMode
+import io.legado.app.domain.model.RestorePreview
 import io.legado.app.data.repository.HttpTtsRepository
 import io.legado.app.data.entities.ReadAloudVoiceEntity
 import io.legado.app.help.DirectLinkUpload
@@ -84,6 +86,8 @@ import java.util.UUID
 /**
  * 恢复
  */
+private typealias RestoreSnapshot = Map<String, String>
+
 object Restore : KoinComponent {
 
     private const val TAG = "Restore"
@@ -91,7 +95,50 @@ object Restore : KoinComponent {
     // 恢复时须归一化，否则同一本书会因 deviceId 不同而显示为两条记录。
     private const val LOCAL_READ_RECORD_DEVICE_ID = ""
 
+    internal fun previewUnzipped(path: String): RestorePreview {
+        val scan = BackupManifestScanner.scan(File(path))
+        val categories = scan.categories.associate { category ->
+            category.id to (category.itemCount ?: 0)
+        }
+        return RestorePreview(
+            legacyFormat = !scan.hasManifest,
+            fileCount = scan.categories.sumOf { it.files.size },
+            resourceCount = scan.categories.count { it.id == "bubblePackages" },
+            categories = categories,
+            emptyCategories = scan.categories
+                .filter { it.status == BACKUP_MANIFEST_STATUS_EMPTY }
+                .mapTo(linkedSetOf()) { it.id },
+        )
+    }
+
+    /**
+     * 仅解压并扫描备份，不执行任何恢复写入。
+     * 预览与实际恢复共用 [BackupManifestScanner]，避免页面自行按文件名统计。
+     */
+    suspend fun preview(context: Context, uri: Uri): RestorePreview {
+        return BackupRestoreLock.withLock {
+            FileUtils.delete(Backup.backupPath)
+            if (uri.isContentScheme()) {
+                DocumentFile.fromSingleUri(context, uri)?.openInputStream()?.use {
+                    ZipUtils.unZipToPath(it, Backup.backupPath)
+                } ?: error("无法打开备份文件")
+            } else {
+                ZipUtils.unZipToPath(File(uri.path!!), Backup.backupPath)
+            }
+            previewUnzipped(Backup.backupPath)
+        }
+    }
+
     suspend fun restore(context: Context, uri: Uri) {
+        restore(context, uri, RestoreMode.USE_BACKUP, emptySet())
+    }
+
+    suspend fun restore(
+        context: Context,
+        uri: Uri,
+        mode: RestoreMode,
+        selectedCategories: Set<String> = emptySet(),
+    ) {
         BackupRestoreLock.withLock {
             LogUtils.d(TAG, "开始恢复备份 uri:$uri")
             val unzipResult = kotlin.runCatching {
@@ -108,7 +155,7 @@ object Restore : KoinComponent {
             }
             if (unzipResult.isSuccess) {
                 kotlin.runCatching {
-                    restoreUnzipped(Backup.backupPath)
+                    restoreUnzipped(Backup.backupPath, mode, selectedCategories)
                     LocalConfig.lastBackup = System.currentTimeMillis()
                 }.onFailure {
                     appCtx.toastOnUi("恢复备份出错\n${it.localizedMessage}")
@@ -125,12 +172,117 @@ object Restore : KoinComponent {
     }
 
     internal suspend fun restoreUnzipped(path: String) {
-        restore(path)
+        restoreUnzipped(path, RestoreMode.USE_BACKUP, emptySet())
     }
 
-    private suspend fun restore(path: String) {
+    internal suspend fun restoreUnzipped(
+        path: String,
+        mode: RestoreMode,
+        selectedCategories: Set<String> = emptySet(),
+    ) {
+        restore(path, mode, selectedCategories)
+    }
+
+    private fun isSelected(category: String, selectedCategories: Set<String>): Boolean =
+        selectedCategories.isEmpty() || category in selectedCategories
+
+    private fun captureApplicationSnapshot(selectedCategories: Set<String>): RestoreSnapshot {
+        fun selected(category: String) = isSelected(category, selectedCategories)
+        return buildMap {
+            if (selected("bookshelf")) put("bookshelf", GSON.toJson(appDb.bookDao.all))
+            if (selected("bookmark")) {
+                put("bookmark", GSON.toJson(appDb.bookmarkDao.all))
+                put("bookMarking", GSON.toJson(appDb.bookMarkingDao.all))
+            }
+            if (selected("bookGroup")) put("bookGroup", GSON.toJson(appDb.bookGroupDao.all))
+            if (selected("bookSource")) put("bookSource", GSON.toJson(appDb.bookSourceDao.all))
+            if (selected("rssSource")) put("rssSource", GSON.toJson(appDb.rssSourceDao.all))
+            if (selected("rssStar")) put("rssStar", GSON.toJson(appDb.rssStarDao.all))
+            if (selected("replaceRule")) put("replaceRule", GSON.toJson(appDb.replaceRuleDao.all))
+            if (selected("searchHistory")) put("searchHistory", GSON.toJson(appDb.searchKeywordDao.all))
+            if (selected("sourceSub")) put("sourceSub", GSON.toJson(appDb.ruleSubDao.all))
+            if (selected("txtTocRule")) put("txtTocRule", GSON.toJson(appDb.txtTocRuleDao.all))
+            if (selected("dictRule")) put("dictRule", GSON.toJson(appDb.dictRuleDao.all))
+            if (selected("keyboardAssists")) put("keyboardAssists", GSON.toJson(appDb.keyboardAssistsDao.all))
+            if (selected("homepageModules")) put("homepageModules", GSON.toJson(appDb.homepageModuleDao.getAll()))
+            if (selected("homepageCustomSets")) put("homepageCustomSets", GSON.toJson(appDb.homepageCustomSetDao.getAll()))
+            if (selected("highlightRule")) put("highlightRule", GSON.toJson(appDb.highlightRuleDao.getAll()))
+            if (selected("highlightTagRule")) put("highlightTagRule", GSON.toJson(appDb.highlightTagRuleDao.getAll()))
+            if (selected("tagGroupRule")) put("tagGroupRule", GSON.toJson(appDb.tagGroupRuleDao.getAll()))
+            if (selected("server")) put("server", GSON.toJson(appDb.serverDao.all))
+        }
+    }
+
+    private suspend fun restoreApplicationSnapshot(snapshot: RestoreSnapshot) {
+        snapshot["bookshelf"]?.let { GSON.fromJsonArray<Book>(it).getOrNull()?.let { values -> appDb.bookDao.insert(*values.toTypedArray()) } }
+        snapshot["bookmark"]?.let { GSON.fromJsonArray<Bookmark>(it).getOrNull()?.let { values -> appDb.bookmarkDao.insert(*values.toTypedArray()) } }
+        snapshot["bookMarking"]?.let { GSON.fromJsonArray<BookMarking>(it).getOrNull()?.let { values -> appDb.bookMarkingDao.insert(*values.toTypedArray()) } }
+        snapshot["bookGroup"]?.let { GSON.fromJsonArray<BookGroup>(it).getOrNull()?.let { values -> appDb.bookGroupDao.insert(*values.toTypedArray()) } }
+        snapshot["bookSource"]?.let { GSON.fromJsonArray<BookSource>(it).getOrNull()?.let { values -> appDb.bookSourceDao.insert(*values.toTypedArray()) } }
+        snapshot["rssSource"]?.let { GSON.fromJsonArray<RssSource>(it).getOrNull()?.let { values -> appDb.rssSourceDao.insert(*values.toTypedArray()) } }
+        snapshot["rssStar"]?.let { GSON.fromJsonArray<RssStar>(it).getOrNull()?.let { values -> appDb.rssStarDao.insert(*values.toTypedArray()) } }
+        snapshot["replaceRule"]?.let { GSON.fromJsonArray<ReplaceRule>(it).getOrNull()?.let { values -> appDb.replaceRuleDao.insert(*values.toTypedArray()) } }
+        snapshot["searchHistory"]?.let { GSON.fromJsonArray<SearchKeyword>(it).getOrNull()?.let { values -> appDb.searchKeywordDao.insert(*values.toTypedArray()) } }
+        snapshot["sourceSub"]?.let { GSON.fromJsonArray<RuleSub>(it).getOrNull()?.let { values -> appDb.ruleSubDao.insert(*values.toTypedArray()) } }
+        snapshot["txtTocRule"]?.let { GSON.fromJsonArray<TxtTocRule>(it).getOrNull()?.let { values -> appDb.txtTocRuleDao.insert(*values.toTypedArray()) } }
+        snapshot["dictRule"]?.let { GSON.fromJsonArray<DictRule>(it).getOrNull()?.let { values -> appDb.dictRuleDao.insert(*values.toTypedArray()) } }
+        snapshot["keyboardAssists"]?.let { GSON.fromJsonArray<KeyboardAssist>(it).getOrNull()?.let { values -> appDb.keyboardAssistsDao.insert(*values.toTypedArray()) } }
+        snapshot["homepageModules"]?.let { GSON.fromJsonArray<HomepageModule>(it).getOrNull()?.let { values -> appDb.homepageModuleDao.upsertAll(values) } }
+        snapshot["homepageCustomSets"]?.let { GSON.fromJsonArray<HomepageCustomSet>(it).getOrNull()?.let { values -> appDb.homepageCustomSetDao.insertAll(values) } }
+        snapshot["highlightRule"]?.let { GSON.fromJsonArray<HighlightRule>(it).getOrNull()?.let { values -> appDb.highlightRuleDao.insertAll(values) } }
+        snapshot["highlightTagRule"]?.let { GSON.fromJsonArray<HighlightTagRule>(it).getOrNull()?.let { values -> appDb.highlightTagRuleDao.insert(*values.toTypedArray()) } }
+        snapshot["tagGroupRule"]?.let { GSON.fromJsonArray<TagGroupRule>(it).getOrNull()?.let { values -> appDb.tagGroupRuleDao.insert(*values.toTypedArray()) } }
+        snapshot["server"]?.let { GSON.fromJsonArray<Server>(it).getOrNull()?.let { values -> appDb.serverDao.insert(*values.toTypedArray()) } }
+    }
+
+    private suspend fun clearSelectedCategories(path: String, selectedCategories: Set<String>) {
+        fun selected(category: String) =
+            isSelected(category, selectedCategories) &&
+                BackupRestoreCategoryCatalog.filesByCategory[category]
+                    .orEmpty()
+                    .any { File(path, it).isFile }
+        if (selected("bookshelf")) appDb.bookDao.deleteAll()
+        if (selected("bookmark")) {
+            appDb.bookmarkDao.all.takeIf { it.isNotEmpty() }?.let { appDb.bookmarkDao.delete(*it.toTypedArray()) }
+            appDb.bookMarkingDao.all.forEach { appDb.bookMarkingDao.delete(it.id) }
+        }
+        if (selected("bookGroup")) appDb.bookGroupDao.deleteAll()
+        if (selected("bookSource")) appDb.bookSourceDao.delete(*appDb.bookSourceDao.all.toTypedArray())
+        if (selected("rssSource")) appDb.rssSourceDao.all.forEach { appDb.rssSourceDao.delete(it) }
+        if (selected("rssStar")) appDb.rssStarDao.deleteAll()
+        if (selected("replaceRule")) appDb.replaceRuleDao.delete(*appDb.replaceRuleDao.all.toTypedArray())
+        if (selected("searchHistory")) appDb.searchKeywordDao.delete(*appDb.searchKeywordDao.all.toTypedArray())
+        if (selected("sourceSub")) appDb.ruleSubDao.delete(*appDb.ruleSubDao.all.toTypedArray())
+        if (selected("txtTocRule")) appDb.txtTocRuleDao.delete(*appDb.txtTocRuleDao.all.toTypedArray())
+        if (selected("httpTTS")) appDb.httpTTSDao.delete(*appDb.httpTTSDao.all.toTypedArray())
+        if (selected("dictRule")) appDb.dictRuleDao.delete(*appDb.dictRuleDao.all.toTypedArray())
+        if (selected("keyboardAssists")) appDb.keyboardAssistsDao.delete(*appDb.keyboardAssistsDao.all.toTypedArray())
+        if (selected("homepageModules")) appDb.homepageModuleDao.deleteAll()
+        if (selected("homepageCustomSets")) appDb.homepageCustomSetDao.deleteAll()
+        if (selected("highlightRule")) appDb.highlightRuleDao.deleteAll()
+        if (selected("highlightTagRule")) appDb.highlightTagRuleDao.deleteAll()
+        if (selected("tagGroupRule")) appDb.tagGroupRuleDao.deleteAll()
+        if (selected("readRecord")) appDb.readRecordDao.clear()
+        if (selected("server")) appDb.serverDao.delete(*appDb.serverDao.all.toTypedArray())
+        if (selected("settings")) {
+            AppConfigStore.preferences.asMap()
+                .map { it.key.name }
+                .filter { BackupConfig.keyIsNotIgnore(it, true) }
+                .forEach(AppConfigStore::remove)
+        }
+    }
+
+    private suspend fun restore(path: String, mode: RestoreMode, selectedCategories: Set<String>) {
+        if (mode == RestoreMode.CLEAR_THEN_RESTORE) {
+            clearSelectedCategories(path, selectedCategories)
+        }
+        val applicationSnapshot = if (mode == RestoreMode.KEEP_APPLICATION) {
+            captureApplicationSnapshot(selectedCategories)
+        } else {
+            emptyMap()
+        }
         val aes = BackupAES()
-        fileToListT<Book>(path, "bookshelf.json")?.let {
+        if (isSelected("bookshelf", selectedCategories)) fileToListT<Book>(path, "bookshelf.json")?.let {
             it.forEach { book ->
                 book.upType()
             }
@@ -156,7 +308,7 @@ object Restore : KoinComponent {
             }
         }
         // 书签与划线/想法笔记（book_marks）视为一体，统一受既有 bookmark 忽略项控制
-        if (BackupConfig.dbIsNotIgnored("bookmark")) {
+        if (isSelected("bookmark", selectedCategories) && BackupConfig.dbIsNotIgnored("bookmark")) {
             fileToListT<Bookmark>(path, "bookmark.json")?.let {
                 try {
                     appDb.bookmarkDao.insert(*it.toTypedArray())
@@ -170,12 +322,12 @@ object Restore : KoinComponent {
                 }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("bookGroup")) {
+        if (isSelected("bookGroup", selectedCategories) && BackupConfig.dbIsNotIgnored("bookGroup")) {
             fileToListT<BookGroup>(path, "bookGroup.json")?.let {
-                appDb.bookGroupDao.replaceAll(it)
+                appDb.bookGroupDao.insert(*it.toTypedArray())
             }
         }
-        if (BackupConfig.dbIsNotIgnored("bookSource")) {
+        if (isSelected("bookSource", selectedCategories) && BackupConfig.dbIsNotIgnored("bookSource")) {
             fileToListT<BookSource>(path, "bookSource.json")?.let {
                 try {
                     appDb.bookSourceDao.insert(*it.toTypedArray())
@@ -189,7 +341,7 @@ object Restore : KoinComponent {
                 }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("rssSource")) {
+        if (isSelected("rssSource", selectedCategories) && BackupConfig.dbIsNotIgnored("rssSource")) {
             fileToListT<RssSource>(path, "rssSources.json")?.let {
                 try {
                     appDb.rssSourceDao.insert(*it.toTypedArray())
@@ -197,7 +349,7 @@ object Restore : KoinComponent {
                 }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("rssStar")) {
+        if (isSelected("rssStar", selectedCategories) && BackupConfig.dbIsNotIgnored("rssStar")) {
             fileToListT<RssStar>(path, "rssStar.json")?.let {
                 try {
                     appDb.rssStarDao.insert(*it.toTypedArray())
@@ -205,7 +357,7 @@ object Restore : KoinComponent {
                 }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("replaceRule")) {
+        if (isSelected("replaceRule", selectedCategories) && BackupConfig.dbIsNotIgnored("replaceRule")) {
             fileToListT<ReplaceRule>(path, "replaceRule.json")?.let {
                 try {
                     appDb.replaceRuleDao.insert(*it.toTypedArray())
@@ -213,7 +365,7 @@ object Restore : KoinComponent {
                 }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("searchHistory")) {
+        if (isSelected("searchHistory", selectedCategories) && BackupConfig.dbIsNotIgnored("searchHistory")) {
             fileToListT<SearchKeyword>(path, "searchHistory.json")?.let {
                 try {
                     appDb.searchKeywordDao.insert(*it.toTypedArray())
@@ -221,7 +373,7 @@ object Restore : KoinComponent {
                 }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("sourceSub")) {
+        if (isSelected("sourceSub", selectedCategories) && BackupConfig.dbIsNotIgnored("sourceSub")) {
             fileToListT<RuleSub>(path, "sourceSub.json")?.let {
                 try {
                     appDb.ruleSubDao.insert(*it.toTypedArray())
@@ -229,7 +381,7 @@ object Restore : KoinComponent {
                 }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("txtTocRule")) {
+        if (isSelected("txtTocRule", selectedCategories) && BackupConfig.dbIsNotIgnored("txtTocRule")) {
             fileToListT<TxtTocRule>(path, "txtTocRule.json")?.let {
                 try {
                     appDb.txtTocRuleDao.insert(*it.toTypedArray())
@@ -237,12 +389,12 @@ object Restore : KoinComponent {
                 }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("httpTTS")) {
+        if (isSelected("httpTTS", selectedCategories) && BackupConfig.dbIsNotIgnored("httpTTS")) {
             fileToListT<HttpTTS>(path, "httpTTS.json")?.let {
                 restoreHttpTtsCatalogs(path, "httpTTS.json", it)
             }
         }
-        if (BackupConfig.dbIsNotIgnored("dictRule")) {
+        if (isSelected("dictRule", selectedCategories) && BackupConfig.dbIsNotIgnored("dictRule")) {
             fileToListT<DictRule>(path, "dictRule.json")?.let {
                 try {
                     appDb.dictRuleDao.insert(*it.toTypedArray())
@@ -250,7 +402,7 @@ object Restore : KoinComponent {
                 }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("keyboardAssists")) {
+        if (isSelected("keyboardAssists", selectedCategories) && BackupConfig.dbIsNotIgnored("keyboardAssists")) {
             fileToListT<KeyboardAssist>(path, "keyboardAssists.json")?.let {
                 try {
                     appDb.keyboardAssistsDao.insert(*it.toTypedArray())
@@ -258,32 +410,32 @@ object Restore : KoinComponent {
                 }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("homepageModules")) {
+        if (isSelected("homepageModules", selectedCategories) && BackupConfig.dbIsNotIgnored("homepageModules")) {
             fileToListT<HomepageModule>(path, "homepageModules.json")?.let {
-                appDb.homepageModuleDao.replaceAll(it)
+                appDb.homepageModuleDao.upsertAll(it)
             }
         }
-        if (BackupConfig.dbIsNotIgnored("homepageCustomSets")) {
+        if (isSelected("homepageCustomSets", selectedCategories) && BackupConfig.dbIsNotIgnored("homepageCustomSets")) {
             fileToListT<HomepageCustomSet>(path, "homepageCustomSets.json")?.let {
-                appDb.homepageCustomSetDao.replaceAll(it)
+                appDb.homepageCustomSetDao.insertAll(it)
             }
         }
-        if (BackupConfig.dbIsNotIgnored("highlightRule")) {
+        if (isSelected("highlightRule", selectedCategories) && BackupConfig.dbIsNotIgnored("highlightRule")) {
             fileToListT<HighlightRule>(path, "highlightRule.json")?.let {
-                appDb.highlightRuleDao.replaceAll(it)
+                appDb.highlightRuleDao.insertAll(it)
             }
         }
-        if (BackupConfig.dbIsNotIgnored("highlightTagRule")) {
+        if (isSelected("highlightTagRule", selectedCategories) && BackupConfig.dbIsNotIgnored("highlightTagRule")) {
             fileToListT<HighlightTagRule>(path, "highlightTagRule.json")?.let {
-                appDb.highlightTagRuleDao.replaceAll(it)
+                appDb.highlightTagRuleDao.insert(*it.toTypedArray())
             }
         }
-        if (BackupConfig.dbIsNotIgnored("tagGroupRule")) {
+        if (isSelected("tagGroupRule", selectedCategories) && BackupConfig.dbIsNotIgnored("tagGroupRule")) {
             fileToListT<TagGroupRule>(path, "tagGroupRule.json")?.let {
-                appDb.tagGroupRuleDao.replaceAll(it)
+                appDb.tagGroupRuleDao.insert(*it.toTypedArray())
             }
         }
-        if (BackupConfig.dbIsNotIgnored("readRecord")) {
+        if (isSelected("readRecord", selectedCategories) && BackupConfig.dbIsNotIgnored("readRecord")) {
             appDb.withTransaction {
                 fileToListT<ReadRecord>(path, "readRecord.json")?.forEach { readRecord ->
                     try { restoreReadRecord(readRecord) } catch (_: SQLiteConstraintException) { }
@@ -300,7 +452,7 @@ object Restore : KoinComponent {
             // 避免同一备份重复导入导致阅读时长翻倍。
             get<ReadRecordRepository>().reconcileRestoredReadRecordTotals()
         }
-        if (BackupConfig.dbIsNotIgnored("server")) {
+        if (isSelected("server", selectedCategories) && BackupConfig.dbIsNotIgnored("server")) {
             File(path, "servers.json").takeIf {
                 it.exists()
             }?.runCatching {
@@ -319,6 +471,8 @@ object Restore : KoinComponent {
             }
         }
         File(path, DirectLinkUpload.ruleFileName).takeIf {
+            mode != RestoreMode.KEEP_APPLICATION &&
+            isSelected("directLinkUploadRule", selectedCategories) &&
             it.exists()
         }?.runCatching {
             val json = readText()
@@ -327,7 +481,10 @@ object Restore : KoinComponent {
             AppLog.put("恢复直链上传出错\n${it.localizedMessage}", it)
         }
         //恢复主题配置
-        if (!BackupConfig.ignoreThemeConfig) {
+        if (mode != RestoreMode.KEEP_APPLICATION &&
+            isSelected("themeConfig", selectedCategories) &&
+            !BackupConfig.ignoreThemeConfig
+        ) {
             File(path, ThemeConfigStore.configFileName).takeIf {
                 it.exists()
             }?.runCatching {
@@ -338,6 +495,8 @@ object Restore : KoinComponent {
             }
         }
         File(path, BookCover.configFileName).takeIf {
+            mode != RestoreMode.KEEP_APPLICATION &&
+            isSelected("coverConfig", selectedCategories) &&
             it.exists() && !BackupConfig.ignoreCoverConfig
         }?.runCatching {
             val json = readText()
@@ -345,7 +504,10 @@ object Restore : KoinComponent {
         }?.onFailure {
             AppLog.put("恢复封面规则出错\n${it.localizedMessage}", it)
         }
-        if (!BackupConfig.ignoreReadConfig) {
+        if (mode != RestoreMode.KEEP_APPLICATION &&
+            isSelected("readConfig", selectedCategories) &&
+            !BackupConfig.ignoreReadConfig
+        ) {
             //恢复阅读界面配置
             File(path, ReadBookConfig.configFileName).takeIf {
                 it.exists()
@@ -379,12 +541,19 @@ object Restore : KoinComponent {
         // 恢复段评气泡包：新版备份是整棵 bubblePackages/ 目录，走目录事务整体替换；
         // 旧版备份（bubblePackages.zip）仍按逐包原子安装合并，老备份不能失效。
         val bubbleDir = File(path, Backup.bubblePackagesDirName)
-        if (bubbleDir.isDirectory) {
+        if (mode != RestoreMode.KEEP_APPLICATION &&
+            isSelected("bubblePackages", selectedCategories) &&
+            bubbleDir.isDirectory
+        ) {
             runCatching { restoreBubblePackageTree(bubbleDir) }.onFailure {
                 AppLog.put("恢复段评气泡出错\n${it.localizedMessage}", it)
             }
         } else {
-            File(path, Backup.legacyBubblePackagesFileName).takeIf { it.exists() }?.runCatching {
+            File(path, Backup.legacyBubblePackagesFileName).takeIf {
+                mode != RestoreMode.KEEP_APPLICATION &&
+                isSelected("bubblePackages", selectedCategories) &&
+                it.exists()
+            }?.runCatching {
                 restoreBubblePackages(this)
             }?.onFailure {
                 AppLog.put("恢复段评气泡出错\n${it.localizedMessage}", it)
@@ -393,7 +562,10 @@ object Restore : KoinComponent {
 
         // 恢复配置文件 (手动解析 XML，替代反射逻辑)
         val configFile = File(path, "config.xml")
-        if (configFile.exists()) {
+        if (mode != RestoreMode.KEEP_APPLICATION &&
+            isSelected("settings", selectedCategories) &&
+            configFile.exists()
+        ) {
             try {
                 val map = readXmlToMap(configFile)
                 if (map.isNotEmpty()) {
@@ -404,6 +576,9 @@ object Restore : KoinComponent {
             }
         }
 
+        if (applicationSnapshot.isNotEmpty()) {
+            restoreApplicationSnapshot(applicationSnapshot)
+        }
         appCtx.toastOnUi(R.string.restore_success)
         withContext(Main) {
             delay(100)

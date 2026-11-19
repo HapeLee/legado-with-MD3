@@ -5,11 +5,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.legado.app.R
 import io.legado.app.domain.gateway.BackupSettingsGateway
+import io.legado.app.domain.model.RestoreMode
 import io.legado.app.domain.model.settings.BackupSettings
 import io.legado.app.domain.usecase.BackupRestoreUseCase
 import io.legado.app.domain.usecase.WebDavBackupUseCase
 import io.legado.app.utils.isContentScheme
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -99,8 +101,24 @@ class BackupConfigViewModel(
             is BackupConfigIntent.PerformBackup -> performBackup(intent.path, intent.mode)
             BackupConfigIntent.RequestLocalRestore -> requestLocalRestore()
             is BackupConfigIntent.RestoreLocal -> restoreLocal(intent.uri)
+            is BackupConfigIntent.ToggleRestoreCategory -> toggleRestoreCategory(
+                intent.categoryId,
+                intent.selected,
+            )
+            is BackupConfigIntent.SetRestoreMode ->
+                _uiState.update { state ->
+                    state.restorePreview?.let { preview ->
+                        state.copy(restorePreview = preview.copy(mode = intent.mode))
+                    } ?: state
+                }
+            BackupConfigIntent.SelectAllRestoreCategories -> selectAllRestoreCategories()
+            BackupConfigIntent.ClearRestoreCategories -> clearRestoreCategories()
+            BackupConfigIntent.DismissRestorePreview ->
+                _uiState.update { it.copy(restorePreview = null) }
+            BackupConfigIntent.ConfirmRestorePreview -> confirmRestorePreview()
+            BackupConfigIntent.ConfirmClearRestore -> executeRestorePreview()
             BackupConfigIntent.RequestNetworkRestore -> loadNetworkBackups()
-            is BackupConfigIntent.RestoreNetwork -> restoreNetwork(intent.name)
+            is BackupConfigIntent.RestoreNetwork -> previewNetwork(intent.name)
             BackupConfigIntent.ConfirmLocalRestoreFallback -> requestLocalRestore()
             BackupConfigIntent.RequestImportOldData ->
                 _effects.tryEmit(BackupConfigEffect.LaunchImportOldDataPicker)
@@ -300,11 +318,92 @@ class BackupConfigViewModel(
     private fun restoreLocal(uri: String) {
         _uiState.update { it.copy(activeDialog = BackupConfigDialog.Loading(R.string.on_restore)) }
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { backupRestoreUseCase.restoreLocal(Uri.parse(uri).toString()) }
+            runCatching { backupRestoreUseCase.previewLocal(Uri.parse(uri).toString()) }
+                .fold(
+                    onSuccess = { preview ->
+                        withContext(Dispatchers.Main) {
+                            _uiState.update {
+                                it.copy(
+                                    activeDialog = null,
+                                    restorePreview = RestorePreviewState(
+                                        uri = uri,
+                                        preview = preview,
+                                        selectedCategories = preview.categories.keys.toImmutableSet(),
+                                    ),
+                                )
+                            }
+                        }
+                    },
+                    onFailure = { finishRestoreFailure(it.localizedMessage) },
+                )
+        }
+    }
+
+    private fun confirmRestorePreview() {
+        val previewState = _uiState.value.restorePreview ?: return
+        if (previewState.selectedCategories.isEmpty()) return
+        if (previewState.mode == RestoreMode.CLEAR_THEN_RESTORE) {
+            _uiState.update {
+                it.copy(activeDialog = BackupConfigDialog.ConfirmClearRestore(previewState.selectedCategories.size))
+            }
+        } else {
+            executeRestorePreview()
+        }
+    }
+
+    private fun executeRestorePreview() {
+        val previewState = _uiState.value.restorePreview ?: return
+        if (previewState.selectedCategories.isEmpty()) return
+        _uiState.update { it.copy(activeDialog = null, restorePreview = null) }
+        previewState.networkName?.let { name ->
+            restoreNetworkDirect(name, previewState.mode, previewState.selectedCategories)
+        } ?: previewState.uri?.let { uri ->
+            restoreLocalDirect(uri, previewState.mode, previewState.selectedCategories)
+        }
+    }
+
+    private fun restoreLocalDirect(uri: String, mode: RestoreMode, selectedCategories: Set<String>) {
+        _uiState.update { it.copy(activeDialog = BackupConfigDialog.Loading(R.string.on_restore)) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                backupRestoreUseCase.restoreLocal(
+                    Uri.parse(uri).toString(),
+                    mode,
+                    selectedCategories,
+                )
+            }
                 .fold(
                     onSuccess = { finishRestoreSuccess() },
                     onFailure = { finishRestoreFailure(it.localizedMessage) },
                 )
+        }
+    }
+
+    private fun toggleRestoreCategory(categoryId: String, selected: Boolean) {
+        _uiState.update { state ->
+            val preview = state.restorePreview ?: return@update state
+            val categories = preview.selectedCategories.toMutableSet().apply {
+                if (selected) add(categoryId) else remove(categoryId)
+            }
+            state.copy(restorePreview = preview.copy(selectedCategories = categories.toImmutableSet()))
+        }
+    }
+
+    private fun selectAllRestoreCategories() {
+        _uiState.update { state ->
+            val preview = state.restorePreview ?: return@update state
+            state.copy(
+                restorePreview = preview.copy(
+                    selectedCategories = preview.preview.categories.keys.toImmutableSet(),
+                )
+            )
+        }
+    }
+
+    private fun clearRestoreCategories() {
+        _uiState.update { state ->
+            val preview = state.restorePreview ?: return@update state
+            state.copy(restorePreview = preview.copy(selectedCategories = emptySet<String>().toImmutableSet()))
         }
     }
 
@@ -339,12 +438,44 @@ class BackupConfigViewModel(
         }
     }
 
-    private fun restoreNetwork(name: String) {
+    private fun previewNetwork(name: String) {
         _uiState.update {
             it.copy(activeSheet = null, activeDialog = BackupConfigDialog.Loading(R.string.on_restore))
         }
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { webDavBackupUseCase.restore(name) }
+            runCatching { webDavBackupUseCase.preview(name) }
+                .fold(
+                    onSuccess = { preview ->
+                        withContext(Dispatchers.Main) {
+                            _uiState.update {
+                                it.copy(
+                                    activeDialog = null,
+                                    restorePreview = RestorePreviewState(
+                                        networkName = name,
+                                        preview = preview,
+                                        selectedCategories = preview.categories.keys.toImmutableSet(),
+                                    ),
+                                )
+                            }
+                        }
+                    },
+                    onFailure = { finishRestoreFailure(it.localizedMessage, webDav = true) },
+                )
+        }
+    }
+
+    private fun restoreNetworkDirect(name: String, mode: RestoreMode, selectedCategories: Set<String>) {
+        _uiState.update {
+            it.copy(activeDialog = BackupConfigDialog.Loading(R.string.on_restore))
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                webDavBackupUseCase.restore(
+                    name,
+                    mode,
+                    selectedCategories,
+                )
+            }
                 .fold(
                     onSuccess = { finishRestoreSuccess() },
                     onFailure = { finishRestoreFailure(it.localizedMessage, webDav = true) },
