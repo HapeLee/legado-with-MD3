@@ -13,6 +13,7 @@ import io.legado.app.help.storage.Backup
 import io.legado.app.help.storage.BackupRestoreLock
 import io.legado.app.help.storage.Restore
 import io.legado.app.domain.model.RestoreMode
+import io.legado.app.domain.model.RestoreOperationResult
 import io.legado.app.domain.model.WebDavFailureException
 import io.legado.app.domain.model.WebDavFailureKind
 import io.legado.app.lib.webdav.Authorization
@@ -217,8 +218,8 @@ object AppWebDav {
     }
 
     @Throws(WebDavException::class)
-    suspend fun restoreWebDav(name: String) {
-        restoreWebDav(name, RestoreMode.USE_BACKUP, emptySet())
+    suspend fun restoreWebDav(name: String): RestoreOperationResult {
+        return restoreWebDav(name, RestoreMode.USE_BACKUP, emptySet())
     }
 
     @Throws(WebDavException::class)
@@ -226,17 +227,18 @@ object AppWebDav {
         name: String,
         mode: RestoreMode,
         selectedCategories: Set<String> = emptySet(),
-    ) {
-        authorization?.let {
+    ): RestoreOperationResult {
+        return authorization?.let {
             val webDav = WebDav(rootWebDavUrl + name, it)
             BackupRestoreLock.withLock {
                 webDav.downloadTo(Backup.zipFilePath, true)
                 FileUtils.delete(Backup.backupPath)
                 ZipUtils.unZipToPath(File(Backup.zipFilePath), Backup.backupPath)
-                Restore.restoreUnzipped(Backup.backupPath, mode, selectedCategories)
+                val result = Restore.restoreUnzipped(Backup.backupPath, mode, selectedCategories)
                 LocalConfig.lastBackup = System.currentTimeMillis()
+                result
             }
-        }
+        } ?: throw NoStackTraceException("webDav未配置")
     }
 
     suspend fun previewWebDav(name: String) = BackupRestoreLock.withLock {

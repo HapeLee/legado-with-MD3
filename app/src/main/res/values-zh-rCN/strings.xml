@@ -4046,4 +4046,23 @@
     <string name="webdav_test_remote_failed">WebDAV 服务拒绝了请求，或不支持所需操作</string>
     <string name="webdav_test_unknown_failure">WebDAV 配置测试失败，请检查地址和账号设置</string>
     <string name="webdav_no_backup_file">WebDAV 中没有找到备份文件</string>
+    <string name="restore_result">恢复结果</string>
+    <string name="backup_result">备份结果</string>
+    <string name="backup_result_summary">已写入 %1$d 个类别</string>
+    <string name="backup_result_webdav_failed">本地备份已完成，但 WebDAV 上传失败（%1$d 个类别）</string>
+    <string name="backup_result_failed">备份失败：%1$s</string>
+    <string name="backup_result_category">%1$s</string>
+    <string name="backup_result_count">已写入 %1$d 项</string>
+    <string name="restore_result_summary">本次处理 %1$d 个类别</string>
+    <string name="restore_result_failed_summary">恢复失败：%1$s</string>
+    <string name="restore_result_expand_all">全部展开</string>
+    <string name="restore_result_collapse_all">全部收起</string>
+    <string name="restore_result_category_title">%1$s —— %2$s</string>
+    <string name="restore_result_category_detail">备份 %1$d 项，恢复前 %2$d 项，恢复后 %3$d 项</string>
+    <string name="restore_result_restored">已恢复</string>
+    <string name="restore_result_unchanged">无变化</string>
+    <string name="restore_result_empty">备份为空</string>
+    <string name="restore_result_not_selected">未选择</string>
+    <string name="restore_result_ignored">已忽略</string>
+    <string name="restore_result_failed">失败</string>
 </resources>

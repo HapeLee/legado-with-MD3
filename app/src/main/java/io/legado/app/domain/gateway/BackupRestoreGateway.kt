@@ -1,15 +1,17 @@
 package io.legado.app.domain.gateway
 
+import io.legado.app.domain.model.BackupOperationResult
 import io.legado.app.domain.model.RestoreMode
+import io.legado.app.domain.model.RestoreOperationResult
 import io.legado.app.domain.model.RestorePreview
 
 interface BackupRestoreGateway {
-    suspend fun backup(path: String?, mode: String)
-    suspend fun restoreLocal(uri: String)
+    suspend fun backup(path: String?, mode: String): BackupOperationResult
+    suspend fun restoreLocal(uri: String): RestoreOperationResult
     suspend fun restoreLocal(
         uri: String,
         mode: RestoreMode,
         selectedCategories: Set<String> = emptySet(),
-    )
+    ): RestoreOperationResult
     suspend fun previewLocal(uri: String): RestorePreview
 }

@@ -39,11 +39,21 @@ object BackupManifestScanner {
             }
         }.toMutableList()
 
-        if (File(root, Backup.bubblePackagesDirName).isDirectory) {
+        val bubbleDir = File(root, Backup.bubblePackagesDirName)
+        val legacyBubbleFile = File(root, Backup.legacyBubblePackagesFileName)
+        if (bubbleDir.isDirectory || legacyBubbleFile.isFile) {
             categories += BackupScanCategory(
                 id = "bubblePackages",
                 status = BACKUP_MANIFEST_STATUS_DATA,
-                files = listOf(Backup.bubblePackagesDirName),
+                itemCount = if (bubbleDir.isDirectory) {
+                    bubbleDir.listFiles()?.count { it.isDirectory } ?: 0
+                } else {
+                    1
+                },
+                files = listOfNotNull(
+                    Backup.bubblePackagesDirName.takeIf { bubbleDir.isDirectory },
+                    Backup.legacyBubblePackagesFileName.takeIf { legacyBubbleFile.isFile },
+                ),
             )
         }
         if (File(root, Backup.backgroundDirName).isDirectory) {

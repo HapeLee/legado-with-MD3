@@ -344,9 +344,6 @@ object BackupConfig {
         PreferKey.chineseConverterType,
         PreferKey.titleBarCompact,
         PreferKey.moreActionsConfig,
-        PreferKey.titleBarButtons,
-        PreferKey.bottomBarButtons,
-        PreferKey.titleBarActions,
     )
 
     private val themePrefKeys = arrayOf(

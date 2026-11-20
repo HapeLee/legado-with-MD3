@@ -3125,4 +3125,23 @@
     <string name="hyper_os4_components">HyperOS 4 風格元件</string>
     <string name="hyper_os4_components_summary">在 Miuix 主題下使用玻璃頂欄、標籤頁與下拉選單。需要 Android 13 與系統模糊支援。</string>
     <string name="paragraph_comment_height_percent">%1$d%%</string>
+    <string name="restore_result">還原結果</string>
+    <string name="backup_result">備份結果</string>
+    <string name="backup_result_summary">已寫入 %1$d 個類別</string>
+    <string name="backup_result_webdav_failed">本機備份已完成，但 WebDAV 上傳失敗（%1$d 個類別）</string>
+    <string name="backup_result_failed">備份失敗：%1$s</string>
+    <string name="backup_result_category">%1$s</string>
+    <string name="backup_result_count">已寫入 %1$d 項</string>
+    <string name="restore_result_summary">本次處理 %1$d 個類別</string>
+    <string name="restore_result_failed_summary">還原失敗：%1$s</string>
+    <string name="restore_result_expand_all">全部展開</string>
+    <string name="restore_result_collapse_all">全部收起</string>
+    <string name="restore_result_category_title">%1$s —— %2$s</string>
+    <string name="restore_result_category_detail">備份 %1$d 項，還原前 %2$d 項，還原後 %3$d 項</string>
+    <string name="restore_result_restored">已還原</string>
+    <string name="restore_result_unchanged">無變化</string>
+    <string name="restore_result_empty">備份為空</string>
+    <string name="restore_result_not_selected">未選取</string>
+    <string name="restore_result_ignored">已忽略</string>
+    <string name="restore_result_failed">失敗</string>
 </resources>

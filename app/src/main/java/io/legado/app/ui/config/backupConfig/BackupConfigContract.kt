@@ -2,7 +2,9 @@ package io.legado.app.ui.config.backupConfig
 
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
+import io.legado.app.domain.model.BackupOperationResult
 import io.legado.app.domain.model.RestoreMode
+import io.legado.app.domain.model.RestoreOperationResult
 import io.legado.app.domain.model.RestorePreview
 import io.legado.app.domain.model.settings.BackupSettings
 import kotlinx.collections.immutable.ImmutableList
@@ -21,6 +23,8 @@ data class BackupConfigUiState(
     val dbIgnoreItems: ImmutableList<BackupIgnoreItem> = persistentListOf(),
     val backupDbIgnoreItems: ImmutableList<BackupIgnoreItem> = persistentListOf(),
     val restorePreview: RestorePreviewState? = null,
+    val restoreResult: RestoreOperationResult? = null,
+    val backupResult: BackupOperationResult? = null,
 )
 
 @Stable
@@ -101,6 +105,8 @@ sealed interface BackupConfigIntent {
     data object SelectAllRestoreCategories : BackupConfigIntent
     data object ClearRestoreCategories : BackupConfigIntent
     data object DismissRestorePreview : BackupConfigIntent
+    data object DismissRestoreResult : BackupConfigIntent
+    data object DismissBackupResult : BackupConfigIntent
     data object ConfirmRestorePreview : BackupConfigIntent
     data object ConfirmClearRestore : BackupConfigIntent
     data object RequestNetworkRestore : BackupConfigIntent

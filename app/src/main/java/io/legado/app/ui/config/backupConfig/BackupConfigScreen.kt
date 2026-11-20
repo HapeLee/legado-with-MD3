@@ -5,6 +5,7 @@ import io.legado.app.feature.settings.search.SearchableSettingsList
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -44,6 +46,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
+import io.legado.app.domain.model.RestoreCategoryStatus
 import io.legado.app.help.storage.ImportOldData
 import io.legado.app.lib.permission.Permissions
 import io.legado.app.lib.permission.PermissionsCompat
@@ -316,6 +319,8 @@ fun BackupConfigScreen(
     BackupConfigSheets(state, onIntent)
     BackupConfigDialogs(state, onIntent)
     RestorePreviewDialog(state, onIntent)
+    RestoreResultDialog(state, onIntent)
+    BackupResultDialog(state, onIntent)
 }
 
 @Composable
@@ -569,19 +574,172 @@ private fun RestorePreviewDialog(
 }
 
 @Composable
-private fun restorePreviewCategoryTitle(categoryId: String, count: Int): String {
-    val title = when (categoryId) {
-        "bookshelf" -> stringResource(R.string.bookshelf)
-        "bookmark" -> stringResource(R.string.bookmark)
-        "bookSource" -> stringResource(R.string.book_source)
-        "rssSource" -> stringResource(R.string.rss_source)
-        "readRecord" -> stringResource(R.string.read_record)
-        "themeConfig" -> stringResource(R.string.theme)
-        "backgroundResources" -> stringResource(R.string.restore_background_resources)
-        "configResources" -> stringResource(R.string.restore_config_resources)
-        else -> categoryId
-    }
-    return stringResource(R.string.restore_preview_category, title, count)
+private fun restorePreviewCategoryTitle(categoryId: String, count: Int): String =
+    stringResource(R.string.restore_preview_category, restoreCategoryName(categoryId), count)
+
+@Composable
+private fun RestoreResultDialog(
+    state: BackupConfigUiState,
+    onIntent: (BackupConfigIntent) -> Unit,
+) {
+    val result = state.restoreResult ?: return
+    var expandedIds by remember(result) { mutableStateOf(result.categories.map { it.categoryId }.toSet()) }
+    AppAlertDialog(
+        show = true,
+        onDismissRequest = { onIntent(BackupConfigIntent.DismissRestoreResult) },
+        title = stringResource(R.string.restore_result),
+        text = if (result.success) {
+            stringResource(R.string.restore_result_summary, result.categories.size)
+        } else {
+            stringResource(R.string.restore_result_failed_summary, result.message.orEmpty())
+        },
+        content = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (!result.success) {
+                    Text(
+                        text = stringResource(R.string.restore_result_failed),
+                        color = LegadoTheme.colorScheme.error,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MediumTonalButton(
+                        text = stringResource(R.string.restore_result_expand_all),
+                        onClick = { expandedIds = result.categories.map { it.categoryId }.toSet() },
+                        modifier = Modifier.weight(1f),
+                    )
+                    MediumTonalButton(
+                        text = stringResource(R.string.restore_result_collapse_all),
+                        onClick = { expandedIds = emptySet() },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                result.categories.forEach { item ->
+                    val title = restoreCategoryName(item.categoryId)
+                    val statusText = when (item.status) {
+                        RestoreCategoryStatus.RESTORED -> stringResource(R.string.restore_result_restored)
+                        RestoreCategoryStatus.UNCHANGED -> stringResource(R.string.restore_result_unchanged)
+                        RestoreCategoryStatus.EMPTY -> stringResource(R.string.restore_result_empty)
+                        RestoreCategoryStatus.NOT_SELECTED -> stringResource(R.string.restore_result_not_selected)
+                        RestoreCategoryStatus.IGNORED -> stringResource(R.string.restore_result_ignored)
+                        RestoreCategoryStatus.FAILED -> stringResource(R.string.restore_result_failed)
+                    }
+                    val statusColor = if (item.status == RestoreCategoryStatus.FAILED) {
+                        LegadoTheme.colorScheme.error
+                    } else {
+                        LegadoTheme.colorScheme.onSurface
+                    }
+                    val expanded = item.categoryId in expandedIds
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                expandedIds = expandedIds.toMutableSet().apply {
+                                    if (expanded) remove(item.categoryId) else add(item.categoryId)
+                                }
+                            }
+                            .padding(vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.restore_result_category_title, title, statusText),
+                            color = statusColor,
+                        )
+                        if (expanded) {
+                            Text(
+                                text = stringResource(
+                                    R.string.restore_result_category_detail,
+                                    item.backupCount,
+                                    item.beforeCount,
+                                    item.afterCount,
+                                ),
+                                color = LegadoTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmText = stringResource(R.string.close),
+        onConfirm = { onIntent(BackupConfigIntent.DismissRestoreResult) },
+        dismissText = stringResource(R.string.close),
+        onDismiss = { onIntent(BackupConfigIntent.DismissRestoreResult) },
+    )
+}
+
+@Composable
+private fun BackupResultDialog(
+    state: BackupConfigUiState,
+    onIntent: (BackupConfigIntent) -> Unit,
+) {
+    val result = state.backupResult ?: return
+    var expandedIds by remember(result) { mutableStateOf(result.categories.map { it.categoryId }.toSet()) }
+    AppAlertDialog(
+        show = true,
+        onDismissRequest = { onIntent(BackupConfigIntent.DismissBackupResult) },
+        title = stringResource(R.string.backup_result),
+        text = when {
+            !result.success -> stringResource(R.string.backup_result_failed, result.message.orEmpty())
+            result.webDavFailureKind != null -> stringResource(
+                R.string.backup_result_webdav_failed,
+                result.categories.size,
+            )
+            else -> stringResource(R.string.backup_result_summary, result.categories.size)
+        },
+        content = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MediumTonalButton(
+                        text = stringResource(R.string.restore_result_expand_all),
+                        onClick = { expandedIds = result.categories.map { it.categoryId }.toSet() },
+                        modifier = Modifier.weight(1f),
+                    )
+                    MediumTonalButton(
+                        text = stringResource(R.string.restore_result_collapse_all),
+                        onClick = { expandedIds = emptySet() },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                result.categories.forEach { item ->
+                    val title = restoreCategoryName(item.categoryId)
+                    val expanded = item.categoryId in expandedIds
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                expandedIds = expandedIds.toMutableSet().apply {
+                                    if (expanded) remove(item.categoryId) else add(item.categoryId)
+                                }
+                            }
+                            .padding(vertical = 4.dp),
+                    ) {
+                        Text(text = stringResource(R.string.backup_result_category, title))
+                        if (expanded) {
+                            Text(
+                                text = stringResource(R.string.backup_result_count, item.itemCount),
+                                color = LegadoTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmText = stringResource(R.string.close),
+        onConfirm = { onIntent(BackupConfigIntent.DismissBackupResult) },
+        dismissText = stringResource(R.string.close),
+        onDismiss = { onIntent(BackupConfigIntent.DismissBackupResult) },
+    )
+}
+
+@Composable
+private fun restoreCategoryName(categoryId: String): String = when (categoryId) {
+    "bookshelf" -> stringResource(R.string.bookshelf)
+    "bookmark" -> stringResource(R.string.bookmark)
+    "bookSource" -> stringResource(R.string.book_source)
+    "rssSource" -> stringResource(R.string.rss_source)
+    "readRecord" -> stringResource(R.string.read_record)
+    "themeConfig" -> stringResource(R.string.theme)
+    "backgroundResources" -> stringResource(R.string.restore_background_resources)
+    "configResources" -> stringResource(R.string.restore_config_resources)
+    else -> categoryId
 }
 
 @Composable

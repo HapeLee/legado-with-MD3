@@ -5,7 +5,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.legado.app.R
 import io.legado.app.domain.gateway.BackupSettingsGateway
+import io.legado.app.domain.model.BackupOperationResult
 import io.legado.app.domain.model.RestoreMode
+import io.legado.app.domain.model.RestoreOperationResult
 import io.legado.app.domain.model.WebDavFailureException
 import io.legado.app.domain.model.WebDavFailureKind
 import io.legado.app.domain.model.settings.BackupSettings
@@ -117,6 +119,10 @@ class BackupConfigViewModel(
             BackupConfigIntent.ClearRestoreCategories -> clearRestoreCategories()
             BackupConfigIntent.DismissRestorePreview ->
                 _uiState.update { it.copy(restorePreview = null) }
+            BackupConfigIntent.DismissRestoreResult ->
+                _uiState.update { it.copy(restoreResult = null) }
+            BackupConfigIntent.DismissBackupResult ->
+                _uiState.update { it.copy(backupResult = null) }
             BackupConfigIntent.ConfirmRestorePreview -> confirmRestorePreview()
             BackupConfigIntent.ConfirmClearRestore -> executeRestorePreview()
             BackupConfigIntent.RequestNetworkRestore -> loadNetworkBackups()
@@ -191,7 +197,11 @@ class BackupConfigViewModel(
     }
 
     private fun webDavFailureMessageRes(error: Throwable): Int = when {
-        error is WebDavFailureException -> when (error.kind) {
+        error is WebDavFailureException -> webDavFailureMessageRes(error.kind)
+        else -> webDavFailureMessageRes(error.localizedMessage.orEmpty())
+    }
+
+    private fun webDavFailureMessageRes(kind: WebDavFailureKind): Int = when (kind) {
             WebDavFailureKind.INVALID_ADDRESS -> R.string.webdav_test_invalid_address
             WebDavFailureKind.ACCOUNT_EMPTY -> R.string.webdav_test_account_empty
             WebDavFailureKind.PASSWORD_EMPTY -> R.string.webdav_test_password_empty
@@ -200,20 +210,20 @@ class BackupConfigViewModel(
             WebDavFailureKind.REMOTE_SERVICE -> R.string.webdav_test_remote_failed
             WebDavFailureKind.UNKNOWN -> R.string.webdav_test_unknown_failure
         }
-        else -> {
-            val message = error.localizedMessage.orEmpty().lowercase()
-            when {
-                "401" in message || "认证" in message || "授权" in message ||
-                    "authentication" in message || "unauthorized" in message ->
+
+    private fun webDavFailureMessageRes(message: String): Int {
+        val normalized = message.lowercase()
+        return when {
+                "401" in normalized || "认证" in normalized || "授权" in normalized ||
+                    "authentication" in normalized || "unauthorized" in normalized ->
                     R.string.webdav_test_authentication_failed
-                "timeout" in message || "unknownhost" in message ||
-                    "连接" in message || "network" in message ->
+                "timeout" in normalized || "unknownhost" in normalized ||
+                    "连接" in normalized || "network" in normalized ->
                     R.string.webdav_test_network_failed
-                "501" in message || "405" in message || "not implemented" in message ->
+                "501" in normalized || "405" in normalized || "not implemented" in normalized ->
                     R.string.webdav_test_remote_failed
                 else -> R.string.webdav_test_unknown_failure
             }
-        }
     }
 
     private fun toggleIgnoreItem(key: String, value: Boolean) {
@@ -321,13 +331,22 @@ class BackupConfigViewModel(
     }
 
     private fun performBackup(path: String, mode: String) {
-        _uiState.update { it.copy(activeDialog = BackupConfigDialog.Loading(R.string.backup)) }
+        _uiState.update {
+            it.copy(
+                activeDialog = BackupConfigDialog.Loading(R.string.backup),
+                backupResult = null,
+            )
+        }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { backupRestoreUseCase.backup(path, mode) }
-                .onSuccess {
+                .onSuccess { result ->
                     withContext(Dispatchers.Main) {
-                        _uiState.update { it.copy(activeDialog = null) }
-                        _effects.tryEmit(BackupConfigEffect.ShowMessage(R.string.backup_success))
+                        _uiState.update { it.copy(activeDialog = null, backupResult = result) }
+                        result.webDavFailureKind?.let { kind ->
+                            _effects.tryEmit(
+                                BackupConfigEffect.ShowMessage(webDavFailureMessageRes(kind))
+                            )
+                        }
                     }
                 }
                 .onFailure { error ->
@@ -354,7 +373,7 @@ class BackupConfigViewModel(
     }
 
     private fun restoreLocal(uri: String) {
-        _uiState.update { it.copy(activeDialog = BackupConfigDialog.Loading(R.string.on_restore)) }
+        _uiState.update { it.copy(activeDialog = BackupConfigDialog.Loading(R.string.on_restore), restoreResult = null) }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { backupRestoreUseCase.previewLocal(Uri.parse(uri).toString()) }
                 .fold(
@@ -401,7 +420,7 @@ class BackupConfigViewModel(
     }
 
     private fun restoreLocalDirect(uri: String, mode: RestoreMode, selectedCategories: Set<String>) {
-        _uiState.update { it.copy(activeDialog = BackupConfigDialog.Loading(R.string.on_restore)) }
+        _uiState.update { it.copy(activeDialog = BackupConfigDialog.Loading(R.string.on_restore), restoreResult = null) }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 backupRestoreUseCase.restoreLocal(
@@ -411,8 +430,8 @@ class BackupConfigViewModel(
                 )
             }
                 .fold(
-                    onSuccess = { finishRestoreSuccess() },
-                    onFailure = { finishRestoreFailure(it) },
+                    onSuccess = { result -> finishRestoreSuccess(result) },
+                    onFailure = { finishRestoreFailure(it, showResult = true) },
                 )
         }
     }
@@ -511,7 +530,10 @@ class BackupConfigViewModel(
 
     private fun restoreNetworkDirect(name: String, mode: RestoreMode, selectedCategories: Set<String>) {
         _uiState.update {
-            it.copy(activeDialog = BackupConfigDialog.Loading(R.string.on_restore))
+            it.copy(
+                activeDialog = BackupConfigDialog.Loading(R.string.on_restore),
+                restoreResult = null,
+            )
         }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
@@ -522,20 +544,32 @@ class BackupConfigViewModel(
                 )
             }
                 .fold(
-                    onSuccess = { finishRestoreSuccess() },
-                    onFailure = { finishRestoreFailure(it, webDav = true) },
+                    onSuccess = { result -> finishRestoreSuccess(result) },
+                    onFailure = { finishRestoreFailure(it, webDav = true, showResult = true) },
                 )
         }
     }
 
-    private suspend fun finishRestoreSuccess() = withContext(Dispatchers.Main) {
-        _uiState.update { it.copy(activeDialog = null) }
+    private suspend fun finishRestoreSuccess(result: RestoreOperationResult) = withContext(Dispatchers.Main) {
+        _uiState.update { it.copy(activeDialog = null, restoreResult = result) }
         _effects.tryEmit(BackupConfigEffect.ShowMessage(R.string.restore_success))
     }
 
-    private suspend fun finishRestoreFailure(error: Throwable, webDav: Boolean = false) =
-        withContext(Dispatchers.Main) {
-            _uiState.update { it.copy(activeDialog = null) }
+    private suspend fun finishRestoreFailure(
+        error: Throwable,
+        webDav: Boolean = false,
+        showResult: Boolean = false,
+    ) = withContext(Dispatchers.Main) {
+            _uiState.update {
+                it.copy(
+                    activeDialog = null,
+                    restoreResult = if (showResult) {
+                        RestoreOperationResult(success = false, message = error.localizedMessage)
+                    } else {
+                        it.restoreResult
+                    },
+                )
+            }
             if (webDav) {
                 _effects.tryEmit(BackupConfigEffect.ShowMessage(webDavFailureMessageRes(error)))
             } else {

@@ -4,6 +4,10 @@ import android.content.Context
 import android.net.Uri
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
+import io.legado.app.domain.model.BackupCategoryResult
+import io.legado.app.domain.model.BackupOperationResult
+import io.legado.app.domain.model.WebDavFailureException
+import io.legado.app.domain.model.WebDavFailureKind
 import io.legado.app.BuildConfig
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.PreferKey
@@ -113,15 +117,15 @@ object Backup {
         }
     }
 
-    suspend fun backupLocked(context: Context, path: String?, mode: String = "both") {
-        BackupRestoreLock.withLock {
+    suspend fun backupLocked(context: Context, path: String?, mode: String = "both"): BackupOperationResult {
+        return BackupRestoreLock.withLock {
             withContext(IO) {
                 backup(context, path, mode)
             }
         }
     }
 
-    private suspend fun backup(context: Context, path: String?, mode: String = "both") {
+    private suspend fun backup(context: Context, path: String?, mode: String = "both"): BackupOperationResult {
         LogUtils.d(TAG, "开始备份 path:$path")
         LocalConfig.lastBackup = System.currentTimeMillis()
         val aes = BackupAES()
@@ -308,7 +312,9 @@ object Backup {
         } else {
             zipFileName
         }
-        if (ZipUtils.zipFiles(paths, zipFilePath)) {
+        val zipped = ZipUtils.zipFiles(paths, zipFilePath)
+        var webDavFailureKind: WebDavFailureKind? = null
+        if (zipped) {
             if (mode == "both" || mode == "local") {
                 when {
                     path.isNullOrBlank() -> {
@@ -329,9 +335,26 @@ object Backup {
                     AppWebDav.backUpWebDav(zipFileName)
                 } catch (e: Exception) {
                     AppLog.put("上传备份至webdav失败\n$e", e)
+                    webDavFailureKind = (e as? WebDavFailureException)?.kind
+                        ?: WebDavFailureKind.UNKNOWN
                     if (mode == "webdav") throw e
                 }
             }
+        }
+        val scan = if (zipped) BackupManifestScanner.scan(File(backupPath)) else null
+        val result = if (zipped) {
+            BackupOperationResult(
+                success = true,
+                categories = scan?.categories.orEmpty().map { category ->
+                    BackupCategoryResult(
+                        categoryId = category.id,
+                        itemCount = category.itemCount ?: category.files.size,
+                    )
+                },
+                webDavFailureKind = webDavFailureKind,
+            )
+        } else {
+            BackupOperationResult(success = false, message = "无法生成备份压缩文件")
         }
         FileUtils.delete(backupPath)
         FileUtils.delete(zipFilePath)
@@ -345,9 +368,10 @@ object Backup {
         }.let {
             AppWebDav.upBgs(it.toTypedArray())
         }
+        return result
     }
 
-    private fun backupConfigResources(configMap: MutableMap<String, Any?>, path: String) {
+    private suspend fun backupConfigResources(configMap: MutableMap<String, Any>, path: String) {
         val resourceKeys = setOf(
             PreferKey.appFontPath,
             PreferKey.largeContainerBackgroundImageLight,
@@ -362,12 +386,25 @@ object Backup {
         var copied = false
         configMap.entries.toList().forEach { (key, rawValue) ->
             if (key !in resourceKeys && !key.startsWith("navIcon")) return@forEach
-            val source = (rawValue as? String)?.takeIf { it.isNotBlank() }?.let(::File)
-                ?: return@forEach
-            if (!source.isFile) return@forEach
+            val value = (rawValue as? String)?.takeIf { it.isNotBlank() } ?: return@forEach
+            val uri = value.takeIf { it.startsWith("content://") }?.let(Uri::parse)
+            val sourceFile = uri?.let { null } ?: File(value).takeIf { it.isFile }
+            val sourceName = if (uri != null) {
+                DocumentFile.fromSingleUri(appCtx, uri)?.name
+                    ?: uri.lastPathSegment?.substringAfterLast('/')
+            } else {
+                sourceFile?.name
+            }?.takeIf { it.isNotBlank() } ?: return@forEach
+            val targetName = "${key}_${sourceName}"
             targetDir.mkdirs()
-            val targetName = "${key}_${source.name}"
-            source.copyTo(File(targetDir, targetName), overwrite = true)
+            val target = File(targetDir, targetName)
+            if (uri != null) {
+                appCtx.contentResolver.openInputStream(uri)?.use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                } ?: return@forEach
+            } else {
+                sourceFile?.copyTo(target, overwrite = true) ?: return@forEach
+            }
             configMap[key] = "backup-resource:$targetName"
             copied = true
         }
@@ -433,18 +470,36 @@ object Backup {
     private suspend fun backupBackgrounds(path: String) = withContext(IO) {
         val target = File(path, backgroundDirName)
         FileUtils.delete(target)
-        val sources = readStyleGateway.allBackgroundImagePaths()
-            .mapNotNull { value ->
-                if (value.contains(File.separator)) File(value)
-                else appCtx.externalFiles.getFile("bg", value)
+        val values = readStyleGateway.allBackgroundImagePaths().distinct()
+        if (values.isEmpty()) return@withContext
+        var copied = false
+        values.forEach { value ->
+            val uri = value.takeIf { it.startsWith("content://") }?.let(Uri::parse)
+            val sourceFile = if (uri == null) {
+                if (value.contains(File.separator)) File(value) else appCtx.externalFiles.getFile("bg", value)
+            } else {
+                null
             }
-            .filter { it.isFile }
-            .distinctBy { it.name }
-        if (sources.isEmpty()) return@withContext
-        target.mkdirs()
-        sources.forEach { source ->
-            source.copyTo(File(target, source.name), overwrite = true)
+            val name = if (uri != null) {
+                DocumentFile.fromSingleUri(appCtx, uri)?.name
+                    ?: uri.lastPathSegment?.substringAfterLast('/')
+            } else {
+                sourceFile?.name
+            }?.takeIf { it.isNotBlank() } ?: return@forEach
+            val targetFile = File(target, name)
+            if (uri != null) {
+                appCtx.contentResolver.openInputStream(uri)?.use { input ->
+                    target.mkdirs()
+                    targetFile.outputStream().use { output -> input.copyTo(output) }
+                    copied = true
+                }
+            } else if (sourceFile?.isFile == true) {
+                target.mkdirs()
+                sourceFile.copyTo(targetFile, overwrite = true)
+                copied = true
+            }
         }
+        if (!copied) FileUtils.delete(target)
     }
 
     /**

@@ -40,6 +40,9 @@ import io.legado.app.data.repository.ReadRecordRepository
 import io.legado.app.domain.gateway.AppLocaleGateway
 import io.legado.app.domain.gateway.ReadStyleGateway
 import io.legado.app.domain.model.RestoreMode
+import io.legado.app.domain.model.RestoreOperationResult
+import io.legado.app.domain.model.RestoreCategoryResult
+import io.legado.app.domain.model.RestoreCategoryStatus
 import io.legado.app.domain.model.RestorePreview
 import io.legado.app.data.repository.HttpTtsRepository
 import io.legado.app.data.entities.ReadAloudVoiceEntity
@@ -63,7 +66,9 @@ import io.legado.app.utils.FileUtils
 import io.legado.app.utils.GSON
 import io.legado.app.utils.LogUtils
 import io.legado.app.utils.compress.ZipUtils
+import io.legado.app.utils.externalFiles
 import io.legado.app.utils.fromJsonArray
+import io.legado.app.utils.getFile
 import io.legado.app.utils.getPrefString
 import io.legado.app.utils.isContentScheme
 import io.legado.app.utils.isJsonArray
@@ -129,8 +134,8 @@ object Restore : KoinComponent {
         }
     }
 
-    suspend fun restore(context: Context, uri: Uri) {
-        restore(context, uri, RestoreMode.USE_BACKUP, emptySet())
+    suspend fun restore(context: Context, uri: Uri): RestoreOperationResult {
+        return restore(context, uri, RestoreMode.USE_BACKUP, emptySet())
     }
 
     suspend fun restore(
@@ -138,8 +143,8 @@ object Restore : KoinComponent {
         uri: Uri,
         mode: RestoreMode,
         selectedCategories: Set<String> = emptySet(),
-    ) {
-        BackupRestoreLock.withLock {
+    ): RestoreOperationResult {
+        return BackupRestoreLock.withLock {
             LogUtils.d(TAG, "开始恢复备份 uri:$uri")
             val unzipResult = kotlin.runCatching {
                 FileUtils.delete(Backup.backupPath)
@@ -153,15 +158,10 @@ object Restore : KoinComponent {
             }.onFailure {
                 AppLog.put("复制解压文件出错\n${it.localizedMessage}", it)
             }
-            if (unzipResult.isSuccess) {
-                kotlin.runCatching {
-                    restoreUnzipped(Backup.backupPath, mode, selectedCategories)
-                    LocalConfig.lastBackup = System.currentTimeMillis()
-                }.onFailure {
-                    appCtx.toastOnUi("恢复备份出错\n${it.localizedMessage}")
-                    AppLog.put("恢复备份出错\n${it.localizedMessage}", it)
-                }
-            }
+            check(unzipResult.isSuccess) { "无法解压备份文件" }
+            val result = restoreUnzipped(Backup.backupPath, mode, selectedCategories)
+            LocalConfig.lastBackup = System.currentTimeMillis()
+            result
         }
     }
 
@@ -171,16 +171,16 @@ object Restore : KoinComponent {
         }
     }
 
-    internal suspend fun restoreUnzipped(path: String) {
-        restoreUnzipped(path, RestoreMode.USE_BACKUP, emptySet())
+    internal suspend fun restoreUnzipped(path: String): RestoreOperationResult {
+        return restoreUnzipped(path, RestoreMode.USE_BACKUP, emptySet())
     }
 
     internal suspend fun restoreUnzipped(
         path: String,
         mode: RestoreMode,
         selectedCategories: Set<String> = emptySet(),
-    ) {
-        restore(path, mode, selectedCategories)
+    ): RestoreOperationResult {
+        return restore(path, mode, selectedCategories)
     }
 
     private fun isSelected(category: String, selectedCategories: Set<String>): Boolean =
@@ -272,7 +272,8 @@ object Restore : KoinComponent {
         }
     }
 
-    private suspend fun restore(path: String, mode: RestoreMode, selectedCategories: Set<String>) {
+    private suspend fun restore(path: String, mode: RestoreMode, selectedCategories: Set<String>): RestoreOperationResult {
+        val beforeCounts = countApplicationCategories(selectedCategories)
         if (mode == RestoreMode.CLEAR_THEN_RESTORE) {
             clearSelectedCategories(path, selectedCategories)
         }
@@ -594,6 +595,7 @@ object Restore : KoinComponent {
         if (applicationSnapshot.isNotEmpty()) {
             restoreApplicationSnapshot(applicationSnapshot)
         }
+        val result = buildRestoreOperationResult(path, selectedCategories, beforeCounts)
         appCtx.toastOnUi(R.string.restore_success)
         withContext(Main) {
             delay(100)
@@ -603,6 +605,85 @@ object Restore : KoinComponent {
             }
             ThemeConfigStore.applyDayNight(appCtx)
         }
+        return result
+    }
+
+    private fun countApplicationCategories(selectedCategories: Set<String>): Map<String, Int> = buildMap {
+        fun putIfSelected(category: String, count: Int) {
+            if (isSelected(category, selectedCategories)) put(category, count)
+        }
+        putIfSelected("bookshelf", appDb.bookDao.all.size)
+        putIfSelected("bookmark", appDb.bookmarkDao.all.size + appDb.bookMarkingDao.all.size)
+        putIfSelected("bookGroup", appDb.bookGroupDao.all.size)
+        putIfSelected("bookSource", appDb.bookSourceDao.all.size)
+        putIfSelected("rssSource", appDb.rssSourceDao.all.size)
+        putIfSelected("rssStar", appDb.rssStarDao.all.size)
+        putIfSelected("replaceRule", appDb.replaceRuleDao.all.size)
+        putIfSelected("searchHistory", appDb.searchKeywordDao.all.size)
+        putIfSelected("sourceSub", appDb.ruleSubDao.all.size)
+        putIfSelected("txtTocRule", appDb.txtTocRuleDao.all.size)
+        putIfSelected("httpTTS", appDb.httpTTSDao.all.size)
+        putIfSelected("dictRule", appDb.dictRuleDao.all.size)
+        putIfSelected("keyboardAssists", appDb.keyboardAssistsDao.all.size)
+        putIfSelected("homepageModules", appDb.homepageModuleDao.getAll().size)
+        putIfSelected("homepageCustomSets", appDb.homepageCustomSetDao.getAll().size)
+        putIfSelected("highlightRule", appDb.highlightRuleDao.getAll().size)
+        putIfSelected("highlightTagRule", appDb.highlightTagRuleDao.getAll().size)
+        putIfSelected("tagGroupRule", appDb.tagGroupRuleDao.getAll().size)
+        putIfSelected("server", appDb.serverDao.all.size)
+        putIfSelected("settings", AppConfigStore.preferences.asMap().count { BackupConfig.keyIsNotIgnore(it.key.name, true) })
+    }
+
+    private fun buildRestoreOperationResult(
+        path: String,
+        selectedCategories: Set<String>,
+        beforeCounts: Map<String, Int>,
+    ): RestoreOperationResult {
+        val scan = BackupManifestScanner.scan(File(path))
+        val categories = scan.categories.map { category ->
+            val backupCount = category.itemCount ?: category.files.size
+            val beforeCount = beforeCounts[category.id] ?: 0
+            val afterCount = countApplicationCategory(category.id)
+            val status = when {
+                category.id !in selectedCategories && selectedCategories.isNotEmpty() -> RestoreCategoryStatus.NOT_SELECTED
+                category.id in BackupConfig.dbIgnoreKeys && !BackupConfig.dbIsNotIgnored(category.id) -> RestoreCategoryStatus.IGNORED
+                category.status == BACKUP_MANIFEST_STATUS_EMPTY || backupCount == 0 -> RestoreCategoryStatus.EMPTY
+                beforeCount == afterCount -> RestoreCategoryStatus.UNCHANGED
+                else -> RestoreCategoryStatus.RESTORED
+            }
+            RestoreCategoryResult(
+                categoryId = category.id,
+                backupCount = backupCount,
+                beforeCount = beforeCount,
+                afterCount = afterCount,
+                status = status,
+            )
+        }
+        return RestoreOperationResult(success = true, categories = categories)
+    }
+
+    private fun countApplicationCategory(category: String): Int = when (category) {
+        "bookshelf" -> appDb.bookDao.all.size
+        "bookmark" -> appDb.bookmarkDao.all.size + appDb.bookMarkingDao.all.size
+        "bookGroup" -> appDb.bookGroupDao.all.size
+        "bookSource" -> appDb.bookSourceDao.all.size
+        "rssSource" -> appDb.rssSourceDao.all.size
+        "rssStar" -> appDb.rssStarDao.all.size
+        "replaceRule" -> appDb.replaceRuleDao.all.size
+        "searchHistory" -> appDb.searchKeywordDao.all.size
+        "sourceSub" -> appDb.ruleSubDao.all.size
+        "txtTocRule" -> appDb.txtTocRuleDao.all.size
+        "httpTTS" -> appDb.httpTTSDao.all.size
+        "dictRule" -> appDb.dictRuleDao.all.size
+        "keyboardAssists" -> appDb.keyboardAssistsDao.all.size
+        "homepageModules" -> appDb.homepageModuleDao.getAll().size
+        "homepageCustomSets" -> appDb.homepageCustomSetDao.getAll().size
+        "highlightRule" -> appDb.highlightRuleDao.getAll().size
+        "highlightTagRule" -> appDb.highlightTagRuleDao.getAll().size
+        "tagGroupRule" -> appDb.tagGroupRuleDao.getAll().size
+        "server" -> appDb.serverDao.all.size
+        "settings" -> AppConfigStore.preferences.asMap().count { BackupConfig.keyIsNotIgnore(it.key.name, true) }
+        else -> 0
     }
 
     private suspend fun restoreConfigResources(path: String) = withContext(IO) {
