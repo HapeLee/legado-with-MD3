@@ -27,7 +27,7 @@ kotlinxSerializationJson = "1.11.0"
 kotlinxCollectionsImmutable = "0.5.2"
 ksp = "2.3.12"
 # Android composite builds must use the same AGP as the pinned Miuix source.
-agp = "9.5.2"
+agp = "9.5.3"
 aboutlibraries = "15.3.0"
 appcompat = "1.8.0"
 colorpicker = "1.1.0"
@@ -101,9 +101,9 @@ reorderable = "3.1.0"
 haze = "2.0.1"
 timber = "5.0.1"
 telephoto = "0.19.0"
-miuix = "0.9.5-beta03-c71a0bebaad2-SNAPSHOT"
-mochi = "0.3.1-legado.fbcdf655007d"
-coui = "0.1.0-legado.9004f04a898f"
+miuix = "0.9.5-rc02-1254dcf9c641-SNAPSHOT"
+mochi = "0.3.1-legado.ee1d9c33fdee"
+coui = "0.1.0-legado.cd2481b0f3cf"
 backdrop = "2.0.1"
 capsule = "2.1.3"
 lyricViewx = "1.3.2"
@@ -278,7 +278,7 @@ timber = { group = "com.jakewharton.timber", name = "timber", version.ref = "tim
 miuix-core = { module = "top.yukonga.miuix.kmp:miuix-core", version.ref = "miuix" }
 miuix-blur = { module = "top.yukonga.miuix.kmp:miuix-blur", version.ref = "miuix" }
 miuix-glass = { module = "top.yukonga.miuix.kmp:miuix-glass", version.ref = "miuix" }
-miuix-icons = { module = "top.yukonga.miuix.kmp:miuix-icons", version.ref = "miuix" }
+miuix-icons-symbol = { module = "top.yukonga.miuix.kmp:miuix-icons-symbol", version.ref = "miuix" }
 miuix-preference = { module = "top.yukonga.miuix.kmp:miuix-preference", version.ref = "miuix" }
 miuix-ui = { module = "top.yukonga.miuix.kmp:miuix-ui", version.ref = "miuix" }
 
