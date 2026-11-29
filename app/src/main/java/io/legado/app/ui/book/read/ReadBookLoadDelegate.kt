@@ -39,7 +39,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onEmpty
 import kotlinx.coroutines.flow.onStart
@@ -255,8 +254,10 @@ class ReadBookLoadDelegate(
     private suspend fun loadChapterListAwait(book: Book): Boolean {
         if (book.isLocal) {
             kotlin.runCatching {
+                // 目录规则可能改写 book（charset/kind/latestChapterTime），快照要提前拍。
+                val oldBook = book.copy()
                 LocalBook.getChapterList(book).let {
-                    bookRepository.replaceChaptersAndUpdateBook(book, it)
+                    bookRepository.replaceToc(oldBook, book, it)
                     ReadBook.onChapterListUpdated(book)
                 }
                 return true
@@ -282,14 +283,10 @@ class ReadBookLoadDelegate(
                 val oldBook = book.copy()
                 WebBook.getChapterListAwait(it, book, true)
                     .onSuccess { cList ->
-                        if (oldBook.bookUrl == book.bookUrl) {
-                            bookRepository.update(book)
-                        } else {
-                            bookRepository.replace(oldBook, book)
+                        bookRepository.replaceToc(oldBook, book, cList)
+                        if (oldBook.bookUrl != book.bookUrl) {
                             BookHelp.updateCacheFolder(oldBook, book)
                         }
-                        bookRepository.deleteChaptersByBook(oldBook.bookUrl)
-                        bookRepository.insertChapters(*cList.toTypedArray())
                         ReadBook.onChapterListUpdated(book)
                         return true
                     }.onFailure {
@@ -437,11 +434,11 @@ class ReadBookLoadDelegate(
                 changeTo(book, toc)
             }.onEmpty {
                 throw NoStackTraceException("没有合适书源")
-            }.onCompletion {
-                ReadBook.upMsg(null)
             }.catch {
                 AppLog.put("自动换源失败\n${it.localizedMessage}", it)
-                host.emitEffect(ReadBookEffect.ShowToast("自动换源失败\n${it.localizedMessage}"))
+                // 失败文案交给 msg：占位页显示原因、底部卡片给「重试/换源」。这里不再额外弹
+                // toast——就地动作优先（见计划 §9），三处重复同一句话只会互相打架。
+                ReadBook.upMsg("自动换源失败\n${it.localizedMessage}")
             }.collect()
         }
     }

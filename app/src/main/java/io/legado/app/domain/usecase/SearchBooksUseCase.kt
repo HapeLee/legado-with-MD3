@@ -9,7 +9,6 @@ import io.legado.app.domain.model.BookSearchScope
 import io.legado.app.domain.model.MatchMode
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.model.webBook.WebBook
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -45,11 +44,16 @@ sealed interface SearchRunEvent {
         val resultCount: Int,
         val processedSources: Int,
         val totalSources: Int,
+        /** 已经失败的书源数量与名单（「源名：错误摘要」，最多 20 条）。 */
+        val failedSources: Int = 0,
+        val failedSourceNames: List<String> = emptyList(),
     ) : SearchRunEvent
 
     data class Finished(
         val isEmpty: Boolean,
         val hasMore: Boolean,
+        val failedSources: Int = 0,
+        val failedSourceNames: List<String> = emptyList(),
     ) : SearchRunEvent
 }
 
@@ -110,6 +114,8 @@ class SearchBooksUseCase(
         var processedSources = 0
         var failedSources = 0
         var firstFailureMessage: String? = null
+        // 失败源名单：只留前 20 条，够用户看出"是哪些源挂了"，又不至于把事件撑大。
+        val failedSourceNames = arrayListOf<String>()
 
         emit(SearchRunEvent.Started)
 
@@ -117,10 +123,15 @@ class SearchBooksUseCase(
             .flatMapMerge(concurrency) { searchableSource ->
                 flow {
                     control.awaitResumed()
-                    emit(searchSource(searchableSource, keyword, request.page, request.matchMode))
+                    // 带上源本身：失败时要记下"是谁挂了"，只留结果拿不到名字。
+                    emit(
+                        searchableSource to searchSource(
+                            searchableSource, keyword, request.page, request.matchMode
+                        )
+                    )
                 }.flowOn(Dispatchers.IO)
             }
-            .collect { result ->
+            .collect { (searchableSource, result) ->
                 currentCoroutineContext().ensureActive()
                 processedSources++
                 when (result) {
@@ -138,6 +149,8 @@ class SearchBooksUseCase(
                                 resultCount = merger.count,
                                 processedSources = processedSources,
                                 totalSources = searchableSources.size,
+                                failedSources = failedSources,
+                                failedSourceNames = failedSourceNames.toList(),
                             )
                         )
                     }
@@ -148,6 +161,13 @@ class SearchBooksUseCase(
                             firstFailureMessage = result.throwable.localizedMessage
                         }
                         AppLog.put("书源搜索出错\n${result.throwable.localizedMessage}", result.throwable)
+                        if (failedSourceNames.size < 20) {
+                            val reason = result.throwable.localizedMessage
+                                ?.lineSequence()?.firstOrNull()?.take(60)
+                                ?: result.throwable.javaClass.simpleName
+                            failedSourceNames +=
+                                "${searchableSource.source.bookSourceName}：$reason"
+                        }
                         emit(
                             SearchRunEvent.Progress(
                                 upsertBooks = emptyList(),
@@ -155,6 +175,8 @@ class SearchBooksUseCase(
                                 resultCount = merger.count,
                                 processedSources = processedSources,
                                 totalSources = searchableSources.size,
+                                failedSources = failedSources,
+                                failedSourceNames = failedSourceNames.toList(),
                             )
                         )
                     }
@@ -170,6 +192,8 @@ class SearchBooksUseCase(
             SearchRunEvent.Finished(
                 isEmpty = merger.count == 0,
                 hasMore = hasMore && !merger.resultLimitReached,
+                failedSources = failedSources,
+                failedSourceNames = failedSourceNames.toList(),
             )
         )
     }.flowOn(Dispatchers.IO)

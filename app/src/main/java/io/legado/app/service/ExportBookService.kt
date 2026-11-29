@@ -300,9 +300,12 @@ class ExportBookService : BaseService(), KoinComponent {
         kotlin.runCatching {
             LocalBook.getChapterList(book)
         }.onSuccess {
-            appDb.bookChapterDao.delByBook(book.bookUrl)
-            appDb.bookChapterDao.insert(*it.toTypedArray())
-            appDb.bookDao.update(book)
+            // 同一本书的目录整表替换，必须在事务里做——和 BookRepository.replaceToc 同一原因。
+            appDb.runInTransaction {
+                appDb.bookChapterDao.delByBook(book.bookUrl)
+                appDb.bookChapterDao.insert(*it.toTypedArray())
+                appDb.bookDao.update(book)
+            }
             ReadBook.onChapterListUpdated(book)
         }
     }

@@ -356,6 +356,9 @@
     <string name="start_read">Start reading</string>
     <string name="data_loading">Loading…</string>
     <string name="load_error_retry">Load failed, tap to retry</string>
+    <string name="reader_chapter_loading">Loading chapter %1$d…</string>
+    <string name="reader_chapter_load_slow">This chapter is taking a while</string>
+    <string name="reader_chapter_load_failed">Couldn\'t load this chapter</string>
     <string name="book_intro">Book description</string>
     <string name="intro_show">Description:%s</string>
     <string name="intro_show_null">Description: no introduction</string>
@@ -596,6 +599,8 @@
     <string name="click_to_remove">Tap to remove</string>
     <string name="long_press_group">Long press to group</string>
     <string name="continue_read">Continue reading</string>
+    <string name="book_info_read_cta_progress">Continue · Ch. %1$d/%2$d</string>
+    <string name="book_info_last_read">Last read %1$s</string>
     <string name="cover_path">Cover path</string>
     <string name="page_anim_cover">Cover</string>
     <string name="page_anim_slide">Slide</string>
@@ -691,6 +696,9 @@
     <string name="error_load_toc">Failed to load chapters list</string>
     <string name="error_get_data">Failed to get data</string>
     <string name="error_load_msg">Failed to load\n%s</string>
+    <string name="review_load_timeout">Review loading timed out</string>
+    <string name="read_aloud_paused_on_error">Read aloud paused: %1$s</string>
+    <string name="read_aloud_retry_chapter">Retry this chapter</string>
     <string name="net_error_10001">No network</string>
     <string name="net_error_10002">Network connection timeout</string>
     <string name="net_error_10003">Data parsing failed</string>
@@ -1533,6 +1541,8 @@
     <string name="tip_divider_color_shared_desc">Shared by header and footer</string>
     <string name="same_title_removed">Remove Duplicate Title</string>
     <string name="update_book_fail">Update failed</string>
+    <string name="bookshelf_update_failed_count">%1$d book(s) failed to update</string>
+    <string name="update_book_fail_hint">The source may be unavailable. Retrying will fetch the book info and contents again.</string>
     <string name="notification_permission_rationale">Reading requires sending notifications to show reading control and download progress</string>
     <string name="permission_not_required">Permission not required</string>
     <string name="web_service_local_network_permission_denied">Web service requires local network permission, otherwise it cannot be accessed from other devices</string>
@@ -1729,6 +1739,17 @@
     <string name="start_from">Start From</string>
     <string name="daily_chapters">Daily Chapters</string>
     <string name="start_chapter">Start Chapter</string>
+    <string name="download_chapter_preview">Chapter %1$s · %2$s</string>
+    <string name="download_from_current">From current</string>
+    <string name="download_to_latest">To latest</string>
+    <string name="download_invalid_empty">Enter start and end chapters</string>
+    <string name="download_invalid_number">Chapter numbers must be digits</string>
+    <string name="download_invalid_range">Chapter must be between 1 and %1$d</string>
+    <string name="download_invalid_range_no_total">Chapter number must be positive</string>
+    <string name="download_invalid_order">Start chapter cannot be after end chapter</string>
+    <string name="download_cached_count">Cached %1$d/%2$d chapters</string>
+    <string name="download_cached_count_loading">Counting cached chapters…</string>
+    <string name="download_view_queue">Download queue</string>
     <string name="update_to_variant_title">Check Updates for Variants</string>
     <string name="update_to_variant_summary">Look for other signature variants when checking for updates</string>
     <string name="auto_check_update_on_start_title">Check for updates on startup</string>
@@ -1896,6 +1917,10 @@
     <string name="descending_order">Descending</string>
     <string name="checking_update">Checking for Updates…</string>
     <string name="search_empty">No content available</string>
+    <string name="search_empty_keyword">No results for &quot;%1$s&quot;</string>
+    <string name="search_failed_sources_title">Failed sources</string>
+    <string name="search_failed_sources_count">%1$d sources failed, tap to view</string>
+    <string name="search_recommended_source">Recommended</string>
     <string name="firebase_enable_title">Anonymous Statistics</string>
     <string name="firebase_enable_summary">Allow the app to use Google Firebase for crash and performance reports</string>
     <string name="locate_current">Locate Current</string>
@@ -2196,6 +2221,8 @@
     <string name="bookshelf_total_count">%1$d books</string>
     <string name="bookshelf_selected_count">%1$d selected</string>
     <string name="bookshelf_empty_global_search">No books here. Try global search.</string>
+    <string name="bookshelf_empty_global_search_keyword">No &quot;%1$s&quot; in this group. Try global search.</string>
+    <string name="bookshelf_search_scope_hint">Searching in &quot;%1$s&quot;</string>
     <string name="global_search">Global search</string>
     <string name="cache_management">Cache management</string>
     <string name="search_result_count">Results %1$d</string>

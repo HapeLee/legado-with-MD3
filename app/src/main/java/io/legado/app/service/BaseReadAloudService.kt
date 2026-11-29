@@ -634,9 +634,24 @@ abstract class BaseReadAloudService : BaseService(),
             AppLog.put("启动朗读出错\n${it.localizedMessage}", it, true)
             if (generation == prepareReadAloudGeneration && !stopRequested) {
                 playAfterPreparation = null
-                pauseReadAloud()
+                launch(Main) { notifyReadAloudFailure(it) }
             }
         }
+    }
+
+    /**
+     * 朗读失败统一出口：记日志 + 暂停（通知栏随 pauseReadAloud 同步）+ 把原因交给界面
+     * （阅读页 snackbar「朗读已暂停：…」+「重试本章」，经 [EventBus.ALOUD_ERROR]）。
+     *
+     * 在此之前两处失败分支只写日志 + toast 就地静默暂停：用户看到朗读突然停了，
+     * 不知道是本章加载失败，也没有就地重试的出口。
+     */
+    protected fun notifyReadAloudFailure(cause: Throwable) {
+        val reason = cause.localizedMessage?.takeIf { it.isNotBlank() }
+            ?: cause.javaClass.simpleName
+        AppLog.put("朗读已暂停\n$reason", cause)
+        pauseReadAloud()
+        postEvent(EventBus.ALOUD_ERROR, reason)
     }
 
     /** 实时朗读与预下载共用：标题声线直接取配置，正文仍保留各自的正则覆盖。 */
@@ -996,7 +1011,7 @@ abstract class BaseReadAloudService : BaseService(),
             AppLog.put("加载朗读章节失败", it, true)
             if (generation == prepareReadAloudGeneration && !stopRequested) {
                 playAfterPreparation = null
-                pauseReadAloud()
+                notifyReadAloudFailure(it)
             }
         }
     }

@@ -16,6 +16,7 @@ import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookProgress
 import io.legado.app.data.entities.BookSource
+import io.legado.app.data.repository.BookRepository
 import io.legado.app.help.AppWebDav
 import io.legado.app.help.CacheManager
 import io.legado.app.help.book.BookHelp
@@ -45,6 +46,7 @@ import java.util.concurrent.TimeUnit
 object BookController {
 
     private val bookshelfGateway by lazy { GlobalContext.get().get<BookshelfSettingsGateway>() }
+    private val bookRepository by lazy { GlobalContext.get().get<BookRepository>() }
 
     private lateinit var book: Book
     private var bookSource: BookSource? = null
@@ -146,12 +148,12 @@ object BookController {
             val book = appDb.bookDao.getBook(bookUrl)
                 ?: return returnData.setErrorMsg("未在数据库找到对应书籍，请先添加")
             if (book.isLocal) {
+                val oldBook = book.copy()
                 val toc = LocalBook.getChapterList(book)
-                appDb.bookChapterDao.delByBook(book.bookUrl)
-                appDb.bookChapterDao.insert(*toc.toTypedArray())
-                appDb.bookDao.update(book)
+                runBlocking { bookRepository.replaceToc(oldBook, book, toc) }
                 return returnData.setData(toc)
             } else {
+                val oldBook = book.copy()
                 val bookSource = appDb.bookSourceDao.getBookSource(book.origin)
                     ?: return returnData.setErrorMsg("未找到对应书源,请换源")
                 val toc = runBlocking {
@@ -160,9 +162,7 @@ object BookController {
                     }
                     WebBook.getChapterListAwait(bookSource, book).getOrThrow()
                 }
-                appDb.bookChapterDao.delByBook(book.bookUrl)
-                appDb.bookChapterDao.insert(*toc.toTypedArray())
-                appDb.bookDao.update(book)
+                runBlocking { bookRepository.replaceToc(oldBook, book, toc) }
                 return returnData.setData(toc)
             }
         } catch (e: Exception) {

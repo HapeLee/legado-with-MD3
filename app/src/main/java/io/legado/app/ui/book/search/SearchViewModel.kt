@@ -251,6 +251,10 @@ class SearchViewModel(
                 _uiState.update { it.copy(showClearHistoryDialog = intent.visible) }
             }
 
+            is SearchIntent.SetFailedSourcesDialogVisible -> {
+                _uiState.update { it.copy(showFailedSourcesDialog = intent.visible) }
+            }
+
             SearchIntent.ConfirmClearHistory -> {
                 _uiState.update { it.copy(showClearHistoryDialog = false) }
                 viewModelScope.launch {
@@ -669,7 +673,14 @@ class SearchViewModel(
     private fun handleSearchEvent(event: SearchRunEvent) {
         when (event) {
             SearchRunEvent.Started -> {
-                _uiState.update { it.copy(isSearching = true) }
+                _uiState.update {
+                    it.copy(
+                        isSearching = true,
+                        // 新一轮搜索（含翻页重跑）重新统计失败源，不然名单会一直叠着旧结果
+                        failedSources = 0,
+                        failedSourceNames = persistentListOf(),
+                    )
+                }
             }
 
             is SearchRunEvent.Progress -> {
@@ -682,6 +693,8 @@ class SearchViewModel(
                         ).toImmutableList(),
                         processedSources = event.processedSources,
                         totalSources = event.totalSources,
+                        failedSources = event.failedSources,
+                        failedSourceNames = event.failedSourceNames.toImmutableList(),
                     )
                 }
             }
@@ -708,6 +721,8 @@ class SearchViewModel(
                             hasNewPageResults &&
                             !exactSearchShouldStopAfterFirstPage,
                         emptyScopeAction = emptyAction,
+                        failedSources = event.failedSources,
+                        failedSourceNames = event.failedSourceNames.toImmutableList(),
                     )
                 }
             }

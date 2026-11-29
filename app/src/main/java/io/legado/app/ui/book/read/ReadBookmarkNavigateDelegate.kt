@@ -138,6 +138,40 @@ class ReadBookmarkNavigateDelegate(
     }
 
     /**
+     * 书签定位：候选章 = 按标题匹配到的章 + 原 index 那一章（与 [relocateMarking] 同一取材方式），
+     * 只读已缓存正文，不打网络。多处出现时取距原位置最近的命中。
+     */
+    private suspend fun relocateBookmark(
+        book: io.legado.app.data.entities.Book,
+        bookmark: Bookmark,
+    ): RelocateMarkingTargetUseCase.Target? {
+        if (bookmark.bookText.isBlank()) return null
+        val processor = ContentProcessor.get(book)
+        val candidates = bookRepository.getChapters(book.bookUrl)
+            .asSequence()
+            .filter {
+                it.index == bookmark.chapterIndex ||
+                        (bookmark.chapterName.isNotBlank() && it.title == bookmark.chapterName)
+            }
+            .distinctBy { it.index }
+            .mapNotNull { chapter ->
+                val rawContent = BookHelp.getContent(book, chapter) ?: return@mapNotNull null
+                RelocateMarkingTargetUseCase.Candidate(
+                    chapterIndex = chapter.index,
+                    content = processor.getContent(book, chapter, rawContent, includeTitle = false)
+                        .toString(),
+                )
+            }
+            .toList()
+        return relocateMarkingTargetUseCase.locateBookmark(
+            selectedText = bookmark.bookText,
+            preferredChapterIndex = bookmark.chapterIndex,
+            preferredPosition = bookmark.chapterPos,
+            candidates = candidates,
+        )
+    }
+
+    /**
      * Only inspect locally available chapter content. A missing or ambiguous match keeps the
      * existing confirmation flow, rather than fetching network content while the sheet is open.
      */

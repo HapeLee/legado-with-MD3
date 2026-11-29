@@ -254,6 +254,8 @@ data class ReadBookUiState(
     val bookName: String = "",
     val chapterName: String = "",
     val chapterUrl: String = "",
+    /** 当前章正文是否已装载（已解析成可排版的一章）。false 且没有消息时页面停在加载占位页。 */
+    val chapterContentReady: Boolean = false,
     val chapterSize: Int = 0,
     /**
      * 当前章是否可以走书源付费：书源配了 payAction，且本章是 VIP 未购买章。
@@ -622,6 +624,9 @@ sealed interface ReadBookIntent {
     data object PrevChapter : ReadBookIntent
     data class OpenChapter(val index: Int, val pos: Int = 0) : ReadBookIntent
     data class SkipToPage(val pageIndex: Int) : ReadBookIntent
+
+    /** 当前章正文还没出来时的「重试」：清掉错误消息再重新拉起本章装载。 */
+    data object RetryChapterLoad : ReadBookIntent
 
     // Menu
     data object ToggleMenu : ReadBookIntent
@@ -1182,6 +1187,9 @@ sealed interface ReadBookEffect {
     data class ShowToast(val message: String) : ReadBookEffect
     data class LongToast(val message: String) : ReadBookEffect
     data class TtsCacheCleared(val message: String) : ReadBookEffect
+
+    /** 朗读失败（服务侧 notifyReadAloudFailure 发出）：界面弹「朗读已暂停：…」+「重试本章」。 */
+    data class ShowAloudError(val reason: String) : ReadBookEffect
 
     // Navigation / lifecycle
     data object Finish : ReadBookEffect

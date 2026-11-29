@@ -47,6 +47,7 @@ fun SearchSourceSection(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     sourceSectionIndex: Int = 0,
     qualityMaskForBook: (SearchBook) -> Boolean = { false },
+    recommended: Boolean = false,
 ) {
     if (items.isEmpty()) return
 
@@ -70,6 +71,14 @@ fun SearchSourceSection(
                 modifier = Modifier
                     .padding(start = 12.dp)
             )
+            if (recommended) {
+                TextCard(
+                    text = stringResource(R.string.search_recommended_source),
+                    modifier = Modifier.padding(start = 6.dp),
+                    backgroundColor = LegadoTheme.colorScheme.primaryContainer,
+                    contentColor = LegadoTheme.colorScheme.onPrimaryContainer,
+                )
+            }
 
             Spacer(modifier = Modifier.weight(1f))
 

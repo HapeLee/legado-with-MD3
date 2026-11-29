@@ -2,6 +2,8 @@ package io.legado.app.ui.book.read
 
 import android.content.Context
 import android.speech.tts.TextToSpeech
+import androidx.lifecycle.Observer
+import com.jeremyliao.liveeventbus.LiveEventBus
 import io.legado.app.R
 import io.legado.app.constant.EventBus
 import io.legado.app.data.entities.HttpTTS
@@ -32,8 +34,10 @@ import io.legado.app.utils.postEvent
 import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -104,6 +108,7 @@ class ReadAloudDelegate(
 
     /** 订阅朗读设置，投影进 UiState。VM 构造时调一次。 */
     fun collectPreferences() {
+        observeAloudErrors()
         scope.launch {
             readAloudSettingsRepository.preferences.collect { prefs ->
                 // 引擎设置变化后重解析空闲链路；解析在后台做，主线程只读结果
@@ -710,6 +715,25 @@ class ReadAloudDelegate(
             play = resumePlaying,
             chapterPosition = chapterPosition.coerceAtLeast(0),
         )
+    }
+
+    /**
+     * 朗读失败提示：服务侧 `notifyReadAloudFailure` 发出 [EventBus.ALOUD_ERROR]，
+     * 这里转成 [ReadBookEffect.ShowAloudError] 交给阅读页弹「朗读已暂停：… / 重试本章」。
+     * 朗读域自己的事件，放在代理里收集，VM 不长行数。
+     */
+    private fun observeAloudErrors() {
+        scope.launch {
+            callbackFlow {
+                val obs = Observer<String> { trySend(it) }
+                LiveEventBus.get<String>(EventBus.ALOUD_ERROR).observeForever(obs)
+                awaitClose {
+                    LiveEventBus.get<String>(EventBus.ALOUD_ERROR).removeObserver(obs)
+                }
+            }.collect { reason ->
+                host.emitEffect(ReadBookEffect.ShowAloudError(reason))
+            }
+        }
     }
 
     private inline fun updateSettings(

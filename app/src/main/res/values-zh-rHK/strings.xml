@@ -256,6 +256,9 @@
     <string name="start_read">開始閲讀</string>
     <string name="data_loading">數據載入中…</string>
     <string name="load_error_retry">載入失敗，點擊重試</string>
+    <string name="reader_chapter_loading">正在加載第 %1$d 章…</string>
+    <string name="reader_chapter_load_slow">本章加載較慢</string>
+    <string name="reader_chapter_load_failed">本章載入失敗</string>
     <string name="book_intro">內容簡介</string>
     <string name="intro_show">簡介: %s</string>
     <string name="intro_show_null">簡介: 暫無簡介</string>
@@ -488,6 +491,8 @@
     <string name="add_to_bookshelf">放入書架</string>
     <string name="click_to_remove">點擊刪除</string>
     <string name="continue_read">繼續閲讀</string>
+    <string name="book_info_read_cta_progress">繼續閲讀 · 第 %1$d/%2$d 章</string>
+    <string name="book_info_last_read">上次閲讀 %1$s</string>
     <string name="cover_path">封面地址</string>
     <string name="page_anim_cover">覆蓋</string>
     <string name="page_anim_slide">滑動</string>
@@ -576,6 +581,9 @@
     <string name="error_load_toc">加載目錄失敗</string>
     <string name="error_get_data">獲取數據失敗！</string>
     <string name="error_load_msg">加載失敗\n%s</string>
+    <string name="review_load_timeout">段評載入超時</string>
+    <string name="read_aloud_paused_on_error">朗讀已暫停：%1$s</string>
+    <string name="read_aloud_retry_chapter">重試本章</string>
     <string name="net_error_10001">沒有網絡</string>
     <string name="net_error_10002">網絡連接超時</string>
     <string name="net_error_10003">數據解析失敗</string>
@@ -1272,7 +1280,9 @@
     <string name="tip_divider_color">分隔线颜色</string>
     <string name="tip_divider_color_shared_desc">页眉与页脚共用</string>
     <string name="same_title_removed">移除重复标题</string>
-    <string name="update_book_fail">更新失败</string>
+    <string name="update_book_fail">更新失敗</string>
+    <string name="bookshelf_update_failed_count">%1$d 本更新失敗</string>
+    <string name="update_book_fail_hint">書源可能已失效。重試會重新拉取詳情與目錄。</string>
     <string name="notification_permission_rationale">阅读需要发送通知来显示朗读控制和下载进度</string>
     <string name="webdav_after_local_restore_confirm">webDav书源比本地新,是否恢复</string>
     <string name="c_whitelist">白名单(contentWhitelist)</string>
@@ -1396,6 +1406,17 @@
     <string name="start_from">起始日期</string>
     <string name="daily_chapters">日更章數</string>
     <string name="start_chapter">開始篇章</string>
+    <string name="download_chapter_preview">第 %1$s 章 · %2$s</string>
+    <string name="download_from_current">從當前章</string>
+    <string name="download_to_latest">到最新章</string>
+    <string name="download_invalid_empty">請輸入起止章號</string>
+    <string name="download_invalid_number">章號只能是數字</string>
+    <string name="download_invalid_range">章號需在 1–%1$d 之間</string>
+    <string name="download_invalid_range_no_total">章號需大於 0</string>
+    <string name="download_invalid_order">起始章不能大於結束章</string>
+    <string name="download_cached_count">已緩存 %1$d/%2$d 章</string>
+    <string name="download_cached_count_loading">正在統計已緩存…</string>
+    <string name="download_view_queue">查看下載隊列</string>
     <string name="update_to_variant_title">检查更新查找版本</string>
     <string name="update_to_variant_summary">检查更新时查找其他签名版本</string>
     <string name="auto_check_update_on_start_title">啟動時自動檢查更新</string>
@@ -1493,6 +1514,8 @@
     <string name="bookshelf_selected_count">已選%1$d本</string>
     <string name="bookshelf_edit_subtitle">%1$s · %2$s</string>
     <string name="bookshelf_empty_global_search">沒有書籍，嘗試全局搜索</string>
+    <string name="bookshelf_empty_global_search_keyword">目前分組沒有「%1$s」，試試全局搜尋</string>
+    <string name="bookshelf_search_scope_hint">在「%1$s」內搜尋</string>
     <string name="global_search">全局搜索</string>
     <string name="cache_management">緩存管理</string>
     <string name="appearance_setting">外观设置</string>
@@ -2307,6 +2330,10 @@
     <string name="search_chapters">搜尋章節…</string>
     <string name="search_disabled">搜索已禁用</string>
     <string name="search_empty">暫無內容</string>
+    <string name="search_empty_keyword">沒搜到「%1$s」</string>
+    <string name="search_failed_sources_title">失敗書源</string>
+    <string name="search_failed_sources_count">%1$d 個書源失敗，點擊查看</string>
+    <string name="search_recommended_source">推薦</string>
     <string name="search_empty_scope_disable_precision">%1$s 分組搜索無結果。是否關閉精準搜索？</string>
     <string name="search_empty_scope_switch_all">%1$s 分組搜索無結果。是否切換到全部分組？</string>
     <string name="search_filter_first">搜索按鈕優先打開搜索頁面</string>

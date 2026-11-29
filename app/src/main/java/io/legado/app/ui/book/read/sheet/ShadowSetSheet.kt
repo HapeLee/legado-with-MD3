@@ -67,27 +67,28 @@ fun ShadowSetSheet(
                 title = stringResource(R.string.text_shadow_radius),
                 value = shadowRadius,
                 valueRange = 0f..100f,
-                onValueChange = { value ->
-                    shadowRadius = value
-                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.ShadowRadius(value)))
+                // ShadowRadius 的 actions 含 ReloadContent，拖动中只更新预览，松手一次下发
+                onValueChange = { value -> shadowRadius = value },
+                onValueChangeFinished = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.ShadowRadius(shadowRadius)))
                 },
             )
             TinySliderSettingItem(
                 title = stringResource(R.string.text_shadow_x),
                 value = shadowDx,
                 valueRange = -50f..50f,
-                onValueChange = { value ->
-                    shadowDx = value
-                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.ShadowDx(value)))
+                onValueChange = { value -> shadowDx = value },
+                onValueChangeFinished = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.ShadowDx(shadowDx)))
                 },
             )
             TinySliderSettingItem(
                 title = stringResource(R.string.text_shadow_y),
                 value = shadowDy,
                 valueRange = -50f..50f,
-                onValueChange = { value ->
-                    shadowDy = value
-                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.ShadowDy(value)))
+                onValueChange = { value -> shadowDy = value },
+                onValueChangeFinished = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.ShadowDy(shadowDy)))
                 },
             )
         }

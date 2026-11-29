@@ -100,6 +100,8 @@ data class BookInfoBookUi(
     val totalChapterNum: Int,
     val durChapterIndex: Int,
     val durChapterPos: Int,
+    /** 上次阅读时间戳，详情页 CTA 副标题用（F16）。 */
+    val durChapterTime: Long,
     val remark: String?,
     val intro: String?,
 ) {

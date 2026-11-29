@@ -436,12 +436,6 @@ internal class ReaderPaginationSession(
                 bounds = element.bounds.offsetY(deltaY),
                 touchBounds = element.touchBounds.offsetY(deltaY),
             )
-            is ReaderElement.Review -> element.copy(
-                bounds = element.bounds.offsetY(deltaY),
-                baselinePx = element.baselinePx + deltaY,
-            )
-
-            is ReaderElement.Action -> element.copy(bounds = element.bounds.offsetY(deltaY))
         is ReaderElement.RoleCast -> element.copy(bounds = element.bounds.offsetY(deltaY))
             is ReaderElement.BgmScene -> element.copy(bounds = element.bounds.offsetY(deltaY))
             is ReaderElement.Spacer -> element.copy(bounds = element.bounds.offsetY(deltaY))

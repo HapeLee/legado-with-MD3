@@ -70,6 +70,7 @@ class BookshelfTagDisplayTest {
         latestChapterTitle = null,
         latestChapterTime = 0L,
         lastCheckCount = 0,
+        lastCheckTime = 0L,
         totalChapterNum = 0,
         durChapterIndex = 0,
         type = 0,

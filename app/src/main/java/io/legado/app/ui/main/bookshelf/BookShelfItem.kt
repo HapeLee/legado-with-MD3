@@ -25,6 +25,7 @@ data class BookShelfItem(
     val latestChapterTitle: String?,
     val latestChapterTime: Long,
     val lastCheckCount: Int,
+    val lastCheckTime: Long,
     val totalChapterNum: Int,
     val durChapterIndex: Int,
     val type: Int,
@@ -56,6 +57,9 @@ data class BookShelfItem(
     val isNotShelf: Boolean get() = (type and BookType.notShelf) > 0
 
     val isNew: Boolean get() = lastCheckCount > 0
+
+    /** 上次刷新目录失败（书源失效 / 网络失败）。书架据此给一个角标，别让失败只躺在 AppLog 里。 */
+    val isUpError: Boolean get() = (type and BookType.updateError) > 0
 
     fun getUnreadChapterNum() = max(totalChapterNum - durChapterIndex - 1, 0)
 

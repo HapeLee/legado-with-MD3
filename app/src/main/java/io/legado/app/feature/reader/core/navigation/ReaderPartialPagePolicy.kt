@@ -61,7 +61,7 @@ object ReaderPartialPagePolicy {
      * @param visibleIsPlaceholder 可见页是不是占位页 / 消息页
      * @param visibleText 可见占位页的文案
      * @param messageText `ReadBook.msg`；非空表示当前有“加载中 / 打开失败 / 目录更新中”提示
-     * @param placeholderText 没有消息时的占位文案（“加载数据中”）
+     * @param placeholderText 没有消息时的占位文案（「正在加载第 N 章…」，随目标章变化）
      */
     fun shouldPublishLoadingPlaceholder(
         targetChapterIndex: Int,

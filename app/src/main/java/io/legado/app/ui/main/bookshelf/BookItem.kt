@@ -23,8 +23,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -734,7 +736,9 @@ fun BookItem(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     sharedCoverKey: String? = null,
     onClick: () -> Unit,
-    onLongClick: (() -> Unit)?
+    onLongClick: (() -> Unit)?,
+    /** 点封面上的「更新失败」角标：给原因与重试入口；为 null 时角标只做展示。 */
+    onUpdateErrorClick: (() -> Unit)? = null,
 ) {
     val lockedHiddenLabel = stringResource(R.string.private_hidden_label)
     // 锁定 ⇄ 解锁：封面走模糊深度、其余文字直接隐藏。
@@ -865,6 +869,29 @@ fun BookItem(
                 animatedVisibilityScope = animatedVisibilityScope,
                 sharedCoverKey = sharedCoverKey,
             )
+            // 上次刷新目录失败：给一个角标。失败原因留在详情页与日志里，这里只回答
+            // "这本书没更新成功"——在此之前，失败标记只有写入、没有任何界面消费。
+            if (!locked && book.isUpError) {
+                val updateFailedLabel = stringResource(R.string.update_book_fail)
+                // 8dp 的点太小点不中：外层给 24dp 触控区，视觉仍是小圆点。
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .size(24.dp)
+                        .clickable(enabled = onUpdateErrorClick != null) {
+                            onUpdateErrorClick?.invoke()
+                        }
+                        .semantics { contentDescription = updateFailedLabel },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(LegadoTheme.colorScheme.error),
+                    )
+                }
+            }
         }
     }
     val accessibilityLabel = bookAccessibilityLabel(

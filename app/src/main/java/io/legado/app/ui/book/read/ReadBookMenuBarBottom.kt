@@ -175,6 +175,7 @@ internal fun MenuBottomBar(
                     menuConfig = state.menuConfig,
                     glassEnabled = buttonGlassEnabled,
                     contentDescription = stringResource(R.string.previous_chapter),
+                    enabled = state.durChapterIndex > 0,
                 )
 
                 ReadMenuSlider(
@@ -204,6 +205,7 @@ internal fun MenuBottomBar(
                     menuConfig = state.menuConfig,
                     glassEnabled = buttonGlassEnabled,
                     contentDescription = stringResource(R.string.next_chapter),
+                    enabled = state.durChapterIndex < state.chapterSize - 1,
                 )
             }
         }
@@ -300,6 +302,7 @@ private fun BottomBarGlassIconButton(
     menuConfig: ReadMenuConfig,
     glassEnabled: Boolean,
     contentDescription: String? = null,
+    enabled: Boolean = true,
 ) {
     ReadMenuGlassIconButton(
         onClick = onClick,
@@ -309,6 +312,7 @@ private fun BottomBarGlassIconButton(
         menuConfig = menuConfig,
         glassEnabled = glassEnabled,
         contentDescription = contentDescription,
+        enabled = enabled,
     )
 }
 

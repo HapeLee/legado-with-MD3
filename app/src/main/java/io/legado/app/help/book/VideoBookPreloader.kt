@@ -40,7 +40,7 @@ object VideoBookPreloader {
                     // 已有目录说明不必再拉，避免覆盖用户正在用的目录
                     if (appDb.bookChapterDao.getChapterList(bookUrl).isNotEmpty()) return@withPermit
                     val source = appDb.bookSourceDao.getBookSource(book.origin) ?: return@withPermit
-                    val oldBookUrl = book.bookUrl
+                    val oldBook = book.copy()
                     if (book.tocUrl.isEmpty()) {
                         contentRepository.loadBookInfo(source, book)
                     }
@@ -48,7 +48,7 @@ object VideoBookPreloader {
                     if (chapters.isEmpty()) return@withPermit
                     chapters.forEachIndexed { index, chapter -> chapter.index = index }
                     // 目录与书籍信息一次事务落库，避免中途失败留下空目录
-                    bookRepository.replaceChaptersAndUpdateBook(book, chapters, oldBookUrl)
+                    bookRepository.replaceToc(oldBook, book, chapters)
                 }
             } catch (_: Throwable) {
                 // 预取是尽力而为，失败留给播放页自己重试

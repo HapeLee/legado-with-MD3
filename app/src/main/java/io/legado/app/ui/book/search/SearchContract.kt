@@ -68,6 +68,10 @@ data class SearchUiState(
     val hasMore: Boolean = true,
     val processedSources: Int = 0,
     val totalSources: Int = 0,
+    /** 本轮失败的书源数量与「源名：错误摘要」名单，供结果页底栏查看。 */
+    val failedSources: Int = 0,
+    val failedSourceNames: ImmutableList<String> = persistentListOf(),
+    val showFailedSourcesDialog: Boolean = false,
     val selectedSourceTypes: ImmutableSet<Int> = persistentSetOf(),
     val showScopeSheet: Boolean = false,
     val showSettingsSheet: Boolean = false,
@@ -117,6 +121,9 @@ sealed interface SearchIntent {
         SearchIntent
     data class DeleteHistory(val item: SearchKeyword) : SearchIntent
     data class SetClearHistoryDialogVisible(val visible: Boolean) : SearchIntent
+
+    /** 结果页底栏的「N 个书源失败」点开后的名单弹层。 */
+    data class SetFailedSourcesDialogVisible(val visible: Boolean) : SearchIntent
     data object ConfirmClearHistory : SearchIntent
     data class SetScopeSheetVisible(val visible: Boolean) : SearchIntent
     data class SetSettingsSheetVisible(val visible: Boolean) : SearchIntent

@@ -98,18 +98,20 @@ fun UnderlineConfigSheet(
                 title = stringResource(R.string.underline_height),
                 value = underlineHeight,
                 valueRange = 0f..20f,
-                onValueChange = { value ->
-                    underlineHeight = value
-                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.UnderlineHeight(value.toInt())))
+                // 拖动中只更新预览，松手一次下发（逐帧 UpdateConfig 会逐帧刷新页面）
+                onValueChange = { value -> underlineHeight = value },
+                onValueChangeFinished = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.UnderlineHeight(underlineHeight.toInt())))
                 },
             )
             TinySliderSettingItem(
                 title = stringResource(R.string.underline_padding),
                 value = underlinePadding,
                 valueRange = 0f..20f,
-                onValueChange = { value ->
-                    underlinePadding = value
-                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.UnderlinePadding(value.toInt())))
+                // 拖动中只更新预览，松手一次下发（逐帧 UpdateConfig 会逐帧刷新页面）
+                onValueChange = { value -> underlinePadding = value },
+                onValueChangeFinished = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.UnderlinePadding(underlinePadding.toInt())))
                 },
             )
 
@@ -132,18 +134,20 @@ fun UnderlineConfigSheet(
                 title = stringResource(R.string.dotted_line_black),
                 value = dottedBase,
                 valueRange = 0f..20f,
-                onValueChange = { value ->
-                    dottedBase = value
-                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.DottedBase(value)))
+                // 拖动中只更新预览，松手一次下发（逐帧 UpdateConfig 会逐帧刷新页面）
+                onValueChange = { value -> dottedBase = value },
+                onValueChangeFinished = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.DottedBase(dottedBase)))
                 },
             )
             TinySliderSettingItem(
                 title = stringResource(R.string.dotted_line_while),
                 value = dottedRatio,
                 valueRange = 0f..20f,
-                onValueChange = { value ->
-                    dottedRatio = value
-                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.DottedRatio(value)))
+                // 拖动中只更新预览，松手一次下发（逐帧 UpdateConfig 会逐帧刷新页面）
+                onValueChange = { value -> dottedRatio = value },
+                onValueChangeFinished = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.DottedRatio(dottedRatio)))
                 },
             )
         }

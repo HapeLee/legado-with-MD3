@@ -17,12 +17,17 @@ import io.legado.app.model.cache.CacheDownloadRepository
 import io.legado.app.model.cache.CacheDownloadRequest
 import io.legado.app.model.cache.CacheDownloadSource
 import io.legado.app.model.cache.CacheDownloadStateStore
+import io.legado.app.model.cache.ChapterLoadCoordinator
+import io.legado.app.model.cache.ChapterLoadResult
 import io.legado.app.model.cache.ChapterSelection
 import io.legado.app.model.cache.cacheRetryBackoffMs
+import io.legado.app.model.cache.READ_CHAPTER_TIMEOUT_MS
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers.IO
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import java.util.concurrent.ConcurrentHashMap
@@ -35,8 +40,28 @@ class CacheBookModel(
 ) {
 
     private companion object {
-        /** Download timeout: 2 minutes */
-        const val DOWNLOAD_TIMEOUT_MS = 120_000L
+        /**
+         * 阅读中的正文请求超时。
+         *
+         * 只在等着看这一章时生效：请求挂住时阅读页没有任何正文可显示，只能停在占位页，
+         * 所以必须尽快把失败交给上层（占位页之外还给了「重试/换源」出口）。原先和批量缓存
+         * 共用 120s，书源偶发挂起时用户会一直看到「加载中」。
+         */
+        const val READ_DOWNLOAD_TIMEOUT_MS = READ_CHAPTER_TIMEOUT_MS
+
+        /** 批量缓存的单章超时：后台任务，不挡任何界面，保持原值。 */
+        const val CACHE_DOWNLOAD_TIMEOUT_MS = 120_000L
+
+        /** 阅读章正文失败后的自动重试次数（只对当前正在读的这一章生效）。 */
+        const val READ_DOWNLOAD_RETRY_LIMIT = 1
+
+        /**
+         * 正文装载用的进程级作用域。
+         *
+         * 不能挂在调用方 scope 上：读者 30s 超时返回后，底层请求还要继续为预取/朗读跑完。
+         * 也不能跟着本书的缓存任务启停——[stop] 停的是下载队列，不该把读者正在等的请求一起掐掉。
+         */
+        val loadScope = CoroutineScope(SupervisorJob() + IO)
     }
 
     interface Host {
@@ -65,6 +90,8 @@ class CacheBookModel(
     private val canceledDownloadSet = hashSetOf<Int>()
     private val pausedChapterSet = linkedSetOf<Int>()
     private val pendingReadRequestMap = hashMapOf<Int, PendingReadRequest>()
+    /** 同章在途正文请求：阅读、预取、朗读共享同一份网络请求，各自只带自己的 deadline。 */
+    private val contentLoader = ChapterLoadCoordinator(loadScope)
     private val chapterTasks = hashMapOf<Int, Coroutine<*>>()
     private val tasks = CompositeCoroutine()
     private val repository = CacheDownloadRepository()
@@ -365,7 +392,8 @@ class CacheBookModel(
         }
     }
 
-    private fun onPostError(chapter: BookChapter, error: Throwable) {
+    /** 返回 true 表示已重新入队（还会有下一次尝试），失败不该就此通知等待方。 */
+    private fun onPostError(chapter: BookChapter, error: Throwable): Boolean {
         synchronized(this) {
             val retryCount = retryCountMap[chapter.index] ?: 0
             if (retryCount < CACHE_DOWNLOAD_RETRY_LIMIT && !isStopped) {
@@ -374,6 +402,7 @@ class CacheBookModel(
                 AppLog.put("下载${book.name}-${chapter.title}失败\n${error.localizedMessage}", error)
             }
             waitingRetry = false
+            return willRetry
         }
     }
 
@@ -553,7 +582,7 @@ class CacheBookModel(
             context = context,
             start = CoroutineStart.LAZY,
             executeContext = context,
-        ).timeout(DOWNLOAD_TIMEOUT_MS)
+        ).timeout(CACHE_DOWNLOAD_TIMEOUT_MS)
         if (!attachTaskIfActive(task, chapter, chapterIndex, scope, context, chainImagesAfterContent = true)) {
             task.cancel()
             return
@@ -649,13 +678,20 @@ class CacheBookModel(
             try {
                 if (attempt > 0) delay(cacheRetryBackoffMs(attempt))
             } finally {
-                onPostError(chapter, it)
+                // finally 保证取消路径也能把 waitingRetry 复位
+                willRetry = onPostError(chapter, it)
             }
-            emitPendingReadError(chapter, it)
+            // 中间失败会重新入队，不能惊动等待方；只有终败才让失败卡片接管
+            if (!willRetry) {
+                chapterLoadFailed(chapter, downloadFailureText(it))
+            }
         }.onCancel(IO) {
             // 失败重试由 onError 入队；主动暂停由 pause/pauseDownload 入队或标记 canceled
             onCancel(chapterIndex, requeue = false)
-            emitPendingReadCanceled(chapter)
+            consumePendingReadRequest(chapter.index)
+            if (ReadBook.book?.bookUrl == book.bookUrl) {
+                ReadBook.removeLoading(chapter.index)
+            }
         }.onFinally(IO) {
             if (chapterTasks[chapterIndex] === task) {
                 chapterTasks.remove(chapterIndex)
@@ -755,30 +791,40 @@ class CacheBookModel(
         )
     }
 
-    suspend fun downloadAwait(chapter: BookChapter): String {
-        synchronized(this) {
-            onDownloadSet.add(chapter.index)
-            queue.removeChapter(chapter.index)
-            notifyDownloadSetChanged()
-        }
+    /**
+     * 同一章的正文只发一次请求，每个等待方各自带 deadline。
+     *
+     * 读者 30s 到期只结束自己这次等待（返回 [ChapterLoadResult.Timeout]），底层请求继续为预取
+     * 或朗读跑完；等它成功后读者点「重试」会直接命中缓存，不会重复联网。
+     *
+     * 这条路径取代了原来的 `downloadAwait`：那个版本没有超时，失败时还把错误文案当正文返回。
+     */
+    suspend fun loadAwait(chapter: BookChapter, deadlineMs: Long): ChapterLoadResult =
+        contentLoader.load(chapter.index, deadlineMs) { fetchContent(chapter) }
+
+    /** 真正发请求的那一份工作，同章并发时只被执行一次。 */
+    private suspend fun fetchContent(chapter: BookChapter): String {
         try {
             val content = repository.downloadContentAwait(bookSource, book, chapter)
-            ensureChapterImagesCached(chapter)
+            try {
+                ensureChapterImagesCached(chapter)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 图片没缓存完不影响正文可读，不能因此把整章判失败
+                AppLog.put("章节图片缓存失败: ${chapter.title}", e)
+            }
             onSuccess(chapter)
             ReadBook.downloadedChapters.add(chapter.index)
             ReadBook.downloadFailChapters.remove(chapter.index)
             return content
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            if (e is CancellationException) {
-                onCancel(chapter.index, requeue = false)
-                return "download canceled"
-            }
             onError(chapter, e)
             ReadBook.downloadFailChapters[chapter.index] =
                 (ReadBook.downloadFailChapters[chapter.index] ?: 0) + 1
-            return "获取正文失败\n${e.localizedMessage}"
-        } finally {
-            host.onTaskQueuesChanged(book.bookUrl)
+            throw e
         }
     }
 
@@ -788,6 +834,9 @@ class CacheBookModel(
         semaphore: Semaphore?,
         resetPageOffset: Boolean = false,
         preserveReadAloudPosition: Boolean = false,
+        /** 读者正在等这一章：用阅读超时，失败后自动重试一次。 */
+        readingChapter: Boolean = false,
+        retryCount: Int = 0,
     ): Boolean {
         if (!markChapterDownloadStarted(chapter.index)) {
             // Chapter is already in onDownloadSet. Check if the task is actually alive.
@@ -827,16 +876,19 @@ class CacheBookModel(
             context = IO,
             executeContext = IO,
             semaphore = semaphore
-        ).timeout(DOWNLOAD_TIMEOUT_MS)
+        ).timeout(if (readingChapter) READ_DOWNLOAD_TIMEOUT_MS else CACHE_DOWNLOAD_TIMEOUT_MS)
         task.onSuccess { content ->
-            // 正文先交给阅读器；缓存成功态等图片完成后再标记
+            // 正文先交给阅读器；缓存成功态等图片完成后再标记。
+            // 在途等待方（markChapterDownloadStarted 返回 false 时登记的）的标志位
+            // 合并进这一次下发，只排版一次。
+            val pending = consumePendingReadRequest(chapter.index)
             downloadFinish(
                 chapter,
                 content,
-                resetPageOffset,
-                preserveReadAloudPosition = preserveReadAloudPosition,
+                pending?.resetPageOffset ?: resetPageOffset,
+                preserveReadAloudPosition =
+                    pending?.preserveReadAloudPosition ?: preserveReadAloudPosition,
             )
-            emitPendingReadContent(chapter, content)
             try {
                 ensureChapterImagesCached(chapter)
                 onSuccess(chapter)
@@ -854,13 +906,26 @@ class CacheBookModel(
             onError(chapter, it)
             ReadBook.downloadFailChapters[chapter.index] =
                 (ReadBook.downloadFailChapters[chapter.index] ?: 0) + 1
-            downloadFinish(
-                chapter,
-                "获取正文失败\n${it.localizedMessage}",
-                resetPageOffset,
-                preserveReadAloudPosition = preserveReadAloudPosition,
-            )
-            emitPendingReadError(chapter, it)
+            if (readingChapter && retryCount < READ_DOWNLOAD_RETRY_LIMIT && isCurrentReadingChapter(chapter)) {
+                // 先别把失败文案交给阅读页：重试一次再决定。读者仍在等这一章，
+                // 一次抖动就退化成错误页会白白让章节停在那里。
+                AppLog.putDebug(
+                    "正文加载失败,自动重试一次\n${book.name}-${chapter.title}:${it.localizedMessage}"
+                )
+                download(
+                    scope = scope,
+                    chapter = chapter,
+                    semaphore = semaphore,
+                    resetPageOffset = resetPageOffset,
+                    preserveReadAloudPosition = preserveReadAloudPosition,
+                    readingChapter = true,
+                    retryCount = retryCount + 1,
+                )
+            } else {
+                // F05：失败不再以「正文」形式下发错误串——错误进 msg 由失败卡片
+                // 接管（重试/换源可达），邻章预取失败静默跳过，等下一次加载再试。
+                chapterLoadFailed(chapter, downloadFailureText(it))
+            }
         }.onCancel {
             onCancel(chapter.index, requeue = false)
             downloadFinish(
@@ -876,10 +941,12 @@ class CacheBookModel(
             }
             host.onTaskQueuesChanged(book.bookUrl)
         }
-        task.start()
+        // 先登记再启动：两步之间到达的读请求会看到 chapterTasks 里没有这个 index，
+        // 按「陈旧条目」清掉标记并再起一个任务，同一章会并发两次请求。
         synchronized(this) {
             chapterTasks[chapter.index] = task
         }
+        task.start()
         return true
     }
 
@@ -920,24 +987,31 @@ class CacheBookModel(
         )
     }
 
-    private fun emitPendingReadError(chapter: BookChapter, error: Throwable) {
-        val request = consumePendingReadRequest(chapter.index) ?: return
-        downloadFinish(
-            chapter,
-            "获取正文失败\n${error.localizedMessage}",
-            request.resetPageOffset,
-            preserveReadAloudPosition = request.preserveReadAloudPosition,
-        )
+    /**
+     * 章节装载失败的统一出口（F05）：错误只进 msg，由失败卡片接管（重试/换源可达），
+     * 不再把错误文案当正文排版。只有读者正在等的这一章才写 msg；邻章预取失败
+     * 静默结束这次加载，等下一次加载再试。在途等待方就地结束，不走正文通道。
+     */
+    private fun chapterLoadFailed(chapter: BookChapter, message: String) {
+        consumePendingReadRequest(chapter.index)
+        if (ReadBook.book?.bookUrl != book.bookUrl) return
+        ReadBook.removeLoading(chapter.index)
+        if (chapter.index == ReadBook.durChapterIndex) {
+            ReadBook.upMsg(message)
+        }
     }
 
-    private fun emitPendingReadCanceled(chapter: BookChapter) {
-        val request = consumePendingReadRequest(chapter.index) ?: return
-        downloadFinish(
-            chapter,
-            "download canceled",
-            request.resetPageOffset,
-            preserveReadAloudPosition = request.preserveReadAloudPosition,
-        )
+    /**
+     * 这次失败的是不是读者正等着的这一章。只有它值得立刻重试：邻章预取失败可以等后台重排，
+     * 用户换了章或退出了阅读页就更不该再发一次请求。
+     */
+    private fun isCurrentReadingChapter(chapter: BookChapter): Boolean =
+        ReadBook.book?.bookUrl == book.bookUrl && chapter.index == ReadBook.durChapterIndex
+
+    /** 超时抛的是 `TimeoutCancellationException`，`localizedMessage` 是底层英文，换成可读文案。 */
+    private fun downloadFailureText(error: Throwable): String {
+        val reason = if (error is TimeoutCancellationException) "加载超时" else error.localizedMessage
+        return "获取正文失败\n$reason"
     }
 
     private fun downloadFinish(

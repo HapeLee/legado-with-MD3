@@ -288,19 +288,6 @@ sealed interface ReaderElement {
         val useMeasuredBounds: Boolean = false,
     ) : ReaderElement
 
-    data class Review(
-        override val bounds: ReaderRect,
-        val count: Int,
-        val paragraphIndex: Int,
-        val baselinePx: Float = bounds.bottom,
-        val textSizePx: Float = bounds.height,
-    ) : ReaderElement
-
-    data class Action(
-        override val bounds: ReaderRect,
-        val key: String,
-    ) : ReaderElement
-
     /**
      * 多角色分配胶囊：对话开引号后的 <<名字（池）>> 标记在页面上的呈现，点击打开分配弹层。
      *

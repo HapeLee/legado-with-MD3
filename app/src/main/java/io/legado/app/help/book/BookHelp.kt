@@ -943,6 +943,15 @@ object BookHelp {
         }
     }
 
+    /**
+     * 章节标题（按 0 基下标取）。
+     *
+     * UI 层不能直连 DAO（配置架构护栏的 UI DAO 棘轮），面板预览用的标题统一走这里。
+     */
+    fun getChapterTitle(book: Book, index: Int): String? {
+        return appDb.bookChapterDao.getChapter(book.bookUrl, index)?.title
+    }
+
     fun isChapterCacheComplete(book: Book, bookChapter: BookChapter): Boolean {
         return if (book.isLocal) {
             hasContent(book, bookChapter)
@@ -1261,7 +1270,16 @@ object BookHelp {
         if (oldName.isNotEmpty()) {
             for (i in min..max) {
                 val newName = getPureChapterName(newChapterList[i].title)
-                val temp = jaccardSimilarity.apply(oldName, newName)
+                var temp = jaccardSimilarity.apply(oldName, newName)
+                // 这里比的是字符集合：[风起云涌101] 与 [风起云涌100]、[第12章] 与 [第21章]
+                // 相似度都是 1.0，先遍历到的那一章会被当成同一章；而且 nameSim 一旦到 0.96，
+                // 下面按章号纠错的分支就被跳过了。编号对不上就不是同一章，直接作废这次相似度。
+                if (temp > 0 && oldChapterNum > 0) {
+                    val newChapterNum = getChapterNum(newChapterList[i].title)
+                    if (newChapterNum > 0 && newChapterNum != oldChapterNum) {
+                        temp = 0.0
+                    }
+                }
                 if (temp > nameSim) {
                     nameSim = temp
                     newIndex = i

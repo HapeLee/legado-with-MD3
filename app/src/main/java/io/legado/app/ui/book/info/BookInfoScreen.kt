@@ -183,6 +183,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 import io.legado.app.model.BookCover as BookCoverModel
 import top.yukonga.miuix.kmp.basic.TopAppBar as MiuixTopAppBar
@@ -359,7 +362,36 @@ private fun BookInfoScreenContent(
                     containerColor = LegadoTheme.colorScheme.primaryContainer,
                     contentColor = LegadoTheme.colorScheme.onPrimaryContainer,
                     icon = { AppIcon(Icons.Default.Book, null) },
-                    text = { AppText(stringResource(R.string.reading)) },
+                    text = {
+                        val book = state.book
+                        // 与进度行同一口径：章首 + 位置 0 视为未读
+                        val isUnread = book == null ||
+                            (book.durChapterIndex == 0 && book.durChapterPos == 0)
+                        Column {
+                            AppText(
+                                text = when {
+                                    isUnread -> stringResource(R.string.start_read)
+                                    book.totalChapterNum > 0 -> stringResource(
+                                        R.string.book_info_read_cta_progress,
+                                        book.durChapterIndex + 1,
+                                        book.totalChapterNum,
+                                    )
+
+                                    else -> stringResource(R.string.continue_read)
+                                },
+                            )
+                            if (book != null && !isUnread) {
+                                val lastRead = remember(book.durChapterTime) {
+                                    SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                                        .format(Date(book.durChapterTime))
+                                }
+                                AppText(
+                                    text = stringResource(R.string.book_info_last_read, lastRead),
+                                    style = LegadoTheme.typography.labelSmall,
+                                )
+                            }
+                        }
+                    },
                 )
             }
         },

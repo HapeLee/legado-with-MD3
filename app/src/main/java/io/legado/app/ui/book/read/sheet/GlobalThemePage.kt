@@ -39,6 +39,7 @@ import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -114,14 +115,18 @@ fun GlobalThemePage(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            var previewTextSize by remember(textSize) { mutableFloatStateOf(textSize.toFloat()) }
             TinySliderSettingItem(
                 title = stringResource(R.string.text_size),
-                value = textSize.toFloat(),
+                value = previewTextSize,
                 valueRange = 5f..50f,
                 steps = 44,
                 modifier = Modifier.weight(1f),
                 onValueChange = { value ->
-                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.TextSize(value.toInt())))
+                    previewTextSize = value
+                },
+                onValueChangeFinished = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.TextSize(previewTextSize.toInt())))
                 },
             )
             NormalCard(

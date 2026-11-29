@@ -325,6 +325,9 @@
     <string name="start_read">开始阅读</string>
     <string name="data_loading">加载数据中…</string>
     <string name="load_error_retry">加载失败</string>
+    <string name="reader_chapter_loading">正在加载第 %1$d 章…</string>
+    <string name="reader_chapter_load_slow">本章加载较慢</string>
+    <string name="reader_chapter_load_failed">本章加载失败</string>
     <string name="book_intro">内容简介</string>
     <string name="intro_show">简介：%s</string>
     <string name="intro_show_null">简介：暂无简介</string>
@@ -565,6 +568,8 @@
     <string name="click_to_remove">点击删除</string>
     <string name="long_press_group">长按分组</string>
     <string name="continue_read">继续阅读</string>
+    <string name="book_info_read_cta_progress">继续阅读 · 第 %1$d/%2$d 章</string>
+    <string name="book_info_last_read">上次阅读 %1$s</string>
     <string name="cover_path">封面地址</string>
     <string name="page_anim_cover">覆盖</string>
     <string name="page_anim_slide">滑动</string>
@@ -660,6 +665,9 @@
     <string name="error_load_toc">加载目录失败</string>
     <string name="error_get_data">获取数据失败！</string>
     <string name="error_load_msg">加载失败\n%s</string>
+    <string name="review_load_timeout">段评加载超时</string>
+    <string name="read_aloud_paused_on_error">朗读已暂停：%1$s</string>
+    <string name="read_aloud_retry_chapter">重试本章</string>
     <string name="net_error_10001">没有网络</string>
     <string name="net_error_10002">网络连接超时</string>
     <string name="net_error_10003">数据解析失败</string>
@@ -1475,6 +1483,8 @@
     <string name="tip_divider_color_shared_desc">页眉与页脚共用</string>
     <string name="same_title_removed">移除重复标题</string>
     <string name="update_book_fail">更新失败</string>
+    <string name="bookshelf_update_failed_count">%1$d 本更新失败</string>
+    <string name="update_book_fail_hint">书源可能已失效。重试会重新拉取详情与目录。</string>
     <string name="notification_permission_rationale">阅读需要发送通知来显示朗读控制和下载进度。</string>
     <string name="permission_not_required">无需申请</string>
     <string name="web_service_local_network_permission_denied">Web 服务需要本地网络权限，否则其他设备无法访问</string>
@@ -1669,6 +1679,17 @@
     <string name="start_from">开始日</string>
     <string name="daily_chapters">日更数</string>
     <string name="start_chapter">起始章</string>
+    <string name="download_chapter_preview">第 %1$s 章 · %2$s</string>
+    <string name="download_from_current">从当前章</string>
+    <string name="download_to_latest">到最新章</string>
+    <string name="download_invalid_empty">请输入起止章号</string>
+    <string name="download_invalid_number">章号只能是数字</string>
+    <string name="download_invalid_range">章号需在 1–%1$d 之间</string>
+    <string name="download_invalid_range_no_total">章号需大于 0</string>
+    <string name="download_invalid_order">起始章不能大于结束章</string>
+    <string name="download_cached_count">已缓存 %1$d/%2$d 章</string>
+    <string name="download_cached_count_loading">正在统计已缓存…</string>
+    <string name="download_view_queue">查看下载队列</string>
     <string name="update_to_variant_title">检查更新查找版本</string>
     <string name="update_to_variant_summary">检查更新时查找其他签名版本</string>
     <string name="auto_check_update_on_start_title">启动时自动检测更新</string>
@@ -1840,6 +1861,10 @@
     <string name="descending_order">降序</string>
     <string name="checking_update">检查更新中…</string>
     <string name="search_empty">没有内容哦</string>
+    <string name="search_empty_keyword">没搜到「%1$s」</string>
+    <string name="search_failed_sources_title">失败书源</string>
+    <string name="search_failed_sources_count">%1$d 个书源失败，点击查看</string>
+    <string name="search_recommended_source">推荐</string>
     <string name="firebase_enable_title">匿名统计</string>
     <string name="firebase_enable_summary">允许应用使用Google Firebase进行崩溃和性能统计</string>
     <string name="locate_current">定位至当前</string>
@@ -2137,6 +2162,8 @@
     <string name="bookshelf_selected_count">已选%1$d本</string>
     <string name="bookshelf_edit_subtitle">%1$s · %2$s</string>
     <string name="bookshelf_empty_global_search">没有书籍，尝试全局搜索</string>
+    <string name="bookshelf_empty_global_search_keyword">当前分组没有「%1$s」，试试全局搜索</string>
+    <string name="bookshelf_search_scope_hint">在「%1$s」内搜索</string>
     <string name="global_search">全局搜索</string>
     <string name="cache_management">缓存管理</string>
     <string name="search_result_count">结果 %1$d</string>

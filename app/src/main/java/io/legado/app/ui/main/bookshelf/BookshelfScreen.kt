@@ -117,6 +117,7 @@ import io.legado.app.R
 import io.legado.app.core.ui.bookshelf.DimensionalBookshelf
 import io.legado.app.core.ui.bookshelf.DimensionalShelfBook
 import io.legado.app.core.ui.bookshelf.dimensionalBookshelfHeight
+import io.legado.app.constant.AppLog
 import io.legado.app.data.entities.BookGroup
 import io.legado.app.domain.model.PrivateUnlockTarget
 import io.legado.app.help.security.BiometricUnlockLauncher
@@ -1071,6 +1072,8 @@ fun BookshelfScreen(
                                     )
                                 },
                                 onLockedBookClick = requestBookUnlock,
+                                onRefreshBook = { onIntent(BookshelfIntent.RefreshBooks(listOf(it))) },
+                                onNavigateToLocalImport = onNavigateToLocalImport,
                                 isCurrentPage = true,
                                 sharedCoverGroupId = currentGroupId,
                                 sharedTransitionScope = sharedTransitionScope,
@@ -1181,6 +1184,10 @@ fun BookshelfScreen(
                                                 )
                                             },
                                             onLockedBookClick = requestBookUnlock,
+                                            onRefreshBook = {
+                                                onIntent(BookshelfIntent.RefreshBooks(listOf(it)))
+                                            },
+                                            onNavigateToLocalImport = onNavigateToLocalImport,
                                             isCurrentPage = isSelectedGroup,
                                             sharedCoverGroupId = group.groupId,
                                             sharedTransitionScope = sharedTransitionScope,
@@ -1421,12 +1428,27 @@ internal fun BookshelfTopBar(
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
-                SearchBar(
-                    query = uiState.searchKey,
-                    onQueryChange = onSearchQueryChange,
-                    onSearch = onSearchSubmit,
-                    onClear = onClearSearch,
-                )
+                // 书架搜索只搜当前分组，这一点此前界面上没有任何说明——搜不到时用户分不清
+                // 「这个分组没有」还是「书架没有」。这里把范围写出来；「搜索全部」的出口在空态里。
+                val searchScopeName = uiState.allGroups
+                    .firstOrNull { it.groupId == uiState.selectedGroupId }
+                    ?.groupName
+                Column {
+                    SearchBar(
+                        query = uiState.searchKey,
+                        onQueryChange = onSearchQueryChange,
+                        onSearch = onSearchSubmit,
+                        onClear = onClearSearch,
+                    )
+                    if (!searchScopeName.isNullOrBlank()) {
+                        AppText(
+                            text = stringResource(R.string.bookshelf_search_scope_hint, searchScopeName),
+                            style = LegadoTheme.typography.labelSmall,
+                            color = LegadoTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 16.dp, top = 2.dp, bottom = 4.dp),
+                        )
+                    }
+                }
             }
             bottomContent()
         }
@@ -1856,11 +1878,28 @@ fun BookshelfPage(
     onSeriesExpandChange: (String?) -> Unit,
     /** 点击处于脱敏状态的私密书籍：请求验证，验证通过后自动打开阅读 */
     onLockedBookClick: (String) -> Unit = {},
+    /** 「更新失败」弹层里的「重新更新」：只刷新这一本。 */
+    onRefreshBook: (BookUiItem) -> Unit = {},
+    /** 空书架的第二条出路：本地导入。 */
+    onNavigateToLocalImport: () -> Unit = {},
     isCurrentPage: Boolean = true,
     sharedCoverGroupId: Long,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
+    // 点「更新失败」角标后的说明弹层：状态放在页这一层，条目只负责上报点击。
+    var updateErrorBook by remember { mutableStateOf<BookUiItem?>(null) }
+    updateErrorBook?.let { bookUi ->
+        UpdateErrorDialog(
+            bookName = bookUi.book.name,
+            reason = updateErrorReason(bookUi.book.name),
+            onDismiss = { updateErrorBook = null },
+            onRetry = {
+                updateErrorBook = null
+                onRefreshBook(bookUi)
+            },
+        )
+    }
     if (books.isEmpty()) {
         if (!isCurrentPage) return
         if (uiState.isSearch) {
@@ -1871,11 +1910,20 @@ fun BookshelfPage(
                         top = paddingValues.calculateTopPadding(),
                         bottom = 120.dp.coerceAtLeast(bottomOverlayPadding)
                     ),
-                message = stringResource(R.string.bookshelf_empty_global_search),
+                message = if (uiState.searchKey.isBlank()) {
+                    stringResource(R.string.bookshelf_empty_global_search)
+                } else {
+                    stringResource(
+                        R.string.bookshelf_empty_global_search_keyword,
+                        uiState.searchKey,
+                    )
+                },
                 buttonText = stringResource(R.string.global_search),
                 onButtonClick = onGlobalSearch
             )
         } else if (!uiState.isInitialLoading) {
+            // 书架空着时，原来的空态只有一句话、没有任何按钮——用户要么去顶栏找搜索，
+            // 要么去设置里找导入。这里把两条最常用的出路直接摆出来。
             EmptyMessage(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1883,7 +1931,11 @@ fun BookshelfPage(
                         top = paddingValues.calculateTopPadding(),
                         bottom = 120.dp.coerceAtLeast(bottomOverlayPadding)
                     ),
-                messageResId = R.string.bookshelf_empty
+                messageResId = R.string.bookshelf_empty,
+                buttonText = stringResource(R.string.global_search),
+                onButtonClick = onGlobalSearch,
+                secondaryButtonText = stringResource(R.string.import_local),
+                onSecondaryClick = onNavigateToLocalImport,
             )
         }
         return
@@ -2273,7 +2325,8 @@ fun BookshelfPage(
                                     onBookLongClick(bookUi.book, sharedCoverKey)
                                 }
                             }
-                        }
+                        },
+                        onUpdateErrorClick = { updateErrorBook = bookUi },
                     )
                 }
             }
@@ -2283,3 +2336,23 @@ fun BookshelfPage(
 
 private const val BookshelfLeadingItemKey = "bookshelf:leading"
 private val BookshelfLeadingVerticalPadding = 8.dp
+
+/** 取最近一条提到这本书的日志，最多三行——够回答「为什么没更新」，又不至于把弹层撑满。 */
+private fun updateErrorReason(bookName: String): String? {
+    if (bookName.isBlank()) return null
+    // 只认失败类日志：AppLog 里提到书名的成功/进度日志很多，不限定会把无关行当原因。
+    // 先取「目录/更新」相关的失败，再退而求其次取任意失败。
+    val mentions = AppLog.logs.map { it.second }.filter { it.contains(bookName) }
+    val failure = { s: String ->
+        s.contains("失败") || s.contains("出错") || s.contains("错误") ||
+            s.contains("异常") || s.contains("超时") ||
+            s.contains("error", ignoreCase = true) || s.contains("exception", ignoreCase = true)
+    }
+    val reason = mentions.firstOrNull { failure(it) && (it.contains("目录") || it.contains("更新")) }
+        ?: mentions.firstOrNull(failure)
+    return reason
+        ?.lines()
+        ?.take(3)
+        ?.joinToString("\n")
+        ?.takeIf { it.isNotBlank() }
+}

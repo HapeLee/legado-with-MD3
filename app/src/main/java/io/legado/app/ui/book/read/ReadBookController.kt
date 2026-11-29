@@ -676,8 +676,6 @@ class ReadBookController(
             true
         }
         is ReaderElement.Image -> handleComposeImageClick(element)
-        is ReaderElement.Review -> { activity.toastOnUi("Button Pressed!"); true }
-        is ReaderElement.Action -> { activity.toastOnUi("Button Pressed!"); true }
         is ReaderElement.Spacer -> false
         is ReaderElement.ParagraphMarker -> false
         is ReaderElement.Rule -> false
@@ -756,6 +754,13 @@ class ReadBookController(
         val debounce = now - composeImageClickAt < 300L
         composeImageClickAt = now
         composeImageDoubleClick = if (debounce) !composeImageDoubleClick else false
+        // 失败占位图：点击即重试——清 LRU + 重新下载 + 重绘，走 refreshImage 管道。
+        // 预览/动作对一张错误图没有意义，而长按菜单里的「刷新」对不知道长按的用户不可见。
+        // 连点只发一次请求，但点击始终被消费，避免错误图落到预览/动作分支。
+        if (cachedReaderImage(image)?.let(ImageProvider::isErrorBitmap) == true) {
+            if (!debounce) viewModel.refreshImage(image.source)
+            return true
+        }
         val action = image.action?.takeIf(String::isNotBlank)
         return when (readSettingsGateway.currentSettings.clickImgWay) {
             // 气泡没有磁盘文件，放进大图预览只会是一张错误占位图：有动作就执行动作，否则吞掉点击
@@ -875,7 +880,7 @@ class ReadBookController(
                 visibleIsPlaceholder = visiblePage?.isPlaceholder == true,
                 visibleText = visiblePage?.text,
                 messageText = ReadBook.msg,
-                placeholderText = activity.getString(R.string.data_loading),
+                placeholderText = loadingPlaceholderText(ReadBook.durChapterIndex),
             )
         ) {
             publishLoadingReaderWindow()
@@ -2607,6 +2612,9 @@ class ReadBookController(
             // ── Simple Activity-API effects ──
             is ReadBookEffect.ShowToast -> activity.toastOnUi(effect.message)
             is ReadBookEffect.LongToast -> activity.longToastOnUi(effect.message)
+            // 朗读失败提示由路由层的 snackbar 处理（带「重试本章」），不会走到这里；
+            // when 为穷尽式，占位避免误路由时静默丢失。
+            is ReadBookEffect.ShowAloudError -> Unit
             is ReadBookEffect.SetBrightness -> {
                 val lp = activity.window.attributes
                 lp.screenBrightness = effect.value / 100f
@@ -3147,7 +3155,7 @@ class ReadBookController(
      */
     private fun publishLoadingReaderWindow(force: Boolean = false) {
         // 文案变化（"加载中…" → "加载正文出错…"）必须重绘，否则错误消息会停在上一帧的加载文案上。
-        val text = ReadBook.msg ?: activity.getString(R.string.data_loading)
+        val text = ReadBook.msg ?: loadingPlaceholderText(ReadBook.durChapterIndex)
         val current = _readerPageWindow.value.current
         // force：时间/电量这类"烘进 decoration 的动态信息"变化时必须重建，否则这条幂等判据
         // 会让装载期的页眉页脚一直停在旧时间/旧电量。
@@ -3162,12 +3170,19 @@ class ReadBookController(
         updateReaderPageWindow(ReaderPageWindow(current = page))
     }
 
-    /** 未装载章节的占位页：一屏居中的"加载数据中…"，几何与普通页一致以保持滚动连续。 */
+    /**
+     * 未装载章节的占位页：一屏居中的「正在加载第 N 章…」，几何与普通页一致以保持滚动连续。
+     * 带章号是为了书源卡住时能看出卡在哪一章，而不是一句笼统的「加载数据中」。
+     */
     private fun placeholderReaderPage(chapterIndex: Int): ReaderPage? = centeredReaderMessagePage(
         id = ReaderPageId(chapterIndex, 0),
-        text = activity.getString(R.string.data_loading),
+        text = loadingPlaceholderText(chapterIndex),
         chapterTitle = readerChapterTitle(chapterIndex),
     )
+
+    /** 占位页文案：判重（[ReaderPartialPagePolicy]）与出页都用它，两处必须一致。 */
+    private fun loadingPlaceholderText(chapterIndex: Int): String =
+        activity.getString(R.string.reader_chapter_loading, chapterIndex + 1)
 
     /**
      * 消息页（`ReadBook.msg`：正在加载 / 正文出错 / 目录更新中等），对照旧 View

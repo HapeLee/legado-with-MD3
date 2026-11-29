@@ -266,13 +266,7 @@ class AudioPlayViewModel(
         return try {
             val oldBook = book.copy()
             val cList = WebBook.getChapterListAwait(bookSource, book).getOrThrow()
-            if (oldBook.bookUrl == book.bookUrl) {
-                bookRepository.update(book)
-            } else {
-                bookRepository.replace(oldBook, book)
-            }
-            bookRepository.deleteChaptersByBook(book.bookUrl)
-            bookRepository.insertChapters(*cList.toTypedArray())
+            bookRepository.replaceToc(oldBook, book, cList)
             AudioPlay.chapterSize = cList.size
             AudioPlay.simulatedChapterSize = book.simulatedTotalChapterNum()
             AudioPlay.upDurChapter()

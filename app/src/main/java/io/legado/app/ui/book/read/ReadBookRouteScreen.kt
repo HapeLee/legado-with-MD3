@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -46,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
@@ -98,6 +100,7 @@ import io.legado.app.ui.main.MainActivity
 import io.legado.app.ui.main.readerSharedBounds
 import io.legado.app.ui.replace.ReplaceEditRoute
 import io.legado.app.ui.theme.ComposeEngine
+import io.legado.app.service.BaseReadAloudService
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.LocalAppUiConfiguration
 import io.legado.app.ui.widget.components.text.AppText
@@ -112,6 +115,13 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
+
+
+/**
+ * 正文装载超过这个时长仍未出页，就在占位页之上补一条「重试 / 换源」。
+ * 正常章节几百毫秒就成型，8s 已经明显属于书源卡住；再等下去就只能在超时前干看着。
+ */
+private const val ChapterLoadSlowHintMillis = 8_000L
 
 interface ReadBookRouteHost {
 
@@ -357,6 +367,12 @@ fun ReadBookRouteScreen(
     val currentOpenBookInfo by rememberUpdatedState(onOpenBookInfo)
     val currentOpenSourceEdit by rememberUpdatedState(onOpenSourceEdit)
 
+    // snackbar 宿主先声明：朗读失败效果（ShowAloudError）在下方效果收集里也要用它。
+    val readerSnackbarHostState = remember { SnackbarHostState() }
+    // 朗读失败原因（服务侧 notifyReadAloudFailure 发出）：延迟到 snackbar 处理，
+    // 不在效果收集里同步 await，避免一条提示把后续效果堵在队列里。
+    var pendingAloudError by remember { mutableStateOf<String?>(null) }
+
     AutoSuggestDayNightObserver(
         viewModel = viewModel,
         autoSuggestDayNight = readPreferences.autoSuggestDayNight,
@@ -488,6 +504,9 @@ fun ReadBookRouteScreen(
                             is ReadBookEffect.TtsCacheCleared -> {
                                 context.toastOnUi(effect.message)
                             }
+                            is ReadBookEffect.ShowAloudError -> {
+                                pendingAloudError = effect.reason
+                            }
                             is ReadBookEffect.OpenHighlightRuleImportPicker -> {
                                 importHighlightRulePicker.launch(
                                     arrayOf(
@@ -591,10 +610,45 @@ fun ReadBookRouteScreen(
     LaunchedEffect(state.msg) {
         controller.onReaderMessageChanged()
     }
-    val readerSnackbarHostState = remember { SnackbarHostState() }
+    // 当前章正文迟迟不见页：占位页只说"在加载"，这里补一个出口（重试/换源）。
+    // 用 key 重启而不是轮询：章节、正文就绪、消息、目录任何一项变化，计时都重来；
+    // 点过「重试」也重来一次，让按钮有可见反馈，仍然慢的话 8s 后还会再出来。
+    var chapterLoadSlow by remember(controller) { mutableStateOf(false) }
+    var chapterLoadRetry by remember(controller) { mutableStateOf(0) }
+    // 失败态：正文没出来，但已经有错误消息。这时上面的计时器会复位，卡片必须立刻顶上来，
+    // 否则占位页只剩一行错误文案，重试入口跟着一起消失（正文装载失败后无路可走）。
+    val chapterLoadFailed = !state.chapterContentReady && state.msg != null
+    LaunchedEffect(
+        state.durChapterIndex,
+        state.chapterContentReady,
+        state.msg,
+        state.chapterSize,
+        chapterLoadRetry,
+    ) {
+        chapterLoadSlow = false
+        if (state.chapterContentReady || state.msg != null || state.chapterSize <= 0) {
+            return@LaunchedEffect
+        }
+        delay(ChapterLoadSlowHintMillis)
+        chapterLoadSlow = true
+    }
     LaunchedEffect(controller) {
         controller.composeBoundaryMessages.collect { message ->
             readerSnackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
+        }
+    }
+    // 朗读失败提示：「朗读已暂停：原因」+「重试本章」。重试经 Toggle 语义不合适——
+    // 暂停态下 toggle 会走 resume 而不重新装载；这里直接重放当前章（ReadAloud.play）。
+    LaunchedEffect(pendingAloudError) {
+        val reason = pendingAloudError ?: return@LaunchedEffect
+        pendingAloudError = null
+        val result = readerSnackbarHostState.showSnackbar(
+            message = context.getString(R.string.read_aloud_paused_on_error, reason),
+            actionLabel = context.getString(R.string.read_aloud_retry_chapter),
+            duration = SnackbarDuration.Long,
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+            ReadBook.readAloud(play = true)
         }
     }
     LaunchedEffect(readerPageWindow.current?.id, readerPageWindow.current?.layoutRevision) {
@@ -872,6 +926,25 @@ fun ReadBookRouteScreen(
                 exit = fadeOut(tween(140)) + scaleOut(tween(180), targetScale = 0.88f),
             ) {
                 TranslationThinkingCapsule()
+            }
+            // 章正文装载偏慢或失败：占位页之外给「重试 / 换源」两个出口。菜单或弹层打开时让位，
+            // 不要压在主菜单/底栏上。
+            AnimatedVisibility(
+                visible = (chapterLoadSlow || chapterLoadFailed) &&
+                    !state.menuVisible && state.activeSheet == null &&
+                    // 朗读进行中不弹：错误已由朗读暂停提示（F14）接管，两个错误面会叠在一起。
+                    !BaseReadAloudService.isRun,
+                enter = fadeIn(tween(180)) + scaleIn(tween(220), initialScale = 0.92f),
+                exit = fadeOut(tween(140)) + scaleOut(tween(180), targetScale = 0.92f),
+            ) {
+                ReaderChapterLoadHint(
+                    failed = chapterLoadFailed,
+                    onRetry = {
+                        chapterLoadRetry++
+                        viewModel.onIntent(ReadBookIntent.RetryChapterLoad)
+                    },
+                    onChangeSource = { viewModel.onIntent(ReadBookIntent.MenuBookChangeSource) },
+                )
             }
             if (featureOverlaysInitialized) {
                 // 正文内新做的悬浮窗（分配角色 / 分配表 / AI 分配 / 背景音乐 / 听书下载）用底栏

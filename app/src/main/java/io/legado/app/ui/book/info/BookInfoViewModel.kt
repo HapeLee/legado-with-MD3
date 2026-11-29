@@ -1332,10 +1332,10 @@ class BookInfoViewModel(
         syncUiState(isTocLoading = showLoading)
         if (book.isLocal) {
             execute(scope) {
+                // 取章节列表的过程会改 book（kind、latestChapterTime 等），快照要提前拍。
+                val oldBook = book.copy()
                 LocalBook.getChapterList(book).also {
-                    bookRepository.update(book)
-                    bookRepository.deleteChaptersByBook(book.bookUrl)
-                    bookRepository.insertChapters(*it.toTypedArray())
+                    bookRepository.replaceToc(oldBook, book, it)
                     ReadBook.onChapterListUpdated(book)
                 }
             }.onSuccess {
@@ -1358,12 +1358,10 @@ class BookInfoViewModel(
             WebBook.getChapterList(scope, source, book, runPreUpdateJs)
                 .onSuccess(IO) { chapters ->
                     if (inBookshelf) {
-                        bookRepository.replace(oldBook, book)
+                        bookRepository.replaceToc(oldBook, book, chapters)
                         if (oldBook.bookUrl != book.bookUrl) {
                             BookHelp.updateCacheFolder(oldBook, book)
                         }
-                        bookRepository.deleteChaptersByBook(oldBook.bookUrl)
-                        bookRepository.insertChapters(*chapters.toTypedArray())
                         ReadBook.onChapterListUpdated(book)
                     }
                     currentBook = book
@@ -2108,6 +2106,7 @@ class BookInfoViewModel(
             totalChapterNum = totalChapterNum,
             durChapterIndex = durChapterIndex,
             durChapterPos = durChapterPos,
+            durChapterTime = durChapterTime,
             remark = remark,
             intro = getDisplayIntro(),
         )

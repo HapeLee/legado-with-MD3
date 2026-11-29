@@ -28,10 +28,13 @@ import io.legado.app.help.globalExecutor
 import io.legado.app.help.readaloud.cast.BgmSceneStore
 import io.legado.app.help.readaloud.cast.CastAssignmentStore
 import io.legado.app.help.readaloud.cast.CastRenderOptions
+import io.legado.app.model.CacheBook
 import io.legado.app.model.ReadBook
 import io.legado.app.model.SourceCallBack
 import io.legado.app.model.ReaderPaginationEnvironment
-import io.legado.app.model.cache.CacheDownloadRepository
+import io.legado.app.model.cache.ChapterLoadException
+import io.legado.app.model.cache.ChapterLoadResult
+import io.legado.app.model.cache.READ_CHAPTER_TIMEOUT_MS
 import io.legado.app.model.reader.ReaderChapterInput
 import io.legado.app.model.translation.TranslationManager
 import kotlinx.coroutines.CancellationException
@@ -148,9 +151,22 @@ class ReadAloudBookSession : KoinComponent {
                 }
             } else null
             val content = translated ?: cachedContent ?: BookHelp.getContent(book, chapter)
-                ?: CacheDownloadRepository().downloadContentAwait(
-                    requireNotNull(request.bookSource) { "没有书源" }, book, chapter,
-                )
+                ?: run {
+                    // 与阅读页共用同一份在途请求和同一条超时：朗读切章常紧跟阅读页翻章，
+                    // 命中同一章时不该再发一次网络请求。失败原因要带出去，不能只 pause。
+                    val source = requireNotNull(request.bookSource) { "没有书源" }
+                    when (val result = CacheBook.getOrCreate(source, book)
+                        .loadAwait(chapter, READ_CHAPTER_TIMEOUT_MS)) {
+                        is ChapterLoadResult.Success -> result.content
+                        ChapterLoadResult.Timeout ->
+                            throw ChapterLoadException("本章加载超时")
+                        is ChapterLoadResult.Error ->
+                            throw ChapterLoadException(
+                                "本章加载失败：${result.cause.localizedMessage}",
+                                result.cause,
+                            )
+                    }
+                }
             val processor = ContentProcessor.get(book.name, book.origin)
             val displayTitle = chapter.getDisplayTitle(
                 processor.getTitleReplaceRules(),

@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -453,6 +454,10 @@ fun SearchScreen(
                                         hasResult = false,
                                         committedQuery = state.committedQuery,
                                         onLoadMore = { onIntent(SearchIntent.LoadMore) },
+                                        failedSources = state.failedSources,
+                                        onFailedSourcesClick = {
+                                            onIntent(SearchIntent.SetFailedSourcesDialogVisible(true))
+                                        },
                                     )
                                 }
                             }
@@ -460,7 +465,7 @@ fun SearchScreen(
 
                         if (state.results.isNotEmpty()) {
                             val sourceGroupedResults = remember(state.results) {
-                                state.results
+                                val groups = state.results
                                     .groupBy { it.book.origin }
                                     .map { (origin, books) ->
                                         SourceGroup(
@@ -470,6 +475,19 @@ fun SearchScreen(
                                             items = books
                                         )
                                     }
+                                // 推荐源：用户源优先级（originOrder 越小越优先）+ 响应速度兜底。
+                                // 同一本书在多个源都有结果时，标出最值得信任的那个源。
+                                if (groups.size > 1) {
+                                    val best = groups.minByOrNull { g ->
+                                        val first = g.items.firstOrNull()?.book
+                                        val order = first?.originOrder ?: Int.MAX_VALUE
+                                        val respond = first?.respondTime?.takeIf { it >= 0 } ?: Int.MAX_VALUE
+                                        order.toLong() * 1_000_000L + respond
+                                    }
+                                    groups.map { it.copy(recommended = it === best) }
+                                } else {
+                                    groups
+                                }
                             }
 
                             AnimatedContent(
@@ -493,6 +511,7 @@ fun SearchScreen(
                                                 SearchSourceSection(
                                                     sourceName = group.sourceName,
                                                     items = group.items,
+                                                    recommended = group.recommended,
                                                     onClickBook = { book, coverKey ->
                                                         onIntent(
                                                             SearchIntent.OpenSearchBook(
@@ -530,6 +549,10 @@ fun SearchScreen(
                                                 hasResult = true,
                                                 committedQuery = state.committedQuery,
                                                 onLoadMore = { onIntent(SearchIntent.LoadMore) },
+                                                failedSources = state.failedSources,
+                                                onFailedSourcesClick = {
+                                                    onIntent(SearchIntent.SetFailedSourcesDialogVisible(true))
+                                                },
                                             )
                                         }
                                     }
@@ -589,6 +612,10 @@ fun SearchScreen(
                                                 hasResult = true,
                                                 committedQuery = state.committedQuery,
                                                 onLoadMore = { onIntent(SearchIntent.LoadMore) },
+                                                failedSources = state.failedSources,
+                                                onFailedSourcesClick = {
+                                                    onIntent(SearchIntent.SetFailedSourcesDialogVisible(true))
+                                                },
                                             )
                                         }
                                     }
@@ -646,6 +673,13 @@ fun SearchScreen(
             onIntent(SearchIntent.SetClearHistoryDialogVisible(false))
         },
     )
+
+    if (state.showFailedSourcesDialog) {
+        SearchFailedSourcesDialog(
+            sources = state.failedSourceNames,
+            onDismiss = { onIntent(SearchIntent.SetFailedSourcesDialogVisible(false)) },
+        )
+    }
 
     AppAlertDialog(
         data = state.emptyScopeAction,
@@ -1075,46 +1109,67 @@ private fun SearchResultFooter(
     hasResult: Boolean,
     committedQuery: String,
     onLoadMore: () -> Unit,
+    failedSources: Int = 0,
+    onFailedSourcesClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 24.dp),
-        contentAlignment = Alignment.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        when {
-            isSearching -> {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    AppCircularProgressIndicator()
-                    Spacer(modifier = Modifier.padding(horizontal = 8.dp))
-                    AppText(text = stringResource(R.string.is_loading))
+        Box(contentAlignment = Alignment.Center) {
+            when {
+                isSearching -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        AppCircularProgressIndicator()
+                        Spacer(modifier = Modifier.padding(horizontal = 8.dp))
+                        AppText(text = stringResource(R.string.is_loading))
+                    }
+                }
+
+                !hasResult && committedQuery.isNotBlank() -> {
+                    Text(
+                        text = stringResource(R.string.search_empty_keyword, committedQuery),
+                        color = LegadoTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                hasMore -> {
+                    Text(
+                        text = stringResource(R.string.search_has_more),
+                        color = LegadoTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                else -> {
+                    Text(
+                        text = if (committedQuery.isBlank()) {
+                            stringResource(R.string.search_empty)
+                        } else {
+                            stringResource(R.string.search_empty_keyword, committedQuery)
+                        },
+                        color = LegadoTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
+        }
 
-            !hasResult && committedQuery.isNotBlank() -> {
-                Text(
-                    text = stringResource(R.string.search_empty),
-                    color = LegadoTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            hasMore -> {
-                Text(
-                    text = stringResource(R.string.search_has_more),
-                    color = LegadoTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            else -> {
-                Text(
-                    text = stringResource(R.string.search_empty),
-                    color = LegadoTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        // 本轮有源挂了：结果少的时候，用户分不清「没人收录」和「源挂了」，给一个可点开的名单入口。
+        if (failedSources > 0 && onFailedSourcesClick != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.search_failed_sources_count, failedSources),
+                style = LegadoTheme.typography.labelLarge,
+                color = LegadoTheme.colorScheme.error,
+                modifier = Modifier
+                    .clickable(onClick = onFailedSourcesClick)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
         }
     }
 }
@@ -1123,6 +1178,7 @@ private data class SourceGroup(
     val origin: String,
     val sourceName: String,
     val items: List<SearchResultItemUi>,
+    val recommended: Boolean = false,
 )
 
 @Composable

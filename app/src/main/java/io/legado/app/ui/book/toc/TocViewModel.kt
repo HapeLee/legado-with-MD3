@@ -817,8 +817,10 @@ class TocViewModel(
                 BookHelp.clearCache(book)
             }
             kotlin.runCatching {
+                // 目录规则可能改写 book，快照要提前拍，否则 URL/元数据变化会被当成「没变」。
+                val oldBook = book.copy()
                 LocalBook.getChapterList(book).let {
-                    bookRepository.replaceChaptersAndUpdateBook(book, it)
+                    bookRepository.replaceToc(oldBook, book, it)
                     ReadBook.onChapterListUpdated(book)
                 }
             }.onFailure {
@@ -831,14 +833,10 @@ class TocViewModel(
                 val oldBook = book.copy()
                 WebBook.getChapterListAwait(it, book, true)
                     .onSuccess { cList ->
-                        if (oldBook.bookUrl == book.bookUrl) {
-                            bookRepository.update(book)
-                        } else {
-                            bookRepository.replace(oldBook, book)
+                        bookRepository.replaceToc(oldBook, book, cList)
+                        if (oldBook.bookUrl != book.bookUrl) {
                             BookHelp.updateCacheFolder(oldBook, book)
                         }
-                        bookRepository.deleteChaptersByBook(oldBook.bookUrl)
-                        bookRepository.insertChapters(*cList.toTypedArray())
                         ReadBook.onChapterListUpdated(book)
                     }.onFailure {
                         AppLog.put("LoadTocError:${it.localizedMessage}", it)
@@ -932,9 +930,11 @@ class TocViewModel(
     private fun upBookTocRule(book: Book, complete: (Throwable?) -> Unit) {
         _isUploading.value = true
         execute {
-            bookRepository.update(book)
+            // 快照要在解析目录之前拍：解析过程会改 book 的 kind / latestChapterTime。
+            val oldBook = book.copy()
             LocalBook.getChapterList(book).let { chapters ->
-                bookRepository.replaceChaptersAndUpdateBook(book, chapters)
+                // 目录规则刚改过，书本行在这里随目录一起落库，不必先单独 update 一次。
+                bookRepository.replaceToc(oldBook, book, chapters)
                 ReadBook.onChapterListUpdated(book)
                 //bookState.value = book
             }

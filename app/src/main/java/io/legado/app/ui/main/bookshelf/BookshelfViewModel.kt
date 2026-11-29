@@ -5,7 +5,6 @@ import android.net.Uri
 import androidx.lifecycle.viewModelScope
 import io.legado.app.R
 import io.legado.app.base.BaseViewModel
-import io.legado.app.constant.AppConst
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.EventBus
 import io.legado.app.data.entities.Book
@@ -86,6 +85,9 @@ import java.util.LinkedList
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.min
 
+/** 目录刷新并发：固定 3，不跟随下载线程数（原因见 `updateConcurrency`）。 */
+private const val TOC_REFRESH_CONCURRENCY = 3
+
 class BookshelfViewModel(
     application: Application,
     private val bookRepository: BookRepository,
@@ -154,6 +156,8 @@ class BookshelfViewModel(
 
     // 更新相关
     private val updateQueueLock = Any()
+    /** 本轮批量刷新的失败本数，收尾时汇总一次提示（同一把锁保护）。 */
+    private var refreshFailedCount = 0
     private val waitUpTocBooks = LinkedList<String>()
     private val onUpTocBooks = ConcurrentHashMap.newKeySet<String>()
     private val updatingBooksFlow = MutableStateFlow<Set<String>>(emptySet())
@@ -165,9 +169,14 @@ class BookshelfViewModel(
     private val _scrollTrigger = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val scrollTrigger = _scrollTrigger.asSharedFlow()
 
-    private val updateConcurrency: Int
-        get() = downloadCacheSettingsGateway.currentSettings.threadCount
-            .coerceIn(1, AppConst.MAX_THREAD)
+    /**
+     * 目录刷新并发固定 3。
+     *
+     * 以前跟随「下载线程数」（默认 16，夹到上限后是 9）：9 本书同时打同一个书源，聚合源的多条
+     * 线路会被一起拖进 60s 超时，队列迟迟清不空，界面就一直停在「加载中」。目录刷新是轻请求，
+     * 3 路足够把带宽铺满，也不会把源打挂。
+     */
+    private val updateConcurrency = TOC_REFRESH_CONCURRENCY
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val updateDispatcher: CoroutineDispatcher
@@ -1241,7 +1250,7 @@ class BookshelfViewModel(
         }
         isRefreshingFlow.value = true
         val limit = bookshelfSettings.value.bookshelfRefreshingLimit
-        val list = if (limit > 0) books.take(limit) else books
+        val list = selectRefreshCandidates(books, limit)
         enqueueTocUpdate(list.map { it.book }, resetRefreshWhenIdle = true)
     }
 
@@ -1292,8 +1301,20 @@ class BookshelfViewModel(
 
     fun upToc(books: List<BookUiItem>) {
         val limit = bookshelfSettings.value.bookshelfRefreshingLimit
-        val list = if (limit > 0) books.take(limit) else books
+        val list = selectRefreshCandidates(books, limit)
         enqueueTocUpdate(list.map { it.book }, resetRefreshWhenIdle = false)
+    }
+
+    /**
+     * 刷新范围与顺序 = 书架上看到的顺序，从上往下依次刷。
+     *
+     * 以前按 `lastCheckTime` 升序挑「最久没检查的」，刷新顺序和界面完全脱节——用户盯着第一本
+     * 等更新，实际在刷的是列表深处某本。现在入参就是当前分组的显示顺序（已按用户排序规则排过），
+     * 只按上限截前 N 本，不重排。
+     */
+    private fun selectRefreshCandidates(books: List<BookUiItem>, limit: Int): List<BookUiItem> {
+        if (limit <= 0 || books.size <= limit) return books
+        return books.take(limit)
     }
 
     private fun enqueueTocUpdate(
@@ -1404,13 +1425,26 @@ class BookshelfViewModel(
             upTocJob == null && waitUpTocBooks.isEmpty() && onUpTocBooks.isEmpty()
         }
         if (isIdle) {
+            // 只有整批刷新才汇总失败数；单本手动更新不弹，避免打断。
+            val wasRefreshing = isRefreshingFlow.value
             isRefreshingFlow.value = false
+            val failed = synchronized(updateQueueLock) {
+                refreshFailedCount.also { refreshFailedCount = 0 }
+            }
+            if (wasRefreshing && failed > 0) {
+                showMessage(
+                    context.getString(R.string.bookshelf_update_failed_count, failed)
+                )
+            }
         }
     }
 
     private suspend fun updateToc(bookUrl: String) {
-        refreshTocUseCase.execute(bookUrl) { source, book ->
+        val result = refreshTocUseCase.execute(bookUrl) { source, book ->
             addDownload(source, book)
+        }
+        if (result.isFailure) {
+            synchronized(updateQueueLock) { refreshFailedCount++ }
         }
     }
 

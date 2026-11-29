@@ -207,7 +207,7 @@ object VideoPlay : CoroutineScope by MainScope() {
                 val source = appDb.bookSourceDao.getBookSource(book.origin)
                     ?: error(appCtx.getString(R.string.source_not_found))
                 // 详情规则可能改写 bookUrl，换 URL 时要连带迁移旧章节
-                val oldBookUrl = book.bookUrl
+                val oldBook = book.copy()
                 // 书架直开视频书时可能还没有详情和目录（AddToBookshelfUseCase 只插书）
                 if (book.tocUrl.isEmpty()) {
                     contentRepository.loadBookInfo(source, book)
@@ -217,9 +217,9 @@ object VideoPlay : CoroutineScope by MainScope() {
                     chapters = contentRepository.loadChapters(source, book)
                     // 目录主键带 index，规则返回的顺序即最终顺序
                     chapters.forEachIndexed { index, chapter -> chapter.index = index }
-                    bookRepository.replaceChaptersAndUpdateBook(book, chapters, oldBookUrl)
-                } else if (oldBookUrl != book.bookUrl) {
-                    bookRepository.replaceChaptersAndUpdateBook(book, chapters, oldBookUrl)
+                    bookRepository.replaceToc(oldBook, book, chapters)
+                } else if (oldBook.bookUrl != book.bookUrl) {
+                    bookRepository.replaceToc(oldBook, book, chapters)
                 }
                 Triple(book, source, chapters)
             }

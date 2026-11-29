@@ -10,6 +10,7 @@ import io.legado.app.data.entities.BookProgress
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.readRecord.ReadRecord
 import io.legado.app.data.entities.readRecord.ReadRecordSession
+import io.legado.app.data.repository.BookRepository
 import io.legado.app.data.repository.HighlightRuleRepository
 import io.legado.app.data.repository.ReadRecordRepository
 import io.legado.app.domain.gateway.BackupSettingsGateway
@@ -57,6 +58,8 @@ import io.legado.app.model.localBook.TextFile
 import io.legado.app.model.reader.ReaderChapterInput
 import io.legado.app.model.reader.ReaderChapterInputWindow
 import io.legado.app.model.translation.TranslationChapterState
+import io.legado.app.model.cache.ChapterLoadResult
+import io.legado.app.model.cache.READ_CHAPTER_TIMEOUT_MS
 import io.legado.app.model.translation.TranslationChapterStatus
 import io.legado.app.model.translation.TranslationManager
 import io.legado.app.model.webBook.WebBook
@@ -80,6 +83,7 @@ import io.legado.app.utils.dpToPx
 import io.legado.app.utils.postEvent
 import io.legado.app.utils.stackTraceStr
 import io.legado.app.utils.toastOnUi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.Dispatchers.Main
@@ -122,6 +126,13 @@ data class LegacyReaderSnapshot(
     val chapterCount: Int = 0,
     val simulatedChapterCount: Int = 0,
     val isLocalBook: Boolean = true,
+    /**
+     * 当前章的装载状态文案（null = 正常）。必须参与快照：`upMsg` 是唯一的写入口，
+     * 它写完就 `publishSnapshot()`，但 StateFlow 按相等值去重——不含这一项时，
+     * 「只有 msg 变了」的那次发布会被吞掉，UiState 里的 `msg` 永远停在旧值，
+     * 失败态卡片（`!chapterContentReady && msg != null`）也就永远出不来。
+     */
+    val message: String? = null,
 )
 
 data class ReaderPaginationEnvironment(
@@ -180,6 +191,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     var bookSource: BookSource? = null
     var msg: String? = null
     private val readRecordRepository: ReadRecordRepository by inject()
+    private val bookRepository: BookRepository by inject()
     private val readAloudSessionStore: ReadAloudSessionStore by inject()
     private val readSettingsGateway: ReadSettingsGateway by inject()
     private val otherSettingsGateway: OtherSettingsGateway by inject()
@@ -207,6 +219,9 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     var webBookProgress: BookProgress? = null
 
     var preDownloadTask: Job? = null
+    /** 上次触发预取时的章节与时刻：同一章里不再每翻一页就取消重排一次预取。 */
+    private var lastPreDownloadChapterIndex = -1
+    private var lastPreDownloadAt = 0L
     val downloadedChapters = hashSetOf<Int>()
     val downloadFailChapters = hashMapOf<Int, Int>()
     var contentProcessor: ContentProcessor? = null
@@ -234,6 +249,9 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     private var currentReadLength: Long = 10L
     private const val AUTO_SAVE_INTERVAL = 120 * 1000L
 
+    /** 同一章内两次预取的最小间隔：翻页不该成为预取的取消/重建信号。 */
+    private const val PRE_DOWNLOAD_MIN_INTERVAL_MS = 30 * 1000L
+
     private const val MIN_READ_DURATION = 10 * 1000L
 
     /**
@@ -241,6 +259,12 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
      * 所以这段等待天然起到防抖作用；它只在预下载任务开头出现一次，不能逐章等待。
      */
     private const val PRE_DOWNLOAD_SETTLE_DELAY_MS = 1_000L
+
+    /** 挂机容差：距上次活动超过这么久就视为人已离开。 */
+    private const val MAX_IDLE_GAP = 3 * 60 * 1000L
+
+    /** 单条阅读会话的记账上限：时钟异常、超长连读的兜底。 */
+    private const val MAX_SESSION_DURATION = 2 * 60 * 60 * 1000L
 
     // region 会话所有权：外部只能通过下列语义化命令改写会话字段（book/durChapterIndex/durChapterPos
     // 已 private set）。判定用意图化谓词替代裸实体比较，避免调用方直接持有可变 Book。
@@ -258,6 +282,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         chapterCount = chapterSize,
         simulatedChapterCount = simulatedChapterSize,
         isLocalBook = isLocalBook,
+        message = msg,
     )
 
     /**
@@ -806,6 +831,9 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
 
     @Synchronized
     fun clearTextChapter() {
+        // 正文窗口清空意味着换章/重载：上一章遗留的失败文案只对上一章成立，留着会让
+        // 新章的占位页顶着旧错误，失败卡片也会在正文其实正在加载时弹出来。
+        msg = null
         clearExpiredChapterLoadingJob(true)
         clearTranslationObserverJobs()
         readerChapterInputWindow = ReaderChapterInputWindow()
@@ -834,6 +862,8 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     private fun moveReaderChapterInputNext() {
         durChapterPos = 0
         durChapterIndex++
+        // 章换了，旧章的错误文案不能跟着走
+        msg = null
         readerChapterInputWindow = readerChapterInputWindow.let {
             ReaderChapterInputWindow(previous = it.current, current = it.next, next = it.nextPlus)
         }
@@ -843,6 +873,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     private fun moveReaderChapterInputPrevious(position: Int) {
         durChapterPos = position
         durChapterIndex--
+        msg = null
         readerChapterInputWindow = readerChapterInputWindow.let {
             ReaderChapterInputWindow(
                 current = it.previous,
@@ -980,6 +1011,21 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                 return
             }
 
+            // 挂机超过容差：旧会话只记账到「上次活动 + MAX_IDLE_GAP」，多出来的时间丢弃，
+            // 然后封口旧会话、从当前时刻开新会话。注意只钳一次 endTime 是没用的——
+            // endTime 是绝对时间戳，下一次翻页把它拉到 now，整段挂机又会被算进去。
+            if (endTime - readStartTime > MAX_IDLE_GAP) {
+                currentActiveSession = currentActiveSession!!.copy(
+                    endTime = idleAdjustedEndTime(readStartTime, endTime, MAX_IDLE_GAP),
+                    words = durChapterIndex.toLong(),
+                )
+                commitReadSession()
+                readStartTime = endTime
+                lastReadLength = currentLength
+                initReadTime()
+                return
+            }
+
             currentActiveSession = currentActiveSession!!.copy(
                 endTime = endTime,
                 words = durChapterIndex.toLong()
@@ -1029,8 +1075,15 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         if (sessionDuration < MIN_READ_DURATION) {
             return
         }
+        // 单会话 ≤ 2 小时：时钟前跳、超长连读时不让一条记录无上限膨胀。
+        // 只钳落库副本，续接仍用原始 endTime，被丢弃的超额不会溜进下一段。
+        val record = sessionToSave.copy(
+            endTime = clampSessionEndTime(
+                sessionToSave.startTime, sessionToSave.endTime, MAX_SESSION_DURATION
+            )
+        )
         try {
-            readRecordRepository.saveReadSession(sessionToSave)
+            readRecordRepository.saveReadSession(record)
         } catch (e: Exception) {
             AppLog.put("保存阅读会话出错: ${sessionToSave.bookName}", e)
             return
@@ -1060,8 +1113,12 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     private suspend fun saveSessionToDb(session: ReadRecordSession) {
         val sessionDuration = session.endTime - session.startTime
         if (sessionDuration < MIN_READ_DURATION) return
+        // 同 commitSessionInternal：落库副本钳 2 小时上限。
+        val record = session.copy(
+            endTime = clampSessionEndTime(session.startTime, session.endTime, MAX_SESSION_DURATION)
+        )
         try {
-            readRecordRepository.saveReadSession(session)
+            readRecordRepository.saveReadSession(record)
         } catch (e: Exception) {
             AppLog.put("保存阅读会话出错: ${session.bookName}", e)
         }
@@ -1124,7 +1181,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
      */
     fun onComposeManualPageCommitted() {
         upReadTime()
-        preDownload()
+        requestPreDownload()
         saveRead(pageChanged = true)
     }
 
@@ -1151,7 +1208,22 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         return true
     }
 
+    /**
+     * 相对跨章（上一章/下一章）的统一闸门：当前章正文还没到、也没有失败消息时一律拒绝。
+     *
+     * [contentLoadFinish] 只接收 `durChapterIndex ± 1` 的正文。停在占位页的这段时间里，
+     * 每按一次「下一章」、音量键或媒体键都会把 `durChapterIndex` 往前推一格，先前那次请求
+     * 回来时已经落在窗口外，正文被静默丢弃，页面就卡在加载中再也出不来。目录/书籍抽屉里的
+     * 跳章走 [openChapter]，是用户明确指定的目标，不受这里限制。
+     */
+    private fun canMoveToAdjacentChapter(): Boolean {
+        if (contentLoadFinish) return true
+        AppLog.putDebug("跳过切章-当前章正文未就绪")
+        return false
+    }
+
     fun moveToNextChapter(upContent: Boolean, upContentInPlace: Boolean = true): Boolean {
+        if (!canMoveToAdjacentChapter()) return false
         prepareManualNavigation()
         if (durChapterIndex < simulatedChapterSize - 1) {
             moveReaderChapterInputNext()
@@ -1181,6 +1253,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         upContent: Boolean,
         upContentInPlace: Boolean = true
     ): Boolean {
+        if (!canMoveToAdjacentChapter()) return false
         if (durChapterIndex < simulatedChapterSize - 1) {
             moveReaderChapterInputNext()
             clearExpiredChapterLoadingJob()
@@ -1210,6 +1283,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         toLast: Boolean = true,
         upContentInPlace: Boolean = true
     ): Boolean {
+        if (!canMoveToAdjacentChapter()) return false
         prepareManualNavigation()
         if (durChapterIndex > 0) {
             val position = if (toLast) {
@@ -1269,6 +1343,19 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         publishSnapshot()
     }
 
+    /**
+     * 重新拉起当前章正文装载，用于占位页上的「重试」。
+     *
+     * 与「刷新章节」不同，这里不删已缓存的正文：只清掉本轮装载标记再走一遍。
+     * 在途请求由 CacheBook 的 pending 请求接上，不会重复发网络请求；请求已经死掉时
+     * （装载标记残留、任务不在）则会在 [download] 里重新起一次。
+     */
+    fun retryCurrentChapter() {
+        upMsg(null)
+        removeLoading(durChapterIndex)
+        loadOrUpContent()
+    }
+
     fun openChapter(
         index: Int,
         durChapterPos: Int = 0,
@@ -1324,7 +1411,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             }
         }
         upReadTime()
-        preDownload()
+        requestPreDownload()
     }
 
     /**
@@ -1552,8 +1639,11 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                 val book = book!!
                 val chapter = ReaderPerfTrace.suspendSection("content.chapter-lookup") {
                     appDb.bookChapterDao.getChapter(book.bookUrl, index)
-                }!!
-                val content = ReaderPerfTrace.suspendSection("content.resolve") {
+                } ?: run {
+                    if (index == durChapterIndex) upMsg("章节不存在")
+                    return@withContext
+                }
+                val cached = ReaderPerfTrace.suspendSection("content.resolve") {
                     if (book.getTranslationMode()) {
                         TranslationManager.getCachedTranslation(book, chapter)
                             ?: run {
@@ -1561,27 +1651,33 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                                     ?.let { taskFlow ->
                                         startTranslationObserver(taskFlow, book, chapter)
                                     }
-                                BookHelp.getContent(book, chapter) ?: downloadAwait(chapter)
+                                BookHelp.getContent(book, chapter)
                             }
                     } else {
-                        BookHelp.getContent(book, chapter) ?: downloadAwait(chapter)
+                        BookHelp.getContent(book, chapter)
                     }
                 }
+                // 缓存里没有才联网。超时/失败只写 msg，不再把错误文案当正文排版。
+                val content = cached
+                    ?: loadChapterContentAwait(book, chapter)
+                    ?: return@withContext
                 ReaderPerfTrace.suspendSection("content.layout-and-publish") {
                     contentLoadFinishAwait(book, chapter, content, upContent, resetPageOffset)
                 }
                 success?.invoke()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                AppLog.put("加载正文出错\n${e.localizedMessage}")
+                AppLog.put("加载正文出错\n${e.localizedMessage}", e)
+                if (index == durChapterIndex) {
+                    upMsg("加载正文出错\n${e.localizedMessage}")
+                }
             } finally {
                 removeLoading(index)
             }
         }
     }
 
-    /**
-     * 下载正文
-     */
     private suspend fun downloadIndex(index: Int) {
         if (index < 0) return
         if (index > chapterSize - 1) {
@@ -1600,6 +1696,32 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                     resetPageOffset = false,
                     semaphore = preDownloadSemaphore,
                 )
+            }
+        }
+    }
+
+    /**
+     * 缓存里没有正文时的统一装载：同章请求只发一次，每个等待方带自己的 deadline。
+     *
+     * 返回 null 表示原因已经写进 msg，调用方不要再往下排版——改造前这条路径失败时会把
+     * 「获取正文失败」当成正文交给排版，读者看到的是一整章错误文案。
+     */
+    private suspend fun loadChapterContentAwait(book: Book, chapter: BookChapter): String? {
+        val source = bookSource
+        if (source == null) {
+            upMsg(if (book.isLocal) "无内容" else "没有书源")
+            return null
+        }
+        return when (val result = CacheBook.getOrCreate(source, book)
+            .loadAwait(chapter, READ_CHAPTER_TIMEOUT_MS)) {
+            is ChapterLoadResult.Success -> result.content
+            ChapterLoadResult.Timeout -> {
+                upMsg("本章加载超时，请重试")
+                null
+            }
+            is ChapterLoadResult.Error -> {
+                upMsg("获取正文失败\n${result.cause.localizedMessage}")
+                null
             }
         }
     }
@@ -1625,31 +1747,18 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                     semaphore = semaphore,
                     resetPageOffset = resetPageOffset,
                     preserveReadAloudPosition = preserveReadAloudPosition,
+                    // 只有读者正在等的这一章才收紧超时并自动重试；预取邻章仍在后台等
+                    readingChapter = chapter.index == durChapterIndex,
                 )
             if (!started) {
                 removeLoading(chapter.index)
             }
         } else {
-            val msg = if (book.isLocal) "无内容" else "没有书源"
-            contentLoadFinish(
-                book,
-                chapter,
-                "加载正文失败\n$msg",
-                resetPageOffset = resetPageOffset,
-                preserveReadAloudPosition = preserveReadAloudPosition,
-                success = success
-            )
-        }
-    }
-
-    private suspend fun downloadAwait(chapter: BookChapter): String {
-        val book = book!!
-        val bookSource = bookSource
-        if (bookSource != null) {
-            return CacheBook.getOrCreate(bookSource, book).downloadAwait(chapter)
-        } else {
-            val msg = if (book.isLocal) "无内容" else "没有书源"
-            return "加载正文失败\n$msg"
+            // F05：无书源不再把错误串当正文下发——错误进 msg 由失败卡片接管（重试/换源可达）。
+            if (chapter.index == durChapterIndex) {
+                upMsg(if (book.isLocal) "无内容" else "没有书源")
+            }
+            removeLoading(chapter.index)
         }
     }
 
@@ -1865,8 +1974,8 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             if (book.bookUrl == ReadBook.book?.bookUrl
                 && cList.size > chapterSize
             ) {
-                appDb.bookChapterDao.delByBook(book.bookUrl)
-                appDb.bookChapterDao.insert(*cList.toTypedArray())
+                // 与其它刷新入口共用同一个事务入口：目录整表替换要么全成，要么全不成。
+                bookRepository.replaceToc(book.copy(), book, cList)
                 saveRead()
                 chapterSize = cList.size
                 simulatedChapterSize = book.simulatedTotalChapterNum()
@@ -2029,6 +2138,32 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     /**
      * 预下载：按设置分别向前/向后预取；0 视为关闭，N≥1 预取 N 章。
      */
+    /**
+     * 翻页后的预取入口。
+     *
+     * 翻页是热路径：同一章里连翻十页，不该把预取任务取消重排十次（每次都要重查目录、重排队，
+     * 还会把正在下的章节掐掉）。章节变了立刻跑；没变就按 [PRE_DOWNLOAD_MIN_INTERVAL_MS] 节流。
+     */
+    private fun requestPreDownload(force: Boolean = false) {
+        val index = durChapterIndex
+        val now = System.currentTimeMillis()
+        if (!force &&
+            index == lastPreDownloadChapterIndex &&
+            now - lastPreDownloadAt < PRE_DOWNLOAD_MIN_INTERVAL_MS
+        ) {
+            return
+        }
+        lastPreDownloadChapterIndex = index
+        lastPreDownloadAt = now
+        preDownload()
+    }
+
+    /**
+     * 预下载：按设置分别向前/向后预取；0 视为关闭，N≥1 预取 N 章。
+     *
+     * 目录一次范围查出，缓存命中的章节直接跳过——改造前是逐章 `getChapter`，
+     * 默认 10 章就是每翻一页 10 次查询。
+     */
     private fun preDownload() {
         if (book?.isLocal == true) return
         executor.execute {
@@ -2038,28 +2173,61 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             if (forward <= 0 && backward <= 0) {
                 return@execute
             }
+            val bookUrl = book?.bookUrl ?: return@execute
+            val chapterCount = chapterSize
+            val currentIndex = durChapterIndex
             preDownloadTask?.cancel()
             preDownloadTask = launch(IO) {
                 // 翻页安定期：只在本任务开头等一次，逐章再等会让 N 章预下载拖成 N 秒。
                 delay(PRE_DOWNLOAD_SETTLE_DELAY_MS)
                 //向后预下载（当前章之后的章节）
                 if (backward > 0) launch {
-                    val maxChapterIndex = min(durChapterIndex + backward, chapterSize)
-                    for (i in durChapterIndex + 1..maxChapterIndex) {
-                        if (downloadedChapters.contains(i)) continue
-                        if ((downloadFailChapters[i] ?: 0) >= CACHE_DOWNLOAD_RETRY_LIMIT) continue
-                        downloadIndex(i)
-                    }
+                    val maxChapterIndex = min(currentIndex + backward, chapterCount)
+                    val chapters = appDb.bookChapterDao.getChapterList(
+                        bookUrl,
+                        currentIndex + 1,
+                        min(maxChapterIndex, chapterCount - 1),
+                    )
+                    downloadChapters(chapters)
+                    // 读到末章时顺手查有没有新章（upToc 自带 10 分钟节流，全仓这是
+                    // 「末章自动查更新」的唯一入口，不能删）。F21：触发条件从
+                    // 「预取窗口碰到末尾」收窄为「真正停在末章」——否则读到倒数几章
+                    // 就会反复触发 upToc。
+                    if (currentIndex >= chapterCount - 1 && chapterCount > 0) upToc()
                 }
-                //向前预下载（当前章之前的章节）
+                //向前预下载（当前章之前的章节）：从近到远，与改造前顺序一致
                 if (forward > 0) launch {
-                    val minChapterIndex = maxOf(durChapterIndex - forward, 0)
-                    for (i in durChapterIndex - 1 downTo minChapterIndex) {
-                        if (downloadedChapters.contains(i)) continue
-                        if ((downloadFailChapters[i] ?: 0) >= CACHE_DOWNLOAD_RETRY_LIMIT) continue
-                        downloadIndex(i)
-                    }
+                    val minChapterIndex = maxOf(currentIndex - forward, 0)
+                    val chapters = appDb.bookChapterDao.getChapterList(
+                        bookUrl,
+                        minChapterIndex,
+                        currentIndex - 1,
+                    )
+                    downloadChapters(chapters.asReversed())
                 }
+            }
+        }
+    }
+
+    /** 逐章判断缓存命中再下载。顺序由调用方给，这里不再逐章查库。 */
+    private suspend fun downloadChapters(chapters: List<BookChapter>) {
+        val book = book ?: return
+        for (chapter in chapters) {
+            val index = chapter.index
+            if (downloadedChapters.contains(index)) continue
+            if ((downloadFailChapters[index] ?: 0) >= 3) continue
+            if (BookHelp.hasContent(book, chapter)) {
+                downloadedChapters.add(index)
+                continue
+            }
+            delay(1000)
+            if (addLoading(index)) {
+                download(
+                    scope = downloadScope,
+                    chapter = chapter,
+                    resetPageOffset = false,
+                    semaphore = preDownloadSemaphore,
+                )
             }
         }
     }
@@ -2077,6 +2245,11 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             // 在替换目录前保留当前章节的文件偏移，随后在新目录中重新定位，避免目录
             // 已更新而阅读页仍显示旧章节标题和序号。
             val currentChapterStart = readerChapterInputWindow.current?.chapter?.start
+            // 在线书的序号同样会漂：源前插几章、插一卷、整表重命名之后，同一个 index 指向的
+            // 已经是另一章。这三个值必须在下面对状态赋值之前取——赋值完就被新目录覆盖了。
+            val oldChapterSize = chapterSize
+            val oldChapterIndex = durChapterIndex
+            val oldChapterTitle = book?.durChapterTitle.orEmpty()
             book = newBook
             chapterSize = newBook.totalChapterNum
             simulatedChapterSize = newBook.simulatedTotalChapterNum()
@@ -2095,8 +2268,8 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                 durChapterPos = 0
                 newBook.durChapterIndex = durChapterIndex
                 newBook.durChapterPos = durChapterPos
-            } else if (simulatedChapterSize > 0 && durChapterIndex > simulatedChapterSize - 1) {
-                durChapterIndex = simulatedChapterSize - 1
+            } else {
+                relocateDurChapter(newBook, oldChapterSize, oldChapterIndex, oldChapterTitle)
             }
             clearTextChapter()
             synchronized(this) {
@@ -2112,6 +2285,57 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                 loadContent(true)
             }
         }
+    }
+
+    /**
+     * 目录整表替换后，把进度挪到新目录里的同一章。
+     *
+     * 改造前这里只做越界钳制：源前插几章、插一卷、整表重命名，读者就被送到别的章，且没有任何提示。
+     * 匹配直接复用 [BookHelp.getDurChapter]——换源、加架走的是同一个函数，同一本书在不同入口
+     * 必须得到同一个位置，不要再写第二套标题匹配。它匹配不上时会回退原序号，与改造前的钳制
+     * 行为一致，不会比现在更差。
+     *
+     * 只改内存不够：这条路径之后不一定有人调 [saveRead]（它的 chapterChanged 判据在这里已经
+     * 因为两边同步赋值而恒为 false），所以标题要当场算好并落库，否则下次启动会退回旧序号。
+     */
+    private fun relocateDurChapter(
+        newBook: Book,
+        oldSize: Int,
+        oldIndex: Int,
+        oldTitle: String,
+    ) {
+        val chapters = appDb.bookChapterDao.getChapterList(newBook.bookUrl)
+        if (chapters.isEmpty()) {
+            return
+        }
+        // 上界同时受目录与「章节模拟」约束：模拟阅读按日期解锁时 simulatedChapterSize 可能小于
+        // 实际目录长度，改造前这里会钳到 simulatedChapterSize - 1，不能因为接入匹配器丢掉。
+        val upperBound =
+            if (simulatedChapterSize in 1..chapters.lastIndex) simulatedChapterSize - 1
+            else chapters.lastIndex
+        val relocated = if (oldSize > 0 && oldTitle.isNotBlank()) {
+            BookHelp.getDurChapter(oldIndex, oldTitle, chapters, oldSize)
+        } else {
+            oldIndex
+        }.coerceIn(0, upperBound)
+        if (relocated == oldIndex) {
+            return
+        }
+        durChapterIndex = relocated
+        // 章内偏移保留：最常见的是「源前插了几章」，正文还是同一段，弹回章首反而更糟。
+        // 万一新版本章更短，首帧排版时会按正文长度钳制。
+        newBook.durChapterIndex = relocated
+        newBook.durChapterTitle = chapters[relocated].getDisplayTitle(
+            ContentProcessor.get(newBook.name, newBook.origin).getTitleReplaceRules(),
+            newBook.getUseReplaceRule(otherSettingsGateway.currentSettings.replaceEnableDefault),
+            chineseConverterType = readSettingsGateway.currentSettings.chineseConverterType,
+        )
+        // onChapterListUpdated 的调用方不一定在 IO 线程。这里必须用 saveRead 的同一条
+        // 单线程执行器（globalExecutor），否则两次写 books 表可能乱序，把刚存好的新进度盖回旧值。
+        executor.execute { newBook.update() }
+        AppLog.putDebug(
+            "目录更新重定位: $oldIndex($oldTitle) -> $relocated(${chapters[relocated].title})"
+        )
     }
 
     /**

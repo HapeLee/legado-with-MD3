@@ -228,13 +228,21 @@ private fun PaddingSliders(
     onBottomChange: (Float) -> Unit,
     onLeftChange: (Float) -> Unit,
     onRightChange: (Float) -> Unit,
+    onTopCommit: () -> Unit = {},
+    onBottomCommit: () -> Unit = {},
+    onLeftCommit: () -> Unit = {},
+    onRightCommit: () -> Unit = {},
 ) {
+    // 拖动中只回调 onXxxChange 更新本地预览，onXxxCommit（写配置）挂在
+    // onValueChangeFinished：body padding 的 actions 是 UpdateLayout + ReloadContent，
+    // 逐帧下发会每帧整章重排，和字号滑块同款卡顿。
     TinySliderSettingItem(
         title = stringResource(R.string.padding_top),
         value = top,
         valueRange = 0f..maxValue,
         imageVector = Icons.Default.VerticalAlignTop,
         onValueChange = onTopChange,
+        onValueChangeFinished = onTopCommit,
     )
     TinySliderSettingItem(
         title = stringResource(R.string.padding_bottom),
@@ -242,6 +250,7 @@ private fun PaddingSliders(
         valueRange = 0f..maxValue,
         imageVector = Icons.Default.VerticalAlignBottom,
         onValueChange = onBottomChange,
+        onValueChangeFinished = onBottomCommit,
     )
     TinySliderSettingItem(
         title = stringResource(R.string.padding_left),
@@ -249,6 +258,7 @@ private fun PaddingSliders(
         valueRange = 0f..maxValue,
         imageVector = Icons.AutoMirrored.Filled.AlignHorizontalLeft,
         onValueChange = onLeftChange,
+        onValueChangeFinished = onLeftCommit,
     )
     TinySliderSettingItem(
         title = stringResource(R.string.padding_right),
@@ -256,6 +266,7 @@ private fun PaddingSliders(
         valueRange = 0f..maxValue,
         imageVector = Icons.AutoMirrored.Filled.AlignHorizontalRight,
         onValueChange = onRightChange,
+        onValueChangeFinished = onRightCommit,
     )
 }
 
@@ -368,6 +379,8 @@ internal fun TypographyBodyTab(
             imageVector = Icons.AutoMirrored.Filled.FormatIndentIncrease,
             onValueChange = { value ->
                 indentCount = value.toInt()
+            },
+            onValueChangeFinished = {
                 onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.ParagraphIndent("　".repeat(indentCount))))
             },
         )
@@ -380,6 +393,8 @@ internal fun TypographyBodyTab(
             valueFormat = { ((it - 50) / 100f).toString() },
             onValueChange = { value ->
                 letterSpacing = (value - 50) / 100f
+            },
+            onValueChangeFinished = {
                 onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.LetterSpacing(letterSpacing)))
             },
         )
@@ -392,7 +407,9 @@ internal fun TypographyBodyTab(
             valueFormat = { ((it - 10) / 10f).toString() },
             onValueChange = { value ->
                 lineSpacing = value
-                onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.LineSpacing(value.toInt())))
+            },
+            onValueChangeFinished = {
+                onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.LineSpacing(lineSpacing.toInt())))
             },
         )
         TinySliderSettingItem(
@@ -404,7 +421,9 @@ internal fun TypographyBodyTab(
             valueFormat = { (it / 10f).toString() },
             onValueChange = { value ->
                 paragraphSpacing = value
-                onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.ParagraphSpacing(value.toInt())))
+            },
+            onValueChangeFinished = {
+                onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.ParagraphSpacing(paragraphSpacing.toInt())))
             },
         )
 
@@ -513,6 +532,8 @@ internal fun TypographyTitleTab(
             },
             onValueChange = { value ->
                 titleSize = value.toInt()
+            },
+            onValueChangeFinished = {
                 onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.TitleSize(titleSize)))
             },
         )
@@ -569,6 +590,8 @@ internal fun TypographyTitleTab(
                 imageVector = Icons.Default.SpaceBar,
                 onValueChange = { value ->
                     titleSegDistance = value.toInt()
+                },
+                onValueChangeFinished = {
                     onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.TitleSegDistance(titleSegDistance)))
                 },
             )
@@ -591,6 +614,8 @@ internal fun TypographyTitleTab(
             valueFormat = { "%.1f".format(it) },
             onValueChange = { value ->
                 titleSegScaling = (value * 10).roundToInt() / 10f
+            },
+            onValueChangeFinished = {
                 onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.TitleSegScaling(titleSegScaling)))
             },
         )
@@ -613,6 +638,8 @@ internal fun TypographyTitleTab(
             imageVector = Icons.Default.LineWeight,
             onValueChange = { value ->
                 titleLineSpacingExtra = value.toInt()
+            },
+            onValueChangeFinished = {
                 onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.TitleLineSpacingExtra(titleLineSpacingExtra)))
             },
         )
@@ -623,6 +650,8 @@ internal fun TypographyTitleTab(
             imageVector = Icons.Default.Height,
             onValueChange = { value ->
                 titleLineSpacingSub = value.toInt()
+            },
+            onValueChangeFinished = {
                 onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.TitleLineSpacingSub(titleLineSpacingSub)))
             },
         )
@@ -635,11 +664,9 @@ internal fun TypographyTitleTab(
             imageVector = Icons.Default.VerticalAlignTop,
             onValueChange = { value ->
                 titleTopSpacing = value.toInt()
-                onIntent(
-                    ReadBookIntent.UpdateConfig(
-                        ConfigUpdate.TitleTopSpacing(titleTopSpacing)
-                    )
-                )
+            },
+            onValueChangeFinished = {
+                onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.TitleTopSpacing(titleTopSpacing)))
             },
         )
         TinySliderSettingItem(
@@ -649,11 +676,9 @@ internal fun TypographyTitleTab(
             imageVector = Icons.Default.VerticalAlignBottom,
             onValueChange = { value ->
                 titleBottomSpacing = value.toInt()
-                onIntent(
-                    ReadBookIntent.UpdateConfig(
-                        ConfigUpdate.TitleBottomSpacing(titleBottomSpacing)
-                    )
-                )
+            },
+            onValueChangeFinished = {
+                onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.TitleBottomSpacing(titleBottomSpacing)))
             },
         )
 
@@ -772,13 +797,17 @@ internal fun TypographyHeaderTab(
             imageVector = Icons.Default.TextFields,
             onClick = onOpenHeaderFontSelect,
         )
+        var previewHeaderFontSize by remember(config.headerFontSize) { mutableFloatStateOf(config.headerFontSize.toFloat()) }
         TinySliderSettingItem(
             title = stringResource(R.string.font_size),
-            value = config.headerFontSize.toFloat(),
+            value = previewHeaderFontSize,
             valueRange = 0f..100f,
             imageVector = Icons.Default.FormatSize,
             onValueChange = { value ->
-                onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.HeaderFontSize(value.toInt())))
+                previewHeaderFontSize = value
+            },
+            onValueChangeFinished = {
+                onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.HeaderFontSize(previewHeaderFontSize.toInt())))
                 onIntent(ReadBookIntent.SaveReadStyleConfig)
             },
         )
@@ -898,13 +927,17 @@ internal fun TypographyFooterTab(
                 imageVector = Icons.Default.TextFields,
                 onClick = onOpenFooterFontSelect,
             )
+            var previewFooterFontSize by remember(config.footerFontSize) { mutableFloatStateOf(config.footerFontSize.toFloat()) }
             TinySliderSettingItem(
                 title = stringResource(R.string.font_size),
-                value = config.footerFontSize.toFloat(),
+                value = previewFooterFontSize,
                 valueRange = 0f..100f,
                 imageVector = Icons.Default.FormatSize,
                 onValueChange = { value ->
-                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.FooterFontSize(value.toInt())))
+                    previewFooterFontSize = value
+                },
+                onValueChangeFinished = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.FooterFontSize(previewFooterFontSize.toInt())))
                     onIntent(ReadBookIntent.SaveReadStyleConfig)
                 },
             )
@@ -962,21 +995,22 @@ internal fun TypographyMarginTab(
             0 -> PaddingSliders(
                 top = paddingTop, bottom = paddingBottom,
                 left = paddingLeft, right = paddingRight,
-                onTopChange = {
-                    paddingTop = it
-                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.PaddingTop(it.toInt())))
+                onTopChange = { paddingTop = it },
+                onBottomChange = { paddingBottom = it },
+                onLeftChange = { paddingLeft = it },
+                onRightChange = { paddingRight = it },
+                // body padding 的 actions 含 UpdateLayout + ReloadContent，只能松手后一次下发
+                onTopCommit = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.PaddingTop(paddingTop.toInt())))
                 },
-                onBottomChange = {
-                    paddingBottom = it
-                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.PaddingBottom(it.toInt())))
+                onBottomCommit = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.PaddingBottom(paddingBottom.toInt())))
                 },
-                onLeftChange = {
-                    paddingLeft = it
-                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.PaddingLeft(it.toInt())))
+                onLeftCommit = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.PaddingLeft(paddingLeft.toInt())))
                 },
-                onRightChange = {
-                    paddingRight = it
-                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.PaddingRight(it.toInt())))
+                onRightCommit = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.PaddingRight(paddingRight.toInt())))
                 },
             )
 
@@ -984,21 +1018,21 @@ internal fun TypographyMarginTab(
                 top = headerPaddingTop, bottom = headerPaddingBottom,
                 left = headerPaddingLeft, right = headerPaddingRight,
                 maxValue = 300f,
-                onTopChange = {
-                    headerPaddingTop = it
-                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.HeaderPaddingTop(it.toInt())))
+                onTopChange = { headerPaddingTop = it },
+                onBottomChange = { headerPaddingBottom = it },
+                onLeftChange = { headerPaddingLeft = it },
+                onRightChange = { headerPaddingRight = it },
+                onTopCommit = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.HeaderPaddingTop(headerPaddingTop.toInt())))
                 },
-                onBottomChange = {
-                    headerPaddingBottom = it
-                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.HeaderPaddingBottom(it.toInt())))
+                onBottomCommit = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.HeaderPaddingBottom(headerPaddingBottom.toInt())))
                 },
-                onLeftChange = {
-                    headerPaddingLeft = it
-                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.HeaderPaddingLeft(it.toInt())))
+                onLeftCommit = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.HeaderPaddingLeft(headerPaddingLeft.toInt())))
                 },
-                onRightChange = {
-                    headerPaddingRight = it
-                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.HeaderPaddingRight(it.toInt())))
+                onRightCommit = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.HeaderPaddingRight(headerPaddingRight.toInt())))
                 },
             )
 
@@ -1006,21 +1040,21 @@ internal fun TypographyMarginTab(
                 top = footerPaddingTop, bottom = footerPaddingBottom,
                 left = footerPaddingLeft, right = footerPaddingRight,
                 maxValue = 300f,
-                onTopChange = {
-                    footerPaddingTop = it
-                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.FooterPaddingTop(it.toInt())))
+                onTopChange = { footerPaddingTop = it },
+                onBottomChange = { footerPaddingBottom = it },
+                onLeftChange = { footerPaddingLeft = it },
+                onRightChange = { footerPaddingRight = it },
+                onTopCommit = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.FooterPaddingTop(footerPaddingTop.toInt())))
                 },
-                onBottomChange = {
-                    footerPaddingBottom = it
-                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.FooterPaddingBottom(it.toInt())))
+                onBottomCommit = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.FooterPaddingBottom(footerPaddingBottom.toInt())))
                 },
-                onLeftChange = {
-                    footerPaddingLeft = it
-                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.FooterPaddingLeft(it.toInt())))
+                onLeftCommit = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.FooterPaddingLeft(footerPaddingLeft.toInt())))
                 },
-                onRightChange = {
-                    footerPaddingRight = it
-                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.FooterPaddingRight(it.toInt())))
+                onRightCommit = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.FooterPaddingRight(footerPaddingRight.toInt())))
                 },
             )
         }

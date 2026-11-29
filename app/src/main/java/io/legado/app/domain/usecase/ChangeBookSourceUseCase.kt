@@ -16,8 +16,10 @@ import io.legado.app.help.book.isLocal
 import io.legado.app.model.ReadBook
 import io.legado.app.model.webBook.WebBook
 import io.legado.app.utils.mapAsync
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
 
 data class ChangeSourceMigrationOptions(
@@ -101,6 +103,8 @@ class ChangeBookSourceUseCase(
     ): ChangeBookSourceResult {
         val oldBookUrl = oldBook.bookUrl
         applyMigration(oldBook, newBook, chapters, options)
+        // 位置换算要用旧章的正文/字数，必须赶在删缓存与删章节之前。
+        remapChapterPos(oldBook, newBook, chapters, options)
         if (options.deleteDownloadedChapters) {
             BookHelp.clearCache(oldBook)
         } else if (oldBook.bookUrl != newBook.bookUrl) {
@@ -120,6 +124,47 @@ class ChangeBookSourceUseCase(
             ReadBook.onChapterListUpdated(newBook)
         }
         return ChangeBookSourceResult(oldBookUrl, newBook)
+    }
+
+    /**
+     * 换源后按比例把章内位置搬到新章。
+     *
+     * [migrateInto] 只搬了章号与 `durChapterPos` 原值：新旧源的排版长度不同，同一个字符偏移
+     * 在另一本书里指向的是别的段落；如果旧位置超过新章长度，还会直接落到章末。
+     *
+     * 长度只在「目录给了字数」或「正文已缓存」时可得——在线源的 `wordCount` 大多为空，
+     * 所以多数换源仍会停在章首或落在钳制后的位置。这是可接受的降级：不要为了定位去联网预取，
+     * 换源本身已经够慢。
+     */
+    private suspend fun remapChapterPos(
+        oldBook: Book,
+        newBook: Book,
+        chapters: List<BookChapter>,
+        options: ChangeSourceMigrationOptions,
+    ) = withContext(Dispatchers.IO) {
+        if (!options.migrateReadingProgress || chapters.isEmpty()) return@withContext
+        val newIndex = newBook.durChapterIndex.takeIf { it in chapters.indices } ?: return@withContext
+        if (chapters[newIndex].isVolume) {
+            newBook.durChapterPos = 0
+            return@withContext
+        }
+        val oldLen = chapterLength(oldBook, oldBook.durChapterIndex) ?: return@withContext
+        val newLen = chapterLength(newBook, newIndex, chapters) ?: return@withContext
+        val mapped = remapChapterPosition(oldBook.durChapterPos, oldLen, newLen) ?: return@withContext
+        newBook.durChapterPos = mapped
+    }
+
+    /** 章节长度：先看目录里的字数，再退回已缓存正文长度；都取不到就返回 null（不做换算）。 */
+    private fun chapterLength(
+        book: Book,
+        index: Int,
+        chapters: List<BookChapter> = emptyList(),
+    ): Int? {
+        val chapter = chapters.getOrNull(index)
+            ?: bookChapterDao.getChapter(book.bookUrl, index)
+            ?: return null
+        return chapter.wordCount?.toIntOrNull()
+            ?: BookHelp.getContent(book, chapter)?.length
     }
 
     suspend fun batchChangeTo(
@@ -246,4 +291,15 @@ class ChangeBookSourceUseCase(
         return chapters
     }
 
+}
+
+/**
+ * 换源时把章内字符偏移按长度比例搬到新章。
+ *
+ * @return 新章的偏移；任一侧长度不可用（<=0）时返回 null，调用方保留原值，等首帧排版钳制。
+ */
+internal fun remapChapterPosition(oldPos: Int, oldLen: Int, newLen: Int): Int? {
+    if (oldLen <= 0 || newLen <= 0) return null
+    val ratio = (oldPos.toFloat() / oldLen).coerceIn(0f, 1f)
+    return (ratio * newLen).toInt().coerceIn(0, newLen - 1)
 }

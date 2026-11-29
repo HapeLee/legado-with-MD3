@@ -256,15 +256,25 @@ class BookRepository(
     }
 
     /**
-     * 原子替换整本书的目录并落库书籍信息。
+     * 原子替换整本书的目录：章节表与书籍行在同一个事务里落地。
      *
-     * @param oldBookUrl 书籍详情刷新后 bookUrl 可能变化，此时要顺带清掉旧 URL 的章节，
-     * 否则它们会成为没有书籍行的孤儿数据。
+     * 目录整表替换只有这一个入口。此前每个刷新场景各写一遍 delete + insert，中途被杀
+     * 就会留下「书还在、章节一条不剩」的状态；而且 URL 变化时用 update 写不进 books 表
+     * （update 按主键 bookUrl 匹配，改完 URL 那一行已经不存在），书籍行会静默丢失。
+     *
+     * 书籍行走哪种写法由 URL 是否变化决定，调用方不用判断：
+     * - bookUrl 变了：删旧 URL 的章节与书籍行，再插入新行；
+     * - bookUrl 没变、且 book 与 oldBook 有差异：只 update；
+     * - 两者完全相同：不写 books 表。books 每写一次，书架就会重查、重排、整屏重绘。
+     *
+     * 顺序不能换：书籍行必须先落地，chapters 对 books 有外键。
+     *
+     * @param oldBook 替换前的书籍快照（通常是 `book.copy()`），用于判断 URL 是否变化与是否需要写回。
      */
-    suspend fun replaceChaptersAndUpdateBook(
+    suspend fun replaceToc(
+        oldBook: Book,
         book: Book,
         chapters: List<BookChapter>,
-        oldBookUrl: String = book.bookUrl,
     ) {
         withContext(Dispatchers.IO) {
             appDb.runInTransaction {
@@ -282,7 +292,6 @@ class BookRepository(
                     }
                 }
                 bookChapterDao.insert(*chapters.toTypedArray())
-                bookDao.update(book)
             }
         }
     }

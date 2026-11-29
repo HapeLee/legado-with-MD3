@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -37,6 +38,9 @@ fun EmptyMessage(
     buttonText: String? = null,
     buttonImageVector: ImageVector = AppIcons.Search,
     onButtonClick: (() -> Unit)? = null,
+    /** 第二个入口（例如「导入本地书」）。主入口是行动，次要入口给另一条出路。 */
+    secondaryButtonText: String? = null,
+    onSecondaryClick: (() -> Unit)? = null,
     faces: List<String> = listOf(
         "(；′⌒`)", "(つ﹏⊂)", "(•̀ᴗ•́)و", "(๑•́ ₃ •̀๑)",
         "(눈‸눈)", "(ಥ﹏ಥ)", "(｡•́︿•̀｡)"
@@ -90,6 +94,14 @@ fun EmptyMessage(
                 icon = buttonImageVector
             )
         }
+
+        if (secondaryButtonText != null && onSecondaryClick != null) {
+            SmallTonalButton(
+                onClick = onSecondaryClick,
+                text = secondaryButtonText,
+                containerColor = Color.Transparent,
+            )
+        }
     }
 }
 
@@ -101,6 +113,9 @@ fun EmptyMessage(
     buttonText: String? = null,
     buttonImageVector: ImageVector = AppIcons.Search,
     onButtonClick: (() -> Unit)? = null,
+    /** 第二个入口（例如「导入本地书」）。主入口是行动，次要入口给另一条出路。 */
+    secondaryButtonText: String? = null,
+    onSecondaryClick: (() -> Unit)? = null,
     faces: List<String> = listOf(
         "(；′⌒`)", "(つ﹏⊂)", "(•̀ᴗ•́)و", "(๑•́ ₃ •̀๑)",
         "(눈‸눈)", "(ಥ﹏ಥ)", "(｡•́︿•̀｡)"
@@ -116,6 +131,8 @@ fun EmptyMessage(
         buttonText = buttonText,
         buttonImageVector = buttonImageVector,
         onButtonClick = onButtonClick,
+        secondaryButtonText = secondaryButtonText,
+        onSecondaryClick = onSecondaryClick,
         faces = faces,
         faceTextSize = faceTextSize,
         onFaceClick = onFaceClick
