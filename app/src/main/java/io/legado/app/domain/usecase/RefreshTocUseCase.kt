@@ -43,7 +43,7 @@ class RefreshTocUseCase(
         book.sync(oldBook)
         book.removeType(BookType.updateError)
         applyTagGroupRulesForBook(book)
-        bookRepository.replaceChaptersAndUpdateBook(book, toc, oldBookUrl = oldBook.bookUrl)
+        bookRepository.replaceToc(oldBook, book, toc)
         if (book.bookUrl != bookUrl) {
             BookHelp.updateCacheFolder(oldBook, book)
         }

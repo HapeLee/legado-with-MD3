@@ -258,7 +258,7 @@ class BookRepository(
     /**
      * 原子替换整本书的目录：章节表与书籍行在同一个事务里落地。
      *
-     * 目录整表替换只有这一个入口。此前每个刷新场景各写一遍 delete + insert，中途被杀
+     * 目录整表替换只有这一个**生产入口**。此前每个刷新场景各写一遍 delete + insert，中途被杀
      * 就会留下「书还在、章节一条不剩」的状态；而且 URL 变化时用 update 写不进 books 表
      * （update 按主键 bookUrl 匹配，改完 URL 那一行已经不存在），书籍行会静默丢失。
      *
@@ -266,8 +266,6 @@ class BookRepository(
      * - bookUrl 变了：删旧 URL 的章节与书籍行，再插入新行；
      * - bookUrl 没变、且 book 与 oldBook 有差异：只 update；
      * - 两者完全相同：不写 books 表。books 每写一次，书架就会重查、重排、整屏重绘。
-     *
-     * 顺序不能换：书籍行必须先落地，chapters 对 books 有外键。
      *
      * @param oldBook 替换前的书籍快照（通常是 `book.copy()`），用于判断 URL 是否变化与是否需要写回。
      */
@@ -278,22 +276,57 @@ class BookRepository(
     ) {
         withContext(Dispatchers.IO) {
             appDb.runInTransaction {
-                // 目录重建会整表重插，先把已统计好的章节字数按 url 保留下来，
-                // 否则每次重载目录都会把 EPUB/MOBI 的章节字数清空。
-                val oldWordCounts = bookChapterDao.getChapterWordCounts(oldBookUrl)
-                    .associate { it.url to it.wordCount }
-                if (oldBookUrl != book.bookUrl) {
-                    bookChapterDao.delByBook(oldBookUrl)
+                // 书籍行必须先落地：chapters 对 books 有外键。
+                if (oldBook.bookUrl != book.bookUrl) {
+                    bookChapterDao.delByBook(oldBook.bookUrl)
+                    bookDao.replace(oldBook, book)
+                } else if (oldBook != book) {
+                    bookDao.update(book)
                 }
-                bookChapterDao.delByBook(book.bookUrl)
-                chapters.forEach { ch ->
-                    if (ch.wordCount.isNullOrEmpty()) {
-                        oldWordCounts[ch.url]?.let { ch.wordCount = it }
-                    }
-                }
-                bookChapterDao.insert(*chapters.toTypedArray())
+                replaceChaptersLocked(book, chapters, oldBook.bookUrl)
             }
         }
+    }
+
+    /**
+     * 上游兼容入口：只替换章节表，书籍行由调用方自己写（上游 `replaceChaptersAndUpdateBook`
+     * 的原语义）。生产代码请用 [replaceToc]——那条把书籍行和章节放在同一事务里，URL 变化也不丢行。
+     */
+    suspend fun replaceChaptersAndUpdateBook(
+        book: Book,
+        chapters: List<BookChapter>,
+        oldBookUrl: String = book.bookUrl,
+    ) {
+        withContext(Dispatchers.IO) {
+            appDb.runInTransaction {
+                replaceChaptersLocked(book, chapters, oldBookUrl)
+            }
+        }
+    }
+
+    /**
+     * 事务内换掉章节表：先按 url 保留已统计好的字数，再清旧 URL（若变了）与当前章节，最后整表插入。
+     * 调用方必须已处在事务中，且书籍行已落地。
+     */
+    private fun replaceChaptersLocked(
+        book: Book,
+        chapters: List<BookChapter>,
+        oldBookUrl: String,
+    ) {
+        // 目录重建会整表重插，先把已统计好的章节字数按 url 保留下来，
+        // 否则每次重载目录都会把 EPUB/MOBI 的章节字数清空。
+        val oldWordCounts = bookChapterDao.getChapterWordCounts(oldBookUrl)
+            .associate { it.url to it.wordCount }
+        if (oldBookUrl != book.bookUrl) {
+            bookChapterDao.delByBook(oldBookUrl)
+        }
+        chapters.forEach { ch ->
+            if (ch.wordCount.isNullOrEmpty()) {
+                oldWordCounts[ch.url]?.let { ch.wordCount = it }
+            }
+        }
+        bookChapterDao.delByBook(book.bookUrl)
+        bookChapterDao.insert(*chapters.toTypedArray())
     }
 
 }

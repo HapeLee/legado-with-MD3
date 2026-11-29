@@ -99,6 +99,9 @@ android {
                 signingConfig = signingConfigs.getByName("myConfig")
             }
             manifestPlaceholders["app_name"] = "@string/app_name"
+            // 与官方包 io.legato.kazusa 并存：签名不同直接装会冲突，加后缀换包名避开。
+            // 本地一直用 .rel 出包，覆盖升级靠这个后缀 + 同一份 keystore。
+            applicationIdSuffix = ".rel"
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

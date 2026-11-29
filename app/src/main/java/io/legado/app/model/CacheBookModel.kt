@@ -396,7 +396,8 @@ class CacheBookModel(
     private fun onPostError(chapter: BookChapter, error: Throwable): Boolean {
         synchronized(this) {
             val retryCount = retryCountMap[chapter.index] ?: 0
-            if (retryCount < CACHE_DOWNLOAD_RETRY_LIMIT && !isStopped) {
+            val willRetry = retryCount < CACHE_DOWNLOAD_RETRY_LIMIT && !isStopped
+            if (willRetry) {
                 queue.enqueue(ChapterSelection.Single(chapter.index))
             } else {
                 AppLog.put("下载${book.name}-${chapter.title}失败\n${error.localizedMessage}", error)
@@ -675,6 +676,7 @@ class CacheBookModel(
             onPreError(chapter, it)
             // 按失败次数退避；用满次数的最后一次不再空等，避免整书在队首挂住。
             val attempt = retryAttemptAfterFailure(chapter.index)
+            var willRetry = false
             try {
                 if (attempt > 0) delay(cacheRetryBackoffMs(attempt))
             } finally {

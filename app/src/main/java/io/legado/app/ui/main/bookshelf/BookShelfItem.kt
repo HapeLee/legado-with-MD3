@@ -25,7 +25,6 @@ data class BookShelfItem(
     val latestChapterTitle: String?,
     val latestChapterTime: Long,
     val lastCheckCount: Int,
-    val lastCheckTime: Long,
     val totalChapterNum: Int,
     val durChapterIndex: Int,
     val type: Int,

@@ -153,11 +153,6 @@ class MangaReaderScreenLayoutTest {
                         }
                         content()
                     }
-                    // 生产链路（BaseComposeActivity）里所有页面都包在 AppTheme 里，测试对齐。
-                    // 只套 MaterialTheme 时，ChapterTransition 提示里的 AppText 读
-                    // LocalLegadoColorScheme 会抛 "No ColorScheme provided"（转场提示用它画文案）。
-                    // AppUiConfiguration() 默认 fontScale=10 -> 1.0f，不改 dp 测量。
-                    AppTheme(AppUiConfiguration()) { content() }
                 }
             }
         }
