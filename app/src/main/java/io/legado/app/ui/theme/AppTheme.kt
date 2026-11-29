@@ -100,7 +100,7 @@ private fun AppThemeActual(
     // Oxygen 关闭「自定义主题色」时始终使用默认系列；COUI 保留 Dynamic 档内置预设。
     // 开启后首项
     // （AppThemeMode.Dynamic）恢复真正的系统动态取色，其余档位仍按 appTheme 正常解析。
-    val useBuiltInPalette = !themeSettings.useMiuixMonet && (
+    val useBuiltInPalette = !themeSettings.useMiuixMonet && !appShellSettings.eInkGlobalMode && (
         composeEngine == ComposeEngine.Oxygen ||
             composeEngine == ComposeEngine.Coui && appThemeMode == AppThemeMode.Dynamic
         )
@@ -244,11 +244,15 @@ private fun AppThemeActual(
                         ProvideOxygenTheme(useDefaultColors = useBuiltInPalette, content = effectiveContent)
                     } else if (themeColors.composeEngine == ComposeEngine.Coui && ThemeResolver.isCouiSupported()) {
                         ProvideCouiTheme(themeColors.isDark, useBuiltInPalette) {
-                            // COUI 菜单的玻璃材质要采样所属窗口的内容根；单参数版保留隔离，
-                            // 与 Mochi 分支一样用 propagateMinConstraints 保持内容测量不变。
-                            ProvideCouiMenuBackdrop { backdropModifier ->
-                                Box(backdropModifier, propagateMinConstraints = true) {
-                                    effectiveContent()
+                            if (appShellSettings.eInkGlobalMode) {
+                                effectiveContent()
+                            } else {
+                                // COUI 菜单的玻璃材质要采样所属窗口的内容根；单参数版保留隔离，
+                                // 与 Mochi 分支一样用 propagateMinConstraints 保持内容测量不变。
+                                ProvideCouiMenuBackdrop { backdropModifier ->
+                                    Box(backdropModifier, propagateMinConstraints = true) {
+                                        effectiveContent()
+                                    }
                                 }
                             }
                         }

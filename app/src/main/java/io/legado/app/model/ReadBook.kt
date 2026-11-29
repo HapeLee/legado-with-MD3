@@ -12,6 +12,7 @@ import io.legado.app.data.entities.readRecord.ReadRecord
 import io.legado.app.data.entities.readRecord.ReadRecordSession
 import io.legado.app.data.repository.HighlightRuleRepository
 import io.legado.app.data.repository.ReadRecordRepository
+import io.legado.app.domain.gateway.AppShellSettingsGateway
 import io.legado.app.domain.gateway.BackupSettingsGateway
 import io.legado.app.domain.gateway.OtherSettingsGateway
 import io.legado.app.domain.gateway.ReadSettingsGateway
@@ -182,6 +183,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     private val readRecordRepository: ReadRecordRepository by inject()
     private val readAloudSessionStore: ReadAloudSessionStore by inject()
     private val readSettingsGateway: ReadSettingsGateway by inject()
+    private val appShellSettingsGateway: AppShellSettingsGateway by inject()
     private val otherSettingsGateway: OtherSettingsGateway by inject()
     private val backupSettingsGateway: BackupSettingsGateway by inject()
     private var lastReadLength: Long = 0
@@ -1877,7 +1879,14 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     }
 
     fun pageAnim(): Int {
-        return book?.getPageAnim() ?: ReadBookConfig.pageAnim
+        val configured = book?.getPageAnim() ?: ReadBookConfig.pageAnim
+        val eInkGlobalMode = runCatching {
+            appShellSettingsGateway.currentSettings.eInkGlobalMode
+        }.getOrDefault(false)
+        return io.legado.app.constant.PageAnim.resolveEffectivePageAnim(
+            configuredPageAnim = configured,
+            eInkGlobalMode = eInkGlobalMode,
+        )
     }
 
     fun setCharset(charset: String) {

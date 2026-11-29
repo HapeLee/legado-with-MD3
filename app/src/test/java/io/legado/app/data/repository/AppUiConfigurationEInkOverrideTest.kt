@@ -1,5 +1,6 @@
 package io.legado.app.data.repository
 
+import io.legado.app.constant.PageAnim
 import io.legado.app.domain.model.settings.AppShellSettings
 import io.legado.app.domain.model.settings.AppUiConfiguration
 import io.legado.app.domain.model.settings.NavigationAnimationStyle
@@ -10,6 +11,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class AppUiConfigurationEInkOverrideTest {
 
@@ -102,5 +104,64 @@ class AppUiConfigurationEInkOverrideTest {
         assertEquals(TextAnimationLevel.Standard, configOff.appShell.textAnimationLevel)
         assertTrue(configOff.theme.enableBlur)
         assertTrue(configOn.diffFrom(configOff).themeChanged)
+    }
+
+    @Test
+    fun `开启全局电纸书模式时非滚动翻页动画切换为无动画并保留滚动模式与原配置`() {
+        val animatedModes = listOf(
+            PageAnim.coverPageAnim,
+            PageAnim.slidePageAnim,
+            PageAnim.simulationPageAnim,
+            PageAnim.fadePageAnim,
+            PageAnim.iosCurlPageAnim,
+            PageAnim.googleCurlPageAnim,
+            PageAnim.parallaxPageAnim,
+        )
+        animatedModes.forEach { mode ->
+            assertEquals(
+                "全局电纸书模式下应将翻页动画 $mode 转为无动画",
+                PageAnim.noAnim,
+                PageAnim.resolveEffectivePageAnim(mode, eInkGlobalMode = true),
+            )
+            assertEquals(
+                "关闭全局电纸书模式时应保留原翻页模式 $mode",
+                mode,
+                PageAnim.resolveEffectivePageAnim(mode, eInkGlobalMode = false),
+            )
+        }
+        assertEquals(
+            "全局电纸书模式下应保留滚动翻页模式",
+            PageAnim.scrollPageAnim,
+            PageAnim.resolveEffectivePageAnim(PageAnim.scrollPageAnim, eInkGlobalMode = true),
+        )
+        assertEquals(
+            PageAnim.noAnim,
+            PageAnim.resolveEffectivePageAnim(PageAnim.noAnim, eInkGlobalMode = true),
+        )
+    }
+
+    @Test
+    fun `全局电纸书模式下关闭顶栏实时背景采样与 Oxygen 默认色板覆盖`() {
+        val scaffoldSource = repoSource("app/src/main/java/io/legado/app/ui/widget/components/AppScaffold.kt")
+        assertTrue(
+            "AppScaffold 原生背景采样入口未受 eInkGlobalMode 门控",
+            scaffoldSource.contains("val nativeSamplingSupported = !eInkGlobalMode && !disableContentSampling"),
+        )
+        assertTrue(
+            "AppScaffold Material 顶栏液态玻璃采样未受 eInkGlobalMode 门控",
+            scaffoldSource.contains("val liquidGlassEnabled = !eInkGlobalMode && composeEngine == ComposeEngine.Material"),
+        )
+
+        val appThemeSource = repoSource("app/src/main/java/io/legado/app/ui/theme/AppTheme.kt")
+        assertTrue(
+            "AppTheme useBuiltInPalette 未在全局电纸书模式下关闭，Oxygen 默认色板会覆盖电纸书配色",
+            appThemeSource.contains("val useBuiltInPalette = !themeSettings.useMiuixMonet && !appShellSettings.eInkGlobalMode && ("),
+        )
+    }
+
+    private fun repoSource(relativePath: String): String {
+        val direct = File(relativePath)
+        val file = if (direct.exists()) direct else File("..", relativePath)
+        return file.readText()
     }
 }
