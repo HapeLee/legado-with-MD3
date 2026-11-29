@@ -205,7 +205,7 @@ fun ReadBookRouteScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val appUiConfiguration = LocalAppUiConfiguration.current
     val isDarkTheme = appUiConfiguration.isDarkTheme
-    val isEInkMode = appUiConfiguration.theme.appTheme == "4"
+    val isEInkMode = appUiConfiguration.appShell.eInkGlobalMode || appUiConfiguration.theme.appTheme == "4"
     val eyeProtectionActive = rememberEyeProtectionActive(
         enabled = state.eyeProtection.enabled,
         autoNight = state.eyeProtection.autoNight,
@@ -216,7 +216,7 @@ fun ReadBookRouteScreen(
     )
     val effectsReady = remember(viewModel) { CompletableDeferred<Unit>() }
     val menuBackdrop = rememberLayerBackdrop()
-    val selectionBackdrop = if (LegadoTheme.composeEngine == ComposeEngine.Miuix &&
+    val selectionBackdrop = if (!isEInkMode && LegadoTheme.composeEngine == ComposeEngine.Miuix &&
         appUiConfiguration.theme.useHyperOs4Components &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     ) {
@@ -225,12 +225,12 @@ fun ReadBookRouteScreen(
     } else null
     val selectionMenuState = controller.textMenuState.collectAsStateWithLifecycle()
     val menuHazeState = remember { HazeState() }
-    val useMenuHazeSource = state.menuConfig.readMenuTopBarBlurMode == ReadMenuBlurMode.Haze ||
+    val useMenuHazeSource = !isEInkMode && (state.menuConfig.readMenuTopBarBlurMode == ReadMenuBlurMode.Haze ||
             state.menuConfig.readMenuBottomBarBlurMode == ReadMenuBlurMode.Haze ||
             (
                     !state.menuConfig.readMenuFloatingBottomBar &&
                             state.menuConfig.readMenuBottomBarBlurMode == ReadMenuBlurMode.LiquidGlass
-                    )
+                    ))
     val canHandleBack = isTopRoute
 
     var isDismissed by remember { mutableStateOf(false) }

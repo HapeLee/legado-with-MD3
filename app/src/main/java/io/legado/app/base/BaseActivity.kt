@@ -237,6 +237,14 @@ abstract class BaseActivity<VB : ViewBinding>(
     open fun onCompatOptionsItemSelected(item: MenuItem) = super.onOptionsItemSelected(item)
 
     open fun initTheme() {
+        val currentConfig = appUiConfigurationGateway.currentConfiguration
+        if (currentConfig.appShell.eInkGlobalMode) {
+            setTheme(R.style.Theme_Base_Elink)
+            if (themeGateway.currentSettings.isPureBlack) {
+                setTheme(R.style.ThemeOverlay_PureBlack)
+            }
+            return
+        }
         when (getPrefString("app_theme", "0")) {
             "0" -> {
                 DynamicColors.applyToActivityIfAvailable(this)

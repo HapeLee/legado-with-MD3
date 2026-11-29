@@ -2,6 +2,7 @@ package io.legado.app.ui.book.read.sheet
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -17,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
 import dev.chrisbanes.haze.HazeState
@@ -24,11 +26,13 @@ import io.legado.app.constant.ReadMenuBlurMode
 import io.legado.app.constant.ReadMenuBlurStyle
 import io.legado.app.ui.book.read.ReadMenuColors
 import io.legado.app.ui.book.read.ReadMenuConfig
+import io.legado.app.ui.book.read.effectiveForEInk
 import io.legado.app.ui.book.read.readMenuLiquidGlass
 import io.legado.app.ui.book.read.readMenuTextColor
 import io.legado.app.ui.book.read.readMenuTintColor
 import io.legado.app.ui.book.read.toReaderMenuTintStyle
 import io.legado.app.ui.theme.LegadoTheme
+import io.legado.app.ui.theme.LocalAppUiConfiguration
 import io.legado.app.ui.widget.components.card.NormalCard
 import io.legado.app.ui.widget.components.reader.ReaderMenuEffect
 import io.legado.app.ui.widget.components.reader.ReaderMenuPlacement
@@ -55,7 +59,11 @@ fun CastSheetCard(
     visible: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val config = menuConfig
+    val isEInkMode = LocalAppUiConfiguration.current.let {
+        it.appShell.eInkGlobalMode || it.theme.appTheme == "4"
+    }
+    val outlineArgb = LegadoTheme.colorScheme.outline.toArgb()
+    val config = menuConfig?.effectiveForEInk(isEInkMode = isEInkMode, outlineColorArgb = outlineArgb)
     val corner = (config?.readMenuBottomCornerRadius ?: 28).dp
     val shape = RoundedCornerShape(corner)
     val visuals = LocalCastSheetVisuals.current
@@ -89,18 +97,18 @@ fun CastSheetCard(
             shape = shape,
             useTopBarStyle = false,
             useLens = corner > 0.dp,
-            menuConfig = config!!,
+            menuConfig = config,
         )
 
         useHaze -> Modifier
             .clip(shape)
             .readerMenuHazeEffect(
-                state = hazeState!!,
+                state = hazeState,
                 visualState = visualState,
                 placement = ReaderMenuPlacement.Bottom,
                 baseColor = base,
                 tintColor = tint,
-                blurRadius = config!!.readMenuBlurRadius,
+                blurRadius = config.readMenuBlurRadius,
                 surfaceAlpha = config.readMenuBlurAlpha,
             )
 
@@ -111,7 +119,7 @@ fun CastSheetCard(
                     style = visualState.tintStyle,
                     placement = ReaderMenuPlacement.Bottom,
                     color = base,
-                    alpha = config!!.readMenuBlurAlpha.coerceIn(0, 100) / 100f,
+                    alpha = config.readMenuBlurAlpha.coerceIn(0, 100) / 100f,
                 )
             )
 
@@ -159,7 +167,8 @@ fun CastSheetCard(
         } else {
             contentColor
         },
-        elevation = if (painted) 0.dp else 3.dp,
+        elevation = if (painted || isEInkMode) 0.dp else 3.dp,
+        border = if (isEInkMode) BorderStroke(1.dp, LegadoTheme.colorScheme.outline) else null,
     ) {
         content()
     }
