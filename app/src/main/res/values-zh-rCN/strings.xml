@@ -1684,8 +1684,6 @@
     <string name="download_to_latest">到最新章</string>
     <string name="download_invalid_empty">请输入起止章号</string>
     <string name="download_invalid_number">章号只能是数字</string>
-    <string name="download_invalid_range">章号需在 1–%1$d 之间</string>
-    <string name="download_invalid_range_no_total">章号需大于 0</string>
     <string name="download_invalid_order">起始章不能大于结束章</string>
     <string name="download_cached_count">已缓存 %1$d/%2$d 章</string>
     <string name="download_cached_count_loading">正在统计已缓存…</string>

@@ -2215,12 +2215,11 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         for (chapter in chapters) {
             val index = chapter.index
             if (downloadedChapters.contains(index)) continue
-            if ((downloadFailChapters[index] ?: 0) >= 3) continue
+            if ((downloadFailChapters[index] ?: 0) >= CACHE_DOWNLOAD_RETRY_LIMIT) continue
             if (BookHelp.hasContent(book, chapter)) {
                 downloadedChapters.add(index)
                 continue
             }
-            delay(1000)
             if (addLoading(index)) {
                 download(
                     scope = downloadScope,

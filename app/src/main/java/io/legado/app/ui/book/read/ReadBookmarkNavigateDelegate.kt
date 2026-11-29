@@ -74,6 +74,9 @@ class ReadBookmarkNavigateDelegate(
             if (current != null) {
                 host.jumpToChapter(bookmark.chapterIndex, current)
             } else {
+                // 定位必须在「语义正文」坐标系里算（上游 ReaderChapterSource），不能拿
+                // ContentProcessor 的原始串去搜——实体解码/朗读角色标记会让偏移对不上。
+                // 多处命中时上游的 locate 会判歧义，交给确认框，不猜位置。
                 val relocated = anchor?.let { relocateMarking(book, bookmark.chapterName, it) }
                 if (relocated != null) host.jumpToChapter(relocated.chapterIndex, relocated.chapterPosition)
                 else host.setPendingTarget(PendingBookmarkTarget(bookmark.chapterIndex, bookmark.chapterPos,
@@ -135,40 +138,6 @@ class ReadBookmarkNavigateDelegate(
                 host.jumpToChapter(target.first, target.second)
             }
         }
-    }
-
-    /**
-     * 书签定位：候选章 = 按标题匹配到的章 + 原 index 那一章（与 [relocateMarking] 同一取材方式），
-     * 只读已缓存正文，不打网络。多处出现时取距原位置最近的命中。
-     */
-    private suspend fun relocateBookmark(
-        book: io.legado.app.data.entities.Book,
-        bookmark: Bookmark,
-    ): RelocateMarkingTargetUseCase.Target? {
-        if (bookmark.bookText.isBlank()) return null
-        val processor = ContentProcessor.get(book)
-        val candidates = bookRepository.getChapters(book.bookUrl)
-            .asSequence()
-            .filter {
-                it.index == bookmark.chapterIndex ||
-                        (bookmark.chapterName.isNotBlank() && it.title == bookmark.chapterName)
-            }
-            .distinctBy { it.index }
-            .mapNotNull { chapter ->
-                val rawContent = BookHelp.getContent(book, chapter) ?: return@mapNotNull null
-                RelocateMarkingTargetUseCase.Candidate(
-                    chapterIndex = chapter.index,
-                    content = processor.getContent(book, chapter, rawContent, includeTitle = false)
-                        .toString(),
-                )
-            }
-            .toList()
-        return relocateMarkingTargetUseCase.locateBookmark(
-            selectedText = bookmark.bookText,
-            preferredChapterIndex = bookmark.chapterIndex,
-            preferredPosition = bookmark.chapterPos,
-            candidates = candidates,
-        )
     }
 
     /**

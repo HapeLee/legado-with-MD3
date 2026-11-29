@@ -1744,8 +1744,6 @@
     <string name="download_to_latest">To latest</string>
     <string name="download_invalid_empty">Enter start and end chapters</string>
     <string name="download_invalid_number">Chapter numbers must be digits</string>
-    <string name="download_invalid_range">Chapter must be between 1 and %1$d</string>
-    <string name="download_invalid_range_no_total">Chapter number must be positive</string>
     <string name="download_invalid_order">Start chapter cannot be after end chapter</string>
     <string name="download_cached_count">Cached %1$d/%2$d chapters</string>
     <string name="download_cached_count_loading">Counting cached chapters…</string>
