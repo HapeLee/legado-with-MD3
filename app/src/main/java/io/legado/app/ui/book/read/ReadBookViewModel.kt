@@ -156,6 +156,7 @@ class ReadBookViewModel(
     private val bookRepository: BookRepository,
     private val readRecordRepository: ReadRecordRepository,
     private val readerSession: ReaderSession,
+    orphanRecoveryGateway: io.legado.app.domain.gateway.OrphanCacheRecoveryGateway,
 ) : BaseViewModel(application) {
     // --- MVI State ---
 
@@ -397,12 +398,7 @@ class ReadBookViewModel(
             }
 
             override fun refreshConfigSnapshots() {
-                _uiState.update {
-                    it.copy(
-                        styleConfig = buildStyleConfig(),
-                        sheetConfig = buildSheetConfig(),
-                    )
-                }
+                rebuildReadConfigSnapshots()
             }
 
             override fun emitEffect(effect: ReadBookEffect) {
@@ -444,6 +440,7 @@ class ReadBookViewModel(
 
     private val loadDelegate: ReadBookLoadDelegate = ReadBookLoadDelegate(
         context = context,
+        orphanRecoveryGateway = orphanRecoveryGateway,
         scope = viewModelScope,
         host = object : ReadBookLoadDelegate.Host {
             override var justInitData: Boolean
@@ -697,13 +694,17 @@ class ReadBookViewModel(
     private fun collectReadStyle() {
         viewModelScope.launch {
             readBookStyleConfigRepository.state.collect {
-                _uiState.update { state ->
-                    state.copy(
-                        styleConfig = buildStyleConfig(),
-                        sheetConfig = buildSheetConfig(),
-                    )
-                }
+                rebuildReadConfigSnapshots()
             }
+        }
+    }
+
+    private fun rebuildReadConfigSnapshots() {
+        _uiState.update {
+            it.copy(
+                styleConfig = buildStyleConfig(),
+                sheetConfig = buildSheetConfig(),
+            )
         }
     }
 
@@ -1814,12 +1815,7 @@ class ReadBookViewModel(
         }
         viewModelScope.launch {
             ReadConfigUpdateBus.events.collect { actions ->
-                _uiState.update {
-                    it.copy(
-                        styleConfig = buildStyleConfig(),
-                        sheetConfig = buildSheetConfig(),
-                    )
-                }
+                rebuildReadConfigSnapshots()
                 emitEffectWhenSubscribed(ReadBookEffect.UpdateReaderConfig(actions))
             }
         }
