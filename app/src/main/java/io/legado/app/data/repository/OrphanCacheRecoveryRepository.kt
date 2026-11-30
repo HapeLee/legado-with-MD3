@@ -543,12 +543,14 @@ class OrphanCacheRecoveryRepository internal constructor(
                 val current = bookCache(bookUrl)
                 val latestChapter = current.target(target)
                 readSource(current, source, previewDigest, check)
-                val latest = targetCache(current, latestChapter, check)
-                if (latest.path != cached.path || latest.version != targetVersion) fail(RecoveryProblem.Changed)
                 availableBook(bookUrl)
                 checkWriteAdmission(bookUrl)
-                check()
-                Files.move(pending.toPath(), latest.path.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+                BookHelp.withChapterContentFileLock(cached.path) {
+                    val latest = targetCache(current, latestChapter, check)
+                    if (latest.path != cached.path || latest.version != targetVersion) fail(RecoveryProblem.Changed)
+                    check()
+                    Files.move(pending.toPath(), latest.path.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+                }
                 recordCommit(target)
                 notifyRestored(current.book, target, latestChapter, body.text)
                 target

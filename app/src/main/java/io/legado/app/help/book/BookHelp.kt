@@ -85,6 +85,7 @@ object BookHelp {
 
     private const val CACHED_CONTENT_PREFIX_LENGTH = 1_024
     private val localRubyCacheLock = Any()
+    private val chapterContentFileLocks = Array(64) { Any() }
     private val downloadDir: File = appCtx.externalFiles
     private const val cacheFolderName = "book_cache"
     private const val cacheImageFolderName = "images"
@@ -329,7 +330,9 @@ object BookHelp {
                 writeCheckedRubyCache(file, content)
             }
         } else {
-            file.apply { parentFile?.mkdirs() }.writeText(content)
+            withChapterContentFileLock(file) {
+                file.apply { parentFile?.mkdirs() }.writeText(content)
+            }
         }
         if (notifyContentChange) ContentProcessor.invalidateSemanticContent(book.bookUrl, bookChapter.index)
         if ((book.isOnLineTxt || book.isEpub || book.isMobi) && readGateway.currentSettings.tocCountWords) {
@@ -814,6 +817,12 @@ object BookHelp {
         suffix: String = "nb",
     ): File = File(getChapterContentDir(book, bookChapter), bookChapter.getFileName(suffix))
 
+    // Use the current chapter path as the lock key, including when touching its legacy copy.
+    internal fun <T> withChapterContentFileLock(file: File, action: () -> T): T {
+        val slot = Math.floorMod(file.absoluteFile.hashCode(), chapterContentFileLocks.size)
+        return synchronized(chapterContentFileLocks[slot], action)
+    }
+
     private fun legacyChapterContentFile(book: Book, chapter: BookChapter, suffix: String = "nb") =
         File(downloadDir.getFile(cacheFolderName, book.getFolderName()), chapter.getFileName(suffix))
 
@@ -1112,7 +1121,11 @@ object BookHelp {
             // reload. Local books reparse to a blank page; online books fall
             // through to null so the caller still triggers a download. EPUB/MOBI
             // may also be upgrading to a valid empty, stamped cache in another reader.
-            if (!localRubyBook) file.delete()
+            if (!localRubyBook) {
+                withChapterContentFileLock(getChapterContentFile(book, bookChapter)) {
+                    if (file.isFile && file.length() == 0L) file.delete()
+                }
+            }
         }
         if (book.isLocal) {
             val string = LocalBook.getContent(book, bookChapter)
@@ -1200,13 +1213,15 @@ object BookHelp {
     fun delContent(book: Book, bookChapter: BookChapter) {
         val file = getChapterContentFile(book, bookChapter)
         val legacyFile = legacyChapterContentFile(book, bookChapter)
-        synchronized(localRubyCacheLock) {
-            rubyCacheStamp(file).delete()
-            rubyCacheStamp(legacyFile).delete()
-            file.delete()
-            legacyFile.delete()
-            // 章节目录里可能还有图片，非空时 delete 会失败，不会误删。
-            file.parentFile?.delete()
+        withChapterContentFileLock(file) {
+            synchronized(localRubyCacheLock) {
+                rubyCacheStamp(file).delete()
+                rubyCacheStamp(legacyFile).delete()
+                file.delete()
+                legacyFile.delete()
+                // 章节目录里可能还有图片，非空时 delete 会失败，不会误删。
+                file.parentFile?.delete()
+            }
         }
         ContentProcessor.invalidateSemanticContent(book.bookUrl, bookChapter.index)
     }

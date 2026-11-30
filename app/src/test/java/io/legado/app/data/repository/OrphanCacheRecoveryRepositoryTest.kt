@@ -312,6 +312,39 @@ class OrphanCacheRecoveryRepositoryTest {
         assertEquals("恢复后的正文", BookHelp.getContent(book, current))
     }
 
+    @Test fun ordinarySaveAfterReviewDoesNotGetOverwrittenByRecovery() {
+        var authorizationChecksAfterStaging = 0
+        startImportSettings(tocCountWords = false)
+        try {
+            fixture(canOpen = { _, facts ->
+                val targetDirectory = BookHelp.getChapterContentFile(book, current).parentFile!!
+                if (targetDirectory.listFiles()?.any { it.name.startsWith(".recover-") } == true &&
+                    ++authorizationChecksAfterStaging == 4
+                ) {
+                    // The post-staging checks cover the book, source chunk and source completion.
+                    // At the final authorization check, an ordinary download can finish saving.
+                    BookHelp.saveText(book, current, "下载刚写入的正文", notifyContentChange = false)
+                }
+                !facts.isPrivate
+            }) { repo, _, _, _ ->
+                flat(name(4, "孤立"), "待恢复的正文")
+                val existing = nested(current.getFileName(), "用户确认替换的正文")
+                val source = repo.scanBook(book.bookUrl).texts.single()
+                val preview = repo.preview(book.bookUrl, source)
+                val target = repo.targets(book.bookUrl, source).single()
+                val confirmation = repo.compare(book.bookUrl, source, preview.digest, target)
+
+                val error = runCatching {
+                    repo.restoreChapter(book.bookUrl, source, preview.digest, target, confirmation.version)
+                }.exceptionOrNull()
+                assertEquals("下载刚写入的正文", existing.readText())
+                assertEquals(RecoveryProblem.Changed, (error as? OrphanRecoveryException)?.problem)
+            }
+        } finally {
+            stopKoin()
+        }
+    }
+
     private fun <T> cancelAroundIoReturn(
         cancelBeforeIo: Boolean = false,
         action: suspend () -> T,
@@ -1845,7 +1878,7 @@ class OrphanCacheRecoveryRepositoryTest {
     private suspend fun problem(block: suspend () -> Any?): RecoveryProblem =
         (runCatching { block() }.exceptionOrNull() as OrphanRecoveryException).problem
 
-    private fun startImportSettings(fileNameRule: String? = null) {
+    private fun startImportSettings(fileNameRule: String? = null, tocCountWords: Boolean = true) {
         startKoin {
             modules(module {
                 single<OtherSettingsGateway> {
@@ -1859,7 +1892,7 @@ class OrphanCacheRecoveryRepositoryTest {
                 }
                 single<ReadSettingsGateway> {
                     object : ReadSettingsGateway {
-                        override val settings = MutableStateFlow(ReadSettings())
+                        override val settings = MutableStateFlow(ReadSettings(tocCountWords = tocCountWords))
                         override val currentSettings get() = settings.value
                         override suspend fun update(transform: (ReadSettings) -> ReadSettings) {
                             settings.value = transform(settings.value)
