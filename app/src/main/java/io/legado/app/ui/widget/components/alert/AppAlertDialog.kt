@@ -1,5 +1,6 @@
 package io.legado.app.ui.widget.components.alert
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,14 +15,17 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.CouiDialogActionStyle
 import com.itos.coui.dialog.CouiDialogDefaults
@@ -78,9 +82,15 @@ fun AppAlertDialog(
                     io.oxygenx.ui.basic.AlertDialog(
                         onDismissRequest = onDismissRequest,
                         modifier = modifier,
-                        title = title?.let { value -> { io.legado.app.ui.widget.components.text.AppText(value) } },
+                        title = title?.let { value ->
+                            {
+                                DisableEInkDialogWindowEffects()
+                                io.legado.app.ui.widget.components.text.AppText(value)
+                            }
+                        },
                         text = if (text != null || content != null) {
                             {
+                                DisableEInkDialogWindowEffects()
                                 ProvideAppDensity {
                                     Column(Modifier.verticalScroll(rememberScrollState())) {
                                         text?.let { value -> SelectionContainer { io.legado.app.ui.widget.components.text.AppText(value) } }
@@ -88,7 +98,9 @@ fun AppAlertDialog(
                                     }
                                 }
                             }
-                        } else null,
+                        } else {
+                            { DisableEInkDialogWindowEffects() }
+                        },
                         confirmButton = {
                             onConfirm?.let { action ->
                                 io.oxygenx.ui.basic.TextButton(action, enabled = confirmEnabled) {
@@ -220,8 +232,12 @@ fun AppAlertDialog(
                     // confirmation and validation, so render the app buttons in the content slot.
                     actions = persistentListOf(),
                 ) {
+                    DisableEInkDialogWindowEffects()
                     ProvideAppDensity {
-                        Column(mochiOverlayContentModifier(onDismissRequest, title).verticalScroll(rememberScrollState())) {
+                        Column(
+                            mochiOverlayContentModifier(onDismissRequest, title)
+                                .verticalScroll(rememberScrollState())
+                        ) {
                             if (text != null) SelectionContainer {
                                 Text(text, Modifier.padding(bottom = if (content != null) 16.dp else 0.dp))
                             }
@@ -246,17 +262,30 @@ fun AppAlertDialog(
             }
         }
         ComposeEngine.Material -> {
+            val uiConfig = LocalAppUiConfiguration.current
+            val isEInkTheme = uiConfig.appShell.eInkGlobalMode || uiConfig.theme.appTheme == "4"
             if (show) {
                 AlertDialog(
                     onDismissRequest = onDismissRequest,
-                    modifier = modifier,
+                    modifier = modifier.then(
+                        if (isEInkTheme) {
+                            Modifier.border(
+                                width = 1.dp,
+                                color = LegadoTheme.colorScheme.outline,
+                                shape = AlertDialogDefaults.shape,
+                            )
+                        } else {
+                            Modifier
+                        }
+                    ),
                     containerColor = LegadoTheme.colorScheme.surfaceContainer,
                     iconContentColor = LegadoTheme.colorScheme.primary,
                     titleContentColor = LegadoTheme.colorScheme.onSurface,
                     textContentColor = LegadoTheme.colorScheme.onSurfaceVariant,
-                    tonalElevation = AlertDialogDefaults.TonalElevation,
+                    tonalElevation = if (isEInkTheme) 0.dp else AlertDialogDefaults.TonalElevation,
                     title = title?.let { { ProvideAppDensity { Text(text = it) } } },
                     text = {
+                        DisableEInkDialogWindowEffects()
                         ProvideAppDensity {
                             Column(
                                 modifier = Modifier.verticalScroll(rememberScrollState())
@@ -331,6 +360,7 @@ fun AppAlertDialog(
                 ),
                 visible = show,
             ) {
+                DisableEInkDialogWindowEffects()
                 if (content != null) {
                     ProvideAppDensity {
                         Column(
@@ -407,5 +437,25 @@ fun <T> AppAlertDialog(
             onDismiss = onDismiss,
             content = content?.let { { it(currentData) } },
         )
+    }
+}
+
+/**
+ * 全局电纸书模式下禁用 Compose Dialog / BottomSheet 宿主窗口自带的淡入淡出过渡与渐变遮罩，
+ * 避免独立 Window 未继承父窗口 Recomposer 缩放而仍残留渐显动画。
+ */
+@Composable
+internal fun DisableEInkDialogWindowEffects() {
+    if (!LocalAppUiConfiguration.current.appShell.eInkGlobalMode) return
+    val view = LocalView.current
+    SideEffect {
+        val window = generateSequence(view.parent) { it.parent }
+            .filterIsInstance<DialogWindowProvider>()
+            .firstOrNull()
+            ?.window
+            ?: return@SideEffect
+        if (window.attributes.windowAnimations != 0) {
+            window.setWindowAnimations(0)
+        }
     }
 }

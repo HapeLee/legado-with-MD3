@@ -1548,7 +1548,13 @@ private fun SemiCircleProgress(
         targetValue = progress,
         label = "DailyReadingProgress",
     )
-    val trackColor = LegadoTheme.colorScheme.surfaceContainerHighest
+    val uiConfig = LocalAppUiConfiguration.current
+    val isEInkTheme = uiConfig.appShell.eInkGlobalMode || uiConfig.theme.appTheme == "4"
+    val trackColor = if (isEInkTheme) {
+        LegadoTheme.colorScheme.onSurface.copy(alpha = 0.22f)
+    } else {
+        LegadoTheme.colorScheme.surfaceContainerHighest
+    }
     val progressColor = LegadoTheme.colorScheme.primary
 
     Box(

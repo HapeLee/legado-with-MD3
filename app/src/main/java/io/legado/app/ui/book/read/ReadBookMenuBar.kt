@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -88,6 +89,7 @@ import io.legado.app.ui.book.read.sheet.TypographySection
 import io.legado.app.ui.book.readaloud.ReadAloudTimerConfig
 import io.legado.app.ui.book.readaloud.ReadAloudTimerSheet
 import io.legado.app.ui.theme.LegadoTheme
+import io.legado.app.ui.theme.LocalAppUiConfiguration
 import io.legado.app.ui.widget.components.button.series.SmallTonalButton
 import io.legado.app.ui.widget.components.reader.ReaderMenuAnimatedBottom
 import io.legado.app.ui.widget.components.reader.ReaderMenuAnimatedTop
@@ -119,6 +121,41 @@ fun ReadBookMenuBar(
     hazeState: HazeState? = null,
     seekState: StateFlow<ReadSeekUiState>,
 ) {
+    val uiConfig = LocalAppUiConfiguration.current
+    val isEInkMode = uiConfig.appShell.eInkGlobalMode || uiConfig.theme.appTheme == "4"
+    val outlineArgb = LegadoTheme.colorScheme.outline.toArgb()
+    val effectiveState = remember(state, isEInkMode, outlineArgb) {
+        if (isEInkMode) {
+            state.copy(menuConfig = state.menuConfig.effectiveForEInk(isEInkMode = true, outlineColorArgb = outlineArgb))
+        } else {
+            state
+        }
+    }
+    ReadBookMenuBarContent(
+        state = effectiveState,
+        preferences = preferences,
+        eyeProtectionActive = eyeProtectionActive,
+        isEInkMode = isEInkMode,
+        onIntent = onIntent,
+        onBrightnessPreview = onBrightnessPreview,
+        backdrop = backdrop,
+        hazeState = hazeState,
+        seekState = seekState,
+    )
+}
+
+@Composable
+private fun ReadBookMenuBarContent(
+    state: ReadBookUiState,
+    preferences: ReadPreferences,
+    eyeProtectionActive: Boolean,
+    isEInkMode: Boolean,
+    onIntent: (ReadBookIntent) -> Unit,
+    onBrightnessPreview: (Int) -> Unit,
+    backdrop: Backdrop?,
+    hazeState: HazeState?,
+    seekState: StateFlow<ReadSeekUiState>,
+) {
     val context = LocalContext.current
     val currentRoute = state.menuState.currentRoute
     val searchMenuVisible = state.isShowingSearchResult &&
@@ -141,7 +178,7 @@ fun ReadBookMenuBar(
         sliderDragState.stopDragging()
     }
     val hideTopBar = dialogLikeRoute
-    val menuColors = readMenuColors(preferences.readBarStyle)
+    val menuColors = readMenuColors(if (isEInkMode) 0 else preferences.readBarStyle)
 
     CompositionLocalProvider(LocalSliderDragState provides sliderDragState) {
     Box(Modifier.fillMaxSize()) {
@@ -479,17 +516,25 @@ private fun ReadBookMenuSurface(
     val bottomBarMenuTintColor = readMenuTintColor(state.menuConfig)
         .takeIf { bottomBarVisualState.useTint }
     val isSliderDragging = LocalSliderDragState.current?.isDragging == true
+    val isEInkMode = LocalAppUiConfiguration.current.let {
+        it.appShell.eInkGlobalMode || it.theme.appTheme == "4"
+    }
     val menuSurfaceAlpha = state.menuConfig.readMenuBlurAlpha.coerceIn(0, 100)
-    // 拖动时降低不透明度（≤30%），露出背后排版以便实时预览；透明度变化带过渡动画
-    val dragMenuAlpha = menuSurfaceAlpha.coerceAtMost(30)
+    // 拖动时降低不透明度（≤30%），露出背后排版以便实时预览；电纸书模式下保持实心避免正文透出重叠
+    val resolvedSurfaceAlpha = resolveReadMenuSurfaceAlpha(
+        configuredAlpha = menuSurfaceAlpha,
+        isDragging = isSliderDragging,
+        isEInkMode = isEInkMode,
+    )
     val animatedSurfaceAlpha by animateFloatAsState(
-        targetValue = if (isSliderDragging) dragMenuAlpha.toFloat() else menuSurfaceAlpha.toFloat(),
+        targetValue = resolvedSurfaceAlpha.toFloat(),
         animationSpec = tween(durationMillis = 200),
         label = "ReadMenuSurfaceAlpha",
     )
     val bottomBarFillAlpha by animateFloatAsState(
         targetValue = when {
-            isSliderDragging -> dragMenuAlpha / 100f
+            isEInkMode -> 1f
+            isSliderDragging -> resolvedSurfaceAlpha / 100f
             expanded -> (menuSurfaceAlpha / 100f).coerceAtLeast(0.85f)
             else -> menuSurfaceAlpha / 100f
         },
@@ -1041,4 +1086,37 @@ private fun readMenuColors(readBarStyle: Int): ReadMenuColors {
 
         else -> ReadMenuColors(themeBackground, themeContent)
     }
+}
+
+internal fun resolveReadMenuSurfaceAlpha(
+    configuredAlpha: Int,
+    isDragging: Boolean,
+    isEInkMode: Boolean,
+): Int {
+    if (isEInkMode) return 100
+    val clamped = configuredAlpha.coerceIn(0, 100)
+    return if (isDragging) clamped.coerceAtMost(30) else clamped
+}
+
+internal fun ReadMenuConfig.effectiveForEInk(
+    isEInkMode: Boolean,
+    outlineColorArgb: Int,
+): ReadMenuConfig = if (!isEInkMode) {
+    this
+} else {
+    copy(
+        readMenuBlurAlpha = 100,
+        readMenuTopBarBlurMode = ReadMenuBlurMode.None,
+        readMenuBottomBarBlurMode = ReadMenuBlurMode.None,
+        readMenuTopBarLiquidGlassButtons = false,
+        readMenuBottomBarLiquidGlassButtons = false,
+        readMenuFloatingIconLiquidGlass = false,
+        readMenuBlurColor = 0,
+        readMenuBlurColorNight = 0,
+        readMenuTextColor = 0,
+        readMenuTextColorNight = 0,
+        readMenuBorderWidth = readMenuBorderWidth.coerceAtLeast(1),
+        readMenuBorderColor = outlineColorArgb,
+        readMenuBorderColorNight = outlineColorArgb,
+    )
 }

@@ -23,6 +23,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelStore
@@ -174,6 +175,8 @@ import io.legado.app.ui.login.SourceLoginIntent
 import io.legado.app.ui.login.SourceLoginRoute
 import io.legado.app.ui.login.SourceLoginType
 import io.legado.app.ui.login.SourceLoginViewModel
+import io.legado.app.ui.main.my.MyRouteScreen
+import io.legado.app.ui.main.my.PrefClickEvent
 import io.legado.app.ui.replace.ReplaceRuleRouteScreen
 import io.legado.app.ui.replace.edit.ReplaceEditRouteScreen
 import io.legado.app.ui.replace.edit.ReplaceEditViewModel
@@ -2273,6 +2276,38 @@ private fun MainEntryNavigation.SettingsDestinationContent(
         }
         SettingsSearchPage.Lab -> {
             LabConfigRouteScreen(onBackClick = { onNavigateBack() })
+        }
+        SettingsSearchPage.My -> {
+            val context = LocalContext.current
+            MyRouteScreen(
+                onOpenSettings = { onNavigateToRoute(MainRouteSettings) },
+                onNavigateToChat = { onNavigateToRoute(MainRouteAiChat()) },
+                onNavigate = { event ->
+                    when (event) {
+                        PrefClickEvent.OpenBookCacheManage -> onNavigateToRoute(MainRouteBookCacheManage)
+                        PrefClickEvent.OpenBookSourceManage -> onNavigateToRoute(MainRouteBookSourceManage())
+                        PrefClickEvent.OpenReplaceRules -> onNavigateToRoute(MainRouteReplaceRules())
+                        PrefClickEvent.OpenReadRecord -> onNavigateToRoute(MainRouteReadRecord)
+                        PrefClickEvent.OpenHighlightTagRule -> onNavigateToRoute(MainRouteHighlightTagRule)
+                        PrefClickEvent.OpenDictRule -> onNavigateToRoute(MainRouteDictRule)
+                        PrefClickEvent.OpenTxtTocRule -> onNavigateToRoute(MainRouteTxtTocRule())
+                        PrefClickEvent.OpenAllBookmark -> onNavigateToRoute(MainRouteAllBookmark)
+                        PrefClickEvent.OpenAbout -> onNavigateToRoute(MainRouteAbout)
+                        is PrefClickEvent.OpenUrl -> context.startActivity(
+                            Intent(Intent.ACTION_VIEW, event.url.toUri())
+                        )
+                        is PrefClickEvent.CopyUrl -> context.sendToClip(event.url)
+                        is PrefClickEvent.StartActivity -> context.startActivity(
+                            Intent(context, event.destination).apply {
+                                event.configTag?.let { putExtra("configTag", it) }
+                            }
+                        )
+                        PrefClickEvent.ExitApp -> (context as? Activity)?.finish()
+                        PrefClickEvent.ToggleWebService -> Unit
+                    }
+                },
+                onBackClick = onNavigateBack,
+            )
         }
         SettingsSearchPage.AiSummary -> {
             AiSummaryConfigRouteScreen(onBackClick = { onNavigateBack() })

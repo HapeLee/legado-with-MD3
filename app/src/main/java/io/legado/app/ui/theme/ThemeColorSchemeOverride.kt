@@ -95,7 +95,9 @@ fun ProvideColorSchemeOverride(
     overrideIsDark: Boolean? = null,
     content: @Composable () -> Unit,
 ) {
-    val themeSettings = LocalAppUiConfiguration.current.theme
+    val config = LocalAppUiConfiguration.current
+    val themeSettings = config.theme
+    val isEInkTheme = config.appShell.eInkGlobalMode || themeSettings.appTheme == "4"
     val baseThemeMode = LocalLegadoThemeColors.current
     val surfaceInput = themeSettings.bookInfoInputColor
         .takeIf { it != 0 }
@@ -127,6 +129,7 @@ fun ProvideColorSchemeOverride(
     }
     val miuixController = remember(
         composeEngine,
+        isEInkTheme,
         miuixColorSchemeMode,
         overrideThemeMode.isDark,
         seedColor,
@@ -135,13 +138,22 @@ fun ProvideColorSchemeOverride(
     ) {
         when (composeEngine) {
             ComposeEngine.Oxygen, ComposeEngine.Material, ComposeEngine.Mochi, ComposeEngine.Coui -> null
-            ComposeEngine.Miuix -> ThemeController(
-                colorSchemeMode = miuixColorSchemeMode,
-                keyColor = seedColor,
-                paletteStyle = miuixPaletteStyle,
-                colorSpec = miuixColorSpec,
-                isDark = overrideThemeMode.isDark
-            )
+            ComposeEngine.Miuix -> if (isEInkTheme) {
+                ThemeController(
+                    colorSchemeMode = if (overrideThemeMode.isDark) ColorSchemeMode.Dark else ColorSchemeMode.Light,
+                    lightColors = miuixEInkLightColors(),
+                    darkColors = miuixEInkDarkColors(),
+                    isDark = overrideThemeMode.isDark,
+                )
+            } else {
+                ThemeController(
+                    colorSchemeMode = miuixColorSchemeMode,
+                    keyColor = seedColor,
+                    paletteStyle = miuixPaletteStyle,
+                    colorSpec = miuixColorSpec,
+                    isDark = overrideThemeMode.isDark
+                )
+            }
         }
     }
 

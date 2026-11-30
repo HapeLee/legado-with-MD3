@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import io.legado.app.ui.theme.LegadoTheme
+import io.legado.app.ui.theme.LocalAppUiConfiguration
 import io.legado.app.ui.widget.components.icon.AppIcon
 import io.legado.app.ui.widget.components.text.AppText
 
@@ -307,10 +308,16 @@ private fun containerColor(style: SeriesIconButtonStyle): Color {
 
 @Composable
 private fun disabledContainerColor(style: SeriesIconButtonStyle): Color {
+    val config = LocalAppUiConfiguration.current
+    val isEInkTheme = config.appShell.eInkGlobalMode || config.theme.appTheme == "4"
     return when (style) {
         SeriesIconButtonStyle.Plain -> Color.Transparent
-        SeriesIconButtonStyle.Tonal,
-        SeriesIconButtonStyle.Outlined -> LegadoTheme.colorScheme.outlineVariant
+        SeriesIconButtonStyle.Outlined -> LegadoTheme.colorScheme.surface.copy(alpha = 0f)
+        SeriesIconButtonStyle.Tonal -> if (isEInkTheme) {
+            LegadoTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+        } else {
+            LegadoTheme.colorScheme.outlineVariant
+        }
     }
 }
 
@@ -320,11 +327,14 @@ private fun disabledContentColor(contentColor: Color): Color {
 
 @Composable
 private fun borderStroke(style: SeriesIconButtonStyle, enabled: Boolean): BorderStroke? {
+    val config = LocalAppUiConfiguration.current
+    val isEInkTheme = config.appShell.eInkGlobalMode || config.theme.appTheme == "4"
     return when (style) {
         SeriesIconButtonStyle.Outlined -> if (enabled) {
             BorderStroke(1.dp, LegadoTheme.colorScheme.outlineVariant)
         } else {
-            BorderStroke(1.dp, LegadoTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
+            val alpha = if (isEInkTheme) 0.38f else 0.2f
+            BorderStroke(1.dp, LegadoTheme.colorScheme.outlineVariant.copy(alpha = alpha))
         }
 
         SeriesIconButtonStyle.Plain,

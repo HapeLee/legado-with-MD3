@@ -1,8 +1,12 @@
 package io.legado.app.ui.widget.components.navigation
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.Interaction
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +27,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.HorizontalAlignmentLine
 import androidx.compose.ui.layout.Measured
@@ -54,6 +63,7 @@ fun AppNavigationBar(
 ) {
     val configuration = LocalAppUiConfiguration.current
     val themeSettings = configuration.theme
+    val isEInkTheme = configuration.appShell.eInkGlobalMode || themeSettings.appTheme == "4"
     val miuixMode = when {
         !showLabel -> NavigationBarDisplayMode.IconOnly
         alwaysShowLabel -> NavigationBarDisplayMode.IconAndText
@@ -73,12 +83,27 @@ fun AppNavigationBar(
 
     when (LegadoTheme.composeEngine) {
         ComposeEngine.Oxygen -> {
-            val baseColor = if (hasCustomSecondary) Color(customSecondaryColor)
-                else io.oxygenx.theme.OxygenTheme.colorScheme.surfaceContainer
+            val baseColor = when {
+                isEInkTheme -> LegadoTheme.colorScheme.surface
+                hasCustomSecondary -> Color(customSecondaryColor)
+                else -> io.oxygenx.theme.OxygenTheme.colorScheme.surfaceContainer
+            }
+            val barColors = if (isEInkTheme) {
+                io.oxygenx.ui.navigation.NavigationBarDefaults.colors(
+                    containerColor = baseColor,
+                    dividerColor = LegadoTheme.colorScheme.outline.copy(alpha = 0.4f),
+                    selectedContent = LegadoTheme.colorScheme.onSurface,
+                    unselectedContent = LegadoTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                io.oxygenx.ui.navigation.NavigationBarDefaults.colors(
+                    containerColor = baseColor.copy(alpha = baseColor.alpha * opacity)
+                )
+            }
             io.oxygenx.material3.ProvideMaterial3Content {
                 io.oxygenx.ui.navigation.NavigationBar(
                     modifier = modifier.navigationBarsPadding(),
-                    colors = io.oxygenx.ui.navigation.NavigationBarDefaults.colors(containerColor = baseColor.copy(alpha = baseColor.alpha * opacity)),
+                    colors = barColors,
                     content = content,
                 )
             }
@@ -133,6 +158,12 @@ private object ShortNavigationBarRowScope : RowScope {
     override fun Modifier.alignBy(alignmentLineBlock: (Measured) -> Int): Modifier = this
 }
 
+internal object NoOpMutableInteractionSource : MutableInteractionSource {
+    override val interactions: Flow<Interaction> = emptyFlow()
+    override suspend fun emit(interaction: Interaction) = Unit
+    override fun tryEmit(interaction: Interaction): Boolean = true
+}
+
 @Composable
 fun RowScope.AppNavigationBarItem(
     selected: Boolean,
@@ -146,19 +177,43 @@ fun RowScope.AppNavigationBarItem(
     m3AlwaysShowLabel: Boolean = true,
     useCustomIcon: Boolean = false,
 ) {
+    val configuration = LocalAppUiConfiguration.current
+    val isEInkTheme = configuration.theme.appTheme == "4" || configuration.appShell.eInkGlobalMode
+    val eInkOutlineColor = LegadoTheme.colorScheme.onSurface
     if (LegadoTheme.composeEngine == ComposeEngine.Oxygen) {
         io.oxygenx.material3.ProvideMaterial3Content {
+            val itemColors = if (isEInkTheme) {
+                io.oxygenx.ui.navigation.NavigationBarDefaults.colors(
+                    containerColor = LegadoTheme.colorScheme.surface,
+                    dividerColor = LegadoTheme.colorScheme.outline.copy(alpha = 0.4f),
+                    selectedContent = LegadoTheme.colorScheme.onSurface,
+                    unselectedContent = LegadoTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                io.oxygenx.ui.navigation.NavigationBarDefaults.colors()
+            }
             OxygenNavigationBarItem(
-                selected = selected, onClick = onClick, modifier = modifier,
-                label = if (m3ShowLabel && (m3AlwaysShowLabel || selected)) { { io.legado.app.ui.widget.components.text.AppText(labelString) } } else null,
-                icon = m3Icon,
+                selected = selected,
+                onClick = onClick,
+                modifier = modifier,
+                colors = itemColors,
+                label = if (m3ShowLabel && (m3AlwaysShowLabel || selected)) {
+                    { io.legado.app.ui.widget.components.text.AppText(labelString) }
+                } else null,
+                icon = {
+                    EInkSelectedIndicatorBox(
+                        selected = isEInkTheme && selected,
+                        outlineColor = eInkOutlineColor,
+                        content = m3Icon,
+                    )
+                },
             )
         }
         return
     }
     val isMiuix = LegadoTheme.composeEngine == ComposeEngine.Miuix
     val useCustomIconBox =
-        useCustomIcon && LocalAppUiConfiguration.current.appShell.useFloatingBottomBar
+        useCustomIcon && configuration.appShell.useFloatingBottomBar
 
     if (useCustomIconBox) {
         Box(
@@ -167,8 +222,12 @@ fun RowScope.AppNavigationBarItem(
                 .fillMaxHeight()
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
-                    // 导航项专用的无界 32dp 反馈：刻意不随主题 indication 分发。
-                    indication = ripple(bounded = false, radius = 32.dp),
+                    // 导航项专用的无界 32dp 反馈：刻意不随主题 indication 分发，电纸书模式下关闭。
+                    indication = if (configuration.appShell.eInkGlobalMode) {
+                        null
+                    } else {
+                        ripple(bounded = false, radius = 32.dp)
+                    },
                     onClick = onClick
                 ),
             contentAlignment = Alignment.Center
@@ -178,8 +237,19 @@ fun RowScope.AppNavigationBarItem(
                     modifier = Modifier
                         .width(64.dp)
                         .height(32.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(m3IndicatorColor)
+                        .then(
+                            if (isEInkTheme) {
+                                Modifier.border(
+                                    width = 1.5.dp,
+                                    color = LegadoTheme.colorScheme.onSurface,
+                                    shape = RoundedCornerShape(16.dp),
+                                )
+                            } else {
+                                Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(m3IndicatorColor)
+                            }
+                        )
                 )
             }
             m3Icon()
@@ -208,8 +278,21 @@ fun RowScope.AppNavigationBarItem(
                 selected = selected,
                 onClick = onClick,
                 modifier = modifier,
-                icon = m3Icon,
-                colors = ShortNavigationBarItemDefaults.colors(selectedIndicatorColor = m3IndicatorColor),
+                interactionSource = if (configuration.appShell.eInkGlobalMode) {
+                    NoOpMutableInteractionSource
+                } else {
+                    null
+                },
+                icon = {
+                    EInkSelectedIndicatorBox(
+                        selected = isEInkTheme && selected,
+                        outlineColor = eInkOutlineColor,
+                        content = m3Icon,
+                    )
+                },
+                colors = ShortNavigationBarItemDefaults.colors(
+                    selectedIndicatorColor = if (isEInkTheme) Color.Transparent else m3IndicatorColor
+                ),
                 label = if (m3ShowLabel && (m3AlwaysShowLabel || selected)) {
                     {
                         AnimatedText(labelString)
@@ -254,5 +337,34 @@ private fun RowScope.MiuixCustomNavigationBarItem(
                 textAlign = TextAlign.Center,
             )
         }
+    }
+}
+
+@Composable
+private fun EInkSelectedIndicatorBox(
+    selected: Boolean,
+    outlineColor: Color,
+    content: @Composable () -> Unit,
+) {
+    if (!selected) {
+        content()
+        return
+    }
+    Box(
+        modifier = Modifier.drawBehind {
+            val strokeWidth = 1.5.dp.toPx()
+            val w = 64.dp.toPx()
+            val h = 32.dp.toPx()
+            drawRoundRect(
+                color = outlineColor,
+                topLeft = Offset((size.width - w) / 2f, (size.height - h) / 2f),
+                size = Size(w, h),
+                cornerRadius = CornerRadius(h / 2f, h / 2f),
+                style = Stroke(width = strokeWidth),
+            )
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
     }
 }

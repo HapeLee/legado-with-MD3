@@ -139,7 +139,7 @@
                 android:layout_height="wrap_content"
                 android:paddingHorizontal="8dp"
                 android:paddingVertical="4dp"
-                android:textColor="?attr/colorTertiary"
+                android:textColor="?attr/colorOnTertiaryContainer"
                 android:textStyle="bold"
                 android:text="@string/text"
                 android:textAppearance="?attr/textAppearanceBodyMedium" />

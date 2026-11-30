@@ -71,6 +71,7 @@ fun SettingCard(
                 contentColor = baseColors.contentColor,
                 elevation = elevation,
                 border = border,
+                defaultEInkBorder = false,
                 content = content,
             )
         }

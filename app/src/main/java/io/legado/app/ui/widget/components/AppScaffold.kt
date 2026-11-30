@@ -96,6 +96,7 @@ fun AppScaffold(
 ) {
     val isDark = LegadoTheme.isDark
     val configuration = LocalAppUiConfiguration.current
+    val eInkGlobalMode = configuration.appShell.eInkGlobalMode
     val themeSettings = configuration.theme
     val hasImageBg = themeSettings.hasBackgroundImage(isDark)
     val composeEngine = LegadoTheme.composeEngine
@@ -103,9 +104,10 @@ fun AppScaffold(
     val hazeState = if (composeEngine == ComposeEngine.Material && hasBars && themeSettings.enableBlur) {
         remember { HazeState() }
     } else null
-    val nativeSamplingSupported = !disableContentSampling &&
+    val nativeSamplingSupported = !eInkGlobalMode && !disableContentSampling &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-    val liquidGlassEnabled = composeEngine == ComposeEngine.Material && topBar != null && themeSettings.topBarButtonStyle == "liquid"
+    val liquidGlassEnabled = !eInkGlobalMode && composeEngine == ComposeEngine.Material &&
+        topBar != null && themeSettings.topBarButtonStyle == "liquid"
     val backdropBaseColor = LegadoTheme.colorScheme.background
     // COUI 的顶栏材质是外观的一部分，不再受 enableBlur 控制。
     val couiBackdrop = if (composeEngine == ComposeEngine.Coui && ThemeResolver.isCouiSupported() &&

@@ -70,6 +70,7 @@ import io.legado.app.ui.config.themeConfig.ThemeConfigUiState
 import io.legado.app.ui.widget.components.AppRadioButton
 import io.legado.app.ui.widget.components.AppScaffold
 import io.legado.app.ui.widget.components.AppSlider
+import io.legado.app.ui.widget.components.LocalAppGlassOverlay
 import io.legado.app.ui.widget.components.SplicedColumnGroup
 import io.legado.app.ui.widget.components.checkBox.AppCheckbox
 import io.legado.app.ui.widget.components.coui.CouiGlassScrollBehavior
@@ -678,5 +679,81 @@ class AppThemeEngineTest {
             off.assertIsNotSelected()
         }
         compose.runOnIdle { assertEquals(2, clicks) }
+    }
+
+    @Test
+    fun miuixAppliesMonochromeEInkPaletteAndDisablesGlassOverlay() {
+        RuntimeEnvironment.getApplication().injectAsAppCtx()
+        val isDark = mutableStateOf(false)
+        val eInkGlobal = mutableStateOf(true)
+        var miuixPrimary = Color.Unspecified
+        var legadoPrimary = Color.Unspecified
+        var legadoOutlineVariant = Color.Unspecified
+        var overrideMiuixPrimary = Color.Unspecified
+        var hasPopupHost = true
+        var hasBackdrop = true
+        var hasGlassOverlay = true
+
+        compose.setContent {
+            AppTheme(
+                AppUiConfiguration(
+                    appShell = AppShellSettings(
+                        composeEngine = "miuix",
+                        eInkGlobalMode = eInkGlobal.value,
+                        themeMode = if (isDark.value) "2" else "1",
+                    ),
+                    theme = ThemeSettings(
+                        appTheme = if (eInkGlobal.value) "0" else "4",
+                        useMiuixMonet = true,
+                        useHyperOs4Components = true,
+                    ),
+                ),
+            ) {
+                val mPrimary = MiuixTheme.colorScheme.primary
+                val lPrimary = LegadoTheme.colorScheme.primary
+                val lOutlineVariant = LegadoTheme.colorScheme.outlineVariant
+                val popupHost = LocalHasMiuixPopupHost.current
+                val backdrop = LocalMiuixBarBackdrop.current
+                val glassOverlay = LocalAppGlassOverlay.current
+                SideEffect {
+                    miuixPrimary = mPrimary
+                    legadoPrimary = lPrimary
+                    legadoOutlineVariant = lOutlineVariant
+                    hasPopupHost = popupHost
+                    hasBackdrop = backdrop != null
+                    hasGlassOverlay = glassOverlay != null
+                }
+                ProvideColorSchemeOverride(
+                    lightColorScheme(primary = Color(0xFF1E88E5)),
+                    overrideIsDark = isDark.value,
+                ) {
+                    val overPrimary = MiuixTheme.colorScheme.primary
+                    SideEffect { overrideMiuixPrimary = overPrimary }
+                }
+            }
+        }
+
+        compose.runOnIdle {
+            assertEquals(Color.Black, miuixPrimary)
+            assertEquals(Color.Black, legadoPrimary)
+            assertEquals(Color.Black, legadoOutlineVariant)
+            assertEquals(Color.Black, overrideMiuixPrimary)
+            assertFalse(hasPopupHost)
+            assertFalse(hasBackdrop)
+            assertFalse(hasGlassOverlay)
+        }
+
+        compose.runOnIdle {
+            isDark.value = true
+            eInkGlobal.value = false // appTheme = "4" 单独开启电纸书主题
+        }
+        compose.runOnIdle {
+            assertEquals(Color.White, miuixPrimary)
+            assertEquals(Color.White, legadoPrimary)
+            assertEquals(Color.White, overrideMiuixPrimary)
+            assertFalse(hasPopupHost)
+            assertFalse(hasBackdrop)
+            assertFalse(hasGlassOverlay)
+        }
     }
 }

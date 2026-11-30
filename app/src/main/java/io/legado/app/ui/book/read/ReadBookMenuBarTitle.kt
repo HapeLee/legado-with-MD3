@@ -63,6 +63,7 @@ import io.legado.app.R
 import io.legado.app.constant.ReadMenuBlurMode
 import io.legado.app.data.entities.BookSource
 import io.legado.app.ui.theme.LegadoTheme
+import io.legado.app.ui.theme.LocalAppUiConfiguration
 import io.legado.app.ui.widget.components.icon.AppIcon
 import io.legado.app.ui.widget.components.menu.AppAction
 import io.legado.app.ui.widget.components.menu.AppActionGroup
@@ -94,10 +95,16 @@ internal fun MenuTitleBar(
     val topBarBorderWidth = state.menuConfig.readMenuBorderWidth
     val topBarBorderColor = readMenuBorderColor(state.menuConfig)
     val isSliderDragging = LocalSliderDragState.current?.isDragging == true
-    val topBarSurfaceAlpha = state.menuConfig.readMenuBlurAlpha.coerceIn(0, 100)
-    val dragTopBarAlpha = topBarSurfaceAlpha.coerceAtMost(30)
+    val isEInkMode = LocalAppUiConfiguration.current.let {
+        it.appShell.eInkGlobalMode || it.theme.appTheme == "4"
+    }
+    val topBarSurfaceAlpha = resolveReadMenuSurfaceAlpha(
+        configuredAlpha = state.menuConfig.readMenuBlurAlpha,
+        isDragging = isSliderDragging,
+        isEInkMode = isEInkMode,
+    )
     val animatedTopBarAlpha by animateFloatAsState(
-        targetValue = if (isSliderDragging) dragTopBarAlpha.toFloat() else topBarSurfaceAlpha.toFloat(),
+        targetValue = topBarSurfaceAlpha.toFloat(),
         animationSpec = tween(durationMillis = 200),
         label = "ReadMenuTopBarAlpha",
     )

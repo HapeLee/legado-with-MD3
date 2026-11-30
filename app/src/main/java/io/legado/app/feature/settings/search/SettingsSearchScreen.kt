@@ -95,7 +95,7 @@ fun SettingsSearchRouteScreen(
                 },
                 description = description,
                 keywords = when (item.page) {
-                    SettingsSearchPage.Theme, SettingsSearchPage.CustomTheme, SettingsSearchPage.ThemeManage ->
+                    SettingsSearchPage.Theme, SettingsSearchPage.CustomTheme, SettingsSearchPage.ThemeManage, SettingsSearchPage.My ->
                         if (isMochiBlur) {
                             resources.getString(R.string.settings_search_theme_keywords) + " " +
                                 resources.getString(item.titleRes)

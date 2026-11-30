@@ -123,6 +123,9 @@ abstract class BaseActivity<VB : ViewBinding>(
         super.onCreate(savedInstanceState)
         lastPlatformConfiguration = Configuration(resources.configuration)
         lastUiConfiguration = appUiConfigurationGateway.currentConfiguration
+        if (lastUiConfiguration?.appShell?.eInkGlobalMode == true) {
+            applyZeroActivityTransition(isOpen = true)
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         if (Build.VERSION.SDK_INT > Build.VERSION_CODES.S)
             enableEdgeToEdge()
@@ -234,6 +237,14 @@ abstract class BaseActivity<VB : ViewBinding>(
     open fun onCompatOptionsItemSelected(item: MenuItem) = super.onOptionsItemSelected(item)
 
     open fun initTheme() {
+        val currentConfig = appUiConfigurationGateway.currentConfiguration
+        if (currentConfig.appShell.eInkGlobalMode) {
+            setTheme(R.style.Theme_Base_Elink)
+            if (themeGateway.currentSettings.isPureBlack) {
+                setTheme(R.style.ThemeOverlay_PureBlack)
+            }
+            return
+        }
         when (getPrefString("app_theme", "0")) {
             "0" -> {
                 DynamicColors.applyToActivityIfAvailable(this)
@@ -422,5 +433,21 @@ abstract class BaseActivity<VB : ViewBinding>(
     override fun finish() {
         currentFocus?.hideSoftInput()
         super.finish()
+        if (appUiConfigurationGateway.currentConfiguration.appShell.eInkGlobalMode) {
+            applyZeroActivityTransition(isOpen = false)
+        }
+    }
+
+    private fun applyZeroActivityTransition(isOpen: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(
+                if (isOpen) OVERRIDE_TRANSITION_OPEN else OVERRIDE_TRANSITION_CLOSE,
+                0,
+                0,
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
     }
 }

@@ -1,5 +1,7 @@
 package io.legado.app.ui.widget.components
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
@@ -32,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import io.legado.app.R
 import io.legado.app.ui.theme.ComposeEngine
 import io.legado.app.ui.theme.LegadoTheme
+import io.legado.app.ui.theme.LocalAppUiConfiguration
 import io.legado.app.ui.widget.components.button.series.SmallPlainButton
 import io.legado.app.ui.widget.components.coui.AppCouiSearchBar
 import io.legado.app.ui.widget.components.coui.isCouiSearchMaterialAvailable
@@ -141,6 +144,17 @@ fun SearchBar(
     }
 
     val resolvedTrailingIcon = trailingIcon ?: clearIcon
+    val uiConfig = LocalAppUiConfiguration.current
+    val isEInkTheme = uiConfig.appShell.eInkGlobalMode || uiConfig.theme.appTheme == "4"
+    val eInkShape = RoundedCornerShape(32.dp)
+    val eInkBorder = if (isEInkTheme) {
+        BorderStroke(
+            1.dp,
+            LegadoTheme.colorScheme.outlineVariant.copy(
+                alpha = if (LegadoTheme.isDark) 0.55f else 0.35f
+            )
+        )
+    } else null
     when (engine) {
         ComposeEngine.Oxygen -> {
             val colors = OxygenTheme.colorScheme
@@ -149,7 +163,12 @@ fun SearchBar(
                 else colors.copy(surfaceContainerLow = backgroundColor),
             ) {
                 OxygenSearchBar(
-                    modifier = modifier.padding(bottom = 4.dp).focusRequester(focusRequester),
+                    modifier = modifier
+                        .padding(bottom = 4.dp)
+                        .then(
+                            if (eInkBorder != null) Modifier.border(eInkBorder, eInkShape) else Modifier
+                        )
+                        .focusRequester(focusRequester),
                     value = textFieldState.text.toString(),
                     onValueChange = { value -> textFieldState.edit { replace(0, length, value) } },
                     placeholder = resolvedPlaceholder,
@@ -165,6 +184,9 @@ fun SearchBar(
                 modifier = modifier
                     .fillMaxWidth()
                     .padding(vertical = 4.dp)
+                    .then(
+                        if (eInkBorder != null) Modifier.border(eInkBorder, eInkShape) else Modifier
+                    )
                     .focusRequester(focusRequester),
                 placeholder = { AppText(resolvedPlaceholder) },
                 leadingIcon = leadingIcon,
@@ -187,7 +209,8 @@ fun SearchBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 4.dp),
-                shape = RoundedCornerShape(32.dp),
+                shape = eInkShape,
+                border = eInkBorder,
                 color = if (backgroundColor == Color.Unspecified) MaterialTheme.colorScheme.surfaceContainerLow
                 else backgroundColor,
             ) {

@@ -34,9 +34,12 @@ import io.legado.app.ui.widget.components.AppGlassOverlayLayer
 import io.legado.app.ui.widget.components.AppGlassOverlayState
 import io.legado.app.ui.widget.components.LocalAppGlassOverlay
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.theme.Colors as MiuixColors
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
+import top.yukonga.miuix.kmp.theme.darkColorScheme as miuixDarkColorScheme
 import top.yukonga.miuix.kmp.theme.defaultTextStyles
+import top.yukonga.miuix.kmp.theme.lightColorScheme as miuixLightColorScheme
 import java.io.File
 
 @Composable
@@ -104,6 +107,7 @@ fun MiuixThemeWrapper(
 ) {
     val configuration = LocalAppUiConfiguration.current
     val themeSettings = configuration.theme
+    val isEInkTheme = configuration.appShell.eInkGlobalMode || themeSettings.appTheme == "4"
     val useMiuixMonet = themeSettings.useMiuixMonet
     val paletteStyleValue = themeSettings.paletteStyle
     val materialVersion = themeSettings.materialVersion
@@ -113,9 +117,12 @@ fun MiuixThemeWrapper(
     // Do not pass System/MonetSystem to Miuix here: MainActivity handles uiMode
     // changes without recreation, so Miuix must not read a second, stale system mode.
     // Miuix only applies keyColor in Monet modes. Keep its built-in Light/Dark
-    // palette until the user explicitly enables useMiuixMonet.
-    val miuixColorSchemeMode = remember(darkTheme, useMiuixMonet) {
+    // palette until the user explicitly enables useMiuixMonet, except in E-Ink mode
+    // where monochrome high-contrast colors must override the default blue accent.
+    val miuixColorSchemeMode = remember(darkTheme, useMiuixMonet, isEInkTheme) {
         when {
+            isEInkTheme && darkTheme -> ColorSchemeMode.Dark
+            isEInkTheme -> ColorSchemeMode.Light
             useMiuixMonet && darkTheme -> ColorSchemeMode.MonetDark
             useMiuixMonet -> ColorSchemeMode.MonetLight
             darkTheme -> ColorSchemeMode.Dark
@@ -134,12 +141,20 @@ fun MiuixThemeWrapper(
     val controller = remember(
         miuixColorSchemeMode,
         useMiuixMonet,
+        isEInkTheme,
         keyColor,
         miuixPaletteStyle,
         miuixColorSpec,
         darkTheme
     ) {
-        if (useMiuixMonet) {
+        if (isEInkTheme) {
+            ThemeController(
+                colorSchemeMode = miuixColorSchemeMode,
+                lightColors = miuixEInkLightColors(),
+                darkColors = miuixEInkDarkColors(),
+                isDark = darkTheme,
+            )
+        } else if (useMiuixMonet) {
             ThemeController(
                 colorSchemeMode = miuixColorSchemeMode,
                 keyColor = keyColor,
@@ -225,7 +240,11 @@ fun MiuixThemeWrapper(
                 onErrorContainer = miuixColorScheme.onErrorContainer,
 
                 outline = miuixColorScheme.outline,
-                outlineVariant = miuixColorScheme.secondary.copy(alpha = 0.32f),
+                outlineVariant = if (isEInkTheme) {
+                    miuixColorScheme.outline
+                } else {
+                    miuixColorScheme.secondary.copy(alpha = 0.32f)
+                },
                 scrim = miuixColorScheme.windowDimming,
 
                 surfaceBright = miuixColorScheme.surface,
@@ -262,7 +281,7 @@ fun MiuixThemeWrapper(
             )
         }
 
-        val glassOverlay = if (themeSettings.useHyperOs4Components && applyBackground &&
+        val glassOverlay = if (!isEInkTheme && themeSettings.useHyperOs4Components && applyBackground &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         ) {
             remember { AppGlassOverlayState() }
@@ -361,3 +380,107 @@ fun MaterialThemeWrapper(
         }
     }
 }
+
+internal fun miuixEInkLightColors(): MiuixColors = miuixLightColorScheme(
+    primary = Color.Black,
+    onPrimary = Color.White,
+    primaryVariant = Color.Black,
+    onPrimaryVariant = Color.White,
+    disabledPrimary = Color(0xFFBDBDBD),
+    disabledOnPrimary = Color(0xFFF5F5F5),
+    disabledPrimaryButton = Color(0xFFBDBDBD),
+    disabledOnPrimaryButton = Color.White,
+    disabledPrimarySlider = Color(0xFFBDBDBD),
+    primaryContainer = Color.Black,
+    onPrimaryContainer = Color.White,
+    secondary = Color(0xFFE0E0E0),
+    onSecondary = Color.Black,
+    secondaryVariant = Color(0xFFEBEBEB),
+    onSecondaryVariant = Color.Black,
+    disabledSecondary = Color(0xFFF0F0F0),
+    disabledOnSecondary = Color(0xFF9E9E9E),
+    disabledSecondaryVariant = Color(0xFFF2F2F2),
+    disabledOnSecondaryVariant = Color(0xFF9E9E9E),
+    secondaryContainer = Color(0xFF808080),
+    onSecondaryContainer = Color.White,
+    secondaryContainerVariant = Color(0xFFE0E0E0),
+    onSecondaryContainerVariant = Color.Black,
+    tertiaryContainer = Color(0xFFEAEAEA),
+    onTertiaryContainer = Color.Black,
+    tertiaryContainerVariant = Color(0xFFEAEAEA),
+    background = Color.White,
+    onBackground = Color.Black,
+    onBackgroundVariant = Color(0xFF424242),
+    surface = Color.White,
+    onSurface = Color.Black,
+    surfaceVariant = Color.White,
+    onSurfaceSecondary = Color(0xCC000000),
+    onSurfaceVariantSummary = Color(0x99000000),
+    onSurfaceVariantActions = Color(0x8A000000),
+    disabledOnSurface = Color(0xFF8C8C8C),
+    surfaceContainer = Color.White,
+    onSurfaceContainer = Color.Black,
+    onSurfaceContainerVariant = Color(0xFF616161),
+    surfaceContainerHigh = Color(0xFFF0F0F0),
+    onSurfaceContainerHigh = Color(0xFF424242),
+    surfaceContainerHighest = Color(0xFFE0E0E0),
+    onSurfaceContainerHighest = Color.Black,
+    outline = Color.Black,
+    dividerLine = Color(0xFFBDBDBD),
+    windowDimming = Color.Black.copy(alpha = 0.25f),
+    sliderKeyPoint = Color(0xFF616161),
+    sliderKeyPointForeground = Color.Black,
+    sliderBackground = Color(0x1F000000),
+)
+
+internal fun miuixEInkDarkColors(): MiuixColors = miuixDarkColorScheme(
+    primary = Color.White,
+    onPrimary = Color.Black,
+    primaryVariant = Color.White,
+    onPrimaryVariant = Color.Black,
+    disabledPrimary = Color(0xFF555555),
+    disabledOnPrimary = Color(0xFF1F1F1F),
+    disabledPrimaryButton = Color(0xFF555555),
+    disabledOnPrimaryButton = Color.Black,
+    disabledPrimarySlider = Color(0xFF555555),
+    primaryContainer = Color.White,
+    onPrimaryContainer = Color.Black,
+    secondary = Color(0xFF424242),
+    onSecondary = Color.White,
+    secondaryVariant = Color(0xFF2E2E2E),
+    onSecondaryVariant = Color.White,
+    disabledSecondary = Color(0xFF2B2B2B),
+    disabledOnSecondary = Color(0xFF757575),
+    disabledSecondaryVariant = Color(0xFF2B2B2B),
+    disabledOnSecondaryVariant = Color(0xFF757575),
+    secondaryContainer = Color(0xFF808080),
+    onSecondaryContainer = Color.White,
+    secondaryContainerVariant = Color(0xFF3A3A3A),
+    onSecondaryContainerVariant = Color.White,
+    tertiaryContainer = Color(0xFF2A2A2A),
+    onTertiaryContainer = Color.White,
+    tertiaryContainerVariant = Color(0xFF3A3A3A),
+    background = Color.Black,
+    onBackground = Color.White,
+    onBackgroundVariant = Color(0xFFC4C7C5),
+    surface = Color.Black,
+    onSurface = Color.White,
+    surfaceVariant = Color(0xFF1E1E1E),
+    onSurfaceSecondary = Color(0xCCFFFFFF),
+    onSurfaceVariantSummary = Color(0xB3FFFFFF),
+    onSurfaceVariantActions = Color(0x99FFFFFF),
+    disabledOnSurface = Color(0xFF757575),
+    surfaceContainer = Color.Black,
+    onSurfaceContainer = Color.White,
+    onSurfaceContainerVariant = Color(0xFFA0A0A0),
+    surfaceContainerHigh = Color(0xFF1E1E1E),
+    onSurfaceContainerHigh = Color(0xFFBDBDBD),
+    surfaceContainerHighest = Color(0xFF2C2C2C),
+    onSurfaceContainerHighest = Color.White,
+    outline = Color(0xFF8E918F),
+    dividerLine = Color(0xFF444846),
+    windowDimming = Color.Black.copy(alpha = 0.5f),
+    sliderKeyPoint = Color(0xFFBDBDBD),
+    sliderKeyPointForeground = Color.White,
+    sliderBackground = Color(0x2EFFFFFF),
+)
