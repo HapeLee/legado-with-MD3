@@ -424,13 +424,17 @@ const getContent = (index: number, chapterPos = 0) => {
 
 // 无限加载使用实际可滚动距离，空格在正文追加后仍以第一次按键的绝对位置为准。
 const continuationFailed = ref(false)
+const pageScrollTolerance = 3
 let continuationRequest: AbortController | undefined
 let continuationFrame = 0
 let pendingPage: { target: number; waitingAt: number } | undefined
+let pageForwardQueued = false
 let leavingReader = false
+let bookshelfConfirmation: Promise<boolean> | undefined
 
 const cancelPendingPage = () => {
   pendingPage = undefined
+  pageForwardQueued = false
 }
 
 const resetContinuation = () => {
@@ -487,8 +491,12 @@ const scheduleContinuation = () => {
     const index = nextChapterIndex()
     const end = scrollEnd()
     if (pendingPage && (pendingPage.target <= end || index === undefined)) {
-      scrollToPageEnd(Math.min(pendingPage.target, end))
-      cancelPendingPage()
+      scrollToPageEnd(pendingPage.target)
+      if (pendingPage.target - window.scrollY <= pageScrollTolerance || index === undefined) {
+        cancelPendingPage()
+      } else {
+        pendingPage.waitingAt = window.scrollY
+      }
     }
     if (index === undefined || continuationRequest || continuationFailed.value) return
     if (pendingPage || end - window.scrollY <= 1.5 * viewportHeight()) {
@@ -503,7 +511,9 @@ const retryContinuation = () => {
 }
 
 const onReaderScroll = () => {
-  if (pendingPage && Math.abs(window.scrollY - pendingPage.waitingAt) > 1) cancelPendingPage()
+  if (pendingPage && Math.abs(window.scrollY - pendingPage.waitingAt) > pageScrollTolerance) {
+    cancelPendingPage()
+  }
   scheduleContinuation()
 }
 
@@ -606,9 +616,29 @@ const toPreChapter = () => {
 }
 
 let canJump = true
+const pageForward = () => {
+  pauseAutoPage()
+  const target = window.scrollY + Math.max(1, viewportHeight() - 100)
+  scrollToPageEnd(target)
+  const waitingAt = window.scrollY
+  if (target - waitingAt > pageScrollTolerance && nextChapterIndex() !== undefined) {
+    continuationFailed.value = false
+    pendingPage = { target, waitingAt }
+  }
+  scheduleContinuation()
+}
+
+const finishJump = () => {
+  canJump = true
+  if (pageForwardQueued) {
+    pageForwardQueued = false
+    pageForward()
+  }
+}
+
 // 监听方向键
 const handleKeyPress = (event: KeyboardEvent) => {
-  if (!canJump) return
+  if (bookshelfConfirmation || !canJump) return
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
     pauseAutoPage()
   }
@@ -632,7 +662,7 @@ const handleKeyPress = (event: KeyboardEvent) => {
         canJump = false
         jump(0 - document.documentElement.clientHeight + 100, {
           duration: store.config.jumpDuration,
-          callback: () => (canJump = true),
+          callback: finishJump,
         })
       }
       break
@@ -649,7 +679,7 @@ const handleKeyPress = (event: KeyboardEvent) => {
         canJump = false
         jump(document.documentElement.clientHeight - 100, {
           duration: store.config.jumpDuration,
-          callback: () => (canJump = true),
+          callback: finishJump,
         })
       }
       break
@@ -657,6 +687,7 @@ const handleKeyPress = (event: KeyboardEvent) => {
 }
 
 const onReaderKeyDown = (event: KeyboardEvent) => {
+  if (bookshelfConfirmation) return
   if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
     event.preventDefault()
     event.stopPropagation()
@@ -675,16 +706,12 @@ const onReaderKeyDown = (event: KeyboardEvent) => {
   )) return
 
   event.preventDefault()
-  if (event.repeat || pendingPage || !canJump) return
-  pauseAutoPage()
-  const target = window.scrollY + Math.max(1, viewportHeight() - 100)
-  const end = scrollEnd()
-  if (target > end && nextChapterIndex() !== undefined) {
-    continuationFailed.value = false
-    pendingPage = { target, waitingAt: end }
+  if (event.repeat || pendingPage) return
+  if (!canJump) {
+    pageForwardQueued = true
+    return
   }
-  scrollToPageEnd(Math.min(target, end))
-  scheduleContinuation()
+  pageForward()
 }
 
 onMounted(async () => {
@@ -764,8 +791,7 @@ onUnmounted(() => {
 
 const addToBookShelfConfirm = async () => {
   const book = store.readingBook
-  // 阅读的是搜索的书籍 并未在书架
-  if (book.isSeachBook === true) {
+  try {
     await ElMessageBox.confirm(`是否将《${book.name}》放入书架？`, '放入书架', {
       confirmButtonText: '确认',
       cancelButtonText: '否',
@@ -777,25 +803,25 @@ const addToBookShelfConfirm = async () => {
         */
       closeOnHashChange: false,
     })
-      .then(() => {
-        //选择是，无动作
-        isSeachBook.value = false
-      })
-      .catch(async () => {
-        //选择否，删除书籍
-        await API.deleteBook(book)
-      })
-      .finally(() => sessionStorage.removeItem('isSeachBook'))
+    isSeachBook.value = false
+  } catch {
+    const { data } = await API.deleteBook(book)
+    if (!data.isSuccess) {
+      ElMessage.error(data.errorMsg)
+      return false
+    }
   }
+  sessionStorage.removeItem('isSeachBook')
+  return true
 }
-onBeforeRouteLeave(async (to, from, next) => {
-  console.log('onBeforeRouteLeave')
-  leavingReader = true
-  resetContinuation()
-  // 弹窗时停止响应按键翻页
-  window.removeEventListener('keyup', handleKeyPress)
-  await addToBookShelfConfirm()
-  next()
+
+onBeforeRouteLeave(() => {
+  if (isSeachBook.value !== true) return
+  cancelPendingPage()
+  bookshelfConfirmation ??= addToBookShelfConfirm()
+    .catch(() => false)
+    .finally(() => (bookshelfConfirmation = undefined))
+  return bookshelfConfirmation
 })
 </script>
 
