@@ -13,6 +13,7 @@ import androidx.compose.runtime.currentCompositionLocalContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -129,10 +130,9 @@ fun AppActionMenu(
     onDismissRequest: () -> Unit = {},
     trigger: @Composable AppMenuTriggerScope.() -> Unit,
 ) {
-    val flat = remember(groups) { groups.flatMap { it.actions } }
     when (LegadoTheme.composeEngine) {
         ComposeEngine.Mochi -> MochiActions(
-            groups, flat, onAction, modifier, enabled, anchor, triggerShape,
+            groups, onAction, modifier, enabled, anchor, triggerShape,
             embeddedExpanded, onDismissRequest, trigger,
         )
 
@@ -169,7 +169,6 @@ fun AppActionMenu(
 @Composable
 private fun MochiActions(
     groups: ImmutableList<AppActionGroup>,
-    flat: List<AppAction>,
     onAction: (String) -> Unit,
     modifier: Modifier,
     enabled: Boolean,
@@ -182,6 +181,8 @@ private fun MochiActions(
     var expanded by remember { mutableStateOf(false) }
     val isOpen = embeddedExpanded ?: expanded
     val scope = remember { AppMenuTriggerScopeImpl(Modifier) { expanded = true } }
+    val flat = remember(groups) { groups.flatMap { it.actions } }
+    val currentOnAction by rememberUpdatedState(onAction)
     // AppAction.selected 在 Mochi 没有单独的单选通道：只要这份菜单里用过 selected，就整列按
     // 独立勾选圈（checked）画，和 COUI / Miuix 的勾、Material 的 isSelected 对齐。
     // 没给 selected 的普通命令项 checked 仍是 null，不画圈、不占列。
@@ -205,7 +206,7 @@ private fun MochiActions(
                             checked = action.checked
                                 ?: if (usesSelection) action.selected else null,
                             dividerBefore = group.dividerBeforeAt(actionIndex, groupIndex),
-                            children = action.children.map { child ->
+                            submenu = action.children.takeIf { it.isNotEmpty() }?.map { child ->
                                 MochiItem(
                                     label = child.label,
                                     destructive = child.destructive,
@@ -213,17 +214,14 @@ private fun MochiActions(
                                     enabled = child.enabled,
                                     checked = child.checked
                                         ?: if (usesSelection) child.selected else null,
+                                    onClick = { currentOnAction(child.id) },
                                 )
-                            }.toImmutableList(),
+                            }?.toImmutableList(),
                         )
                     )
                 }
             }
         }.toImmutableList()
-    }
-    val onItemClick: (Int) -> Unit = { index -> onAction(flat[index].id) }
-    val onChildClick: (Int, Int) -> Unit = { parent, child ->
-        onAction(flat[parent].children[child].id)
     }
     var anchorBounds by remember { mutableStateOf(IntRect.Zero) }
     // 入口包唯一可点节点 + 锚点上报，Mochi 只出菜单浮层，开合是「点击松手后」。
@@ -269,8 +267,7 @@ private fun MochiActions(
                 if (!open) onDismissRequest()
             },
             items = items,
-            onItemClick = onItemClick,
-            onChildClick = onChildClick,
+            onItemClick = { index -> currentOnAction(flat[index].id) },
             menuWidth = if (anchor == AppMenuAnchor.Icon) {
                 MochiDropdownDefaults.IconMenuWidth
             } else {
