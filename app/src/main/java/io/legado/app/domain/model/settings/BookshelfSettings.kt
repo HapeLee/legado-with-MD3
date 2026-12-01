@@ -75,5 +75,10 @@ data class BookshelfSettings(
 enum class BookshelfHeaderStyle(val storageValue: String) {
     Hidden("hidden"),
     Dimensional("dimensional"),
-    Diagonal("diagonal"),
+    Diagonal("diagonal");
+
+    companion object {
+        fun fromStorage(value: String?): BookshelfHeaderStyle =
+            entries.firstOrNull { it.storageValue == value } ?: Hidden
+    }
 }

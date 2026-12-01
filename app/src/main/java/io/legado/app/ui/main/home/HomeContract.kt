@@ -57,7 +57,7 @@ sealed interface HomeIntent {
     data class RecentHistoryBookClick(val bookUrl: String) : HomeIntent
     data class SelectSourceSet(val sourceUrl: String) : HomeIntent
     data object DashboardSettingsClick : HomeIntent
-    data class SetBookshelfHeaderStyle(val style: BookshelfHeaderStyle) : HomeIntent
+    data class SetHeaderStyle(val style: BookshelfHeaderStyle) : HomeIntent
     data class SetSectionVisible(
         val section: HomeDashboardSection,
         val visible: Boolean,

@@ -7,6 +7,7 @@ import io.legado.app.domain.model.settings.BookshelfHeaderStyle
 import io.legado.app.domain.model.settings.BookshelfSettings
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class BookshelfSettingsMappingTest {
@@ -58,6 +59,21 @@ class BookshelfSettingsMappingTest {
                 assertEquals(false, BookshelfHeaderStyleMigration.shouldMigrate(explicit))
             }
         }
+    }
+
+    @Test
+    fun `首页与书架顶部展示写入各自独立的键`() {
+        val prefs = mapOf(
+            PreferKey.bookshelfHeaderStyle to BookshelfHeaderStyle.Diagonal.storageValue,
+            LocalPreferencesKeys.HOME_HEADER_STYLE.name to BookshelfHeaderStyle.Hidden.storageValue,
+        ).toTestPreferences()
+
+        assertEquals(BookshelfHeaderStyle.Diagonal, prefs.toBookshelfSettings().headerStyle)
+        assertEquals(
+            BookshelfHeaderStyle.Hidden,
+            BookshelfHeaderStyle.fromStorage(prefs[LocalPreferencesKeys.HOME_HEADER_STYLE]),
+        )
+        assertFalse(BookshelfSettings().toPrefMap().containsKey(LocalPreferencesKeys.HOME_HEADER_STYLE.name))
     }
 
     @Test

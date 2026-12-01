@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import io.legado.app.R
 import io.legado.app.data.repository.BookRepository
 import io.legado.app.domain.gateway.BackupSettingsGateway
-import io.legado.app.domain.gateway.BookshelfSettingsGateway
 import io.legado.app.domain.model.HomeDashboardSection
 import io.legado.app.domain.model.HomeReadingBook
 import io.legado.app.domain.model.WebDavBackup
@@ -38,7 +37,6 @@ class HomeViewModel(
     private val webDavBackupUseCase: WebDavBackupUseCase,
     private val backupRestoreUseCase: BackupRestoreUseCase,
     private val backupSettingsGateway: BackupSettingsGateway,
-    private val bookshelfSettingsGateway: BookshelfSettingsGateway,
 ) : ViewModel() {
 
     private val _backupState = MutableStateFlow(HomeBackupState())
@@ -62,7 +60,7 @@ class HomeViewModel(
         _backupState,
         _activeDialog,
         _activeSheet,
-        bookshelfSettingsGateway.settings.map { it.headerStyle }.distinctUntilChanged(),
+        homeDashboardUseCase.observeHeaderStyle(),
     ) { dashboardData, backup, dialog, sheet, headerStyle ->
         val (dashboard, selectedSourceUrl, visibleSections) = dashboardData
         val recentBooks = dashboard.recentBooks.take(7)
@@ -103,7 +101,7 @@ class HomeViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = HomeUiState(headerStyle = bookshelfSettingsGateway.currentSettings.headerStyle),
+        initialValue = HomeUiState(),
     )
 
     init {
@@ -129,8 +127,8 @@ class HomeViewModel(
             HomeIntent.DashboardSettingsClick -> {
                 _activeSheet.value = HomeSheet.DashboardSettings
             }
-            is HomeIntent.SetBookshelfHeaderStyle -> viewModelScope.launch {
-                bookshelfSettingsGateway.update { it.copy(headerStyle = intent.style) }
+            is HomeIntent.SetHeaderStyle -> viewModelScope.launch {
+                homeDashboardUseCase.updateHeaderStyle(intent.style)
             }
 
             is HomeIntent.SetSectionVisible -> {

@@ -79,9 +79,7 @@ internal fun Preferences.toBookshelfSettings() = BookshelfSettings(
     bookshelfTitleCenter = compatDsBoolean(PreferKey.bookshelfTitleCenter) ?: true,
     bookshelfTitleMaxLines = compatDsInt(PreferKey.bookshelfTitleMaxLines) ?: 2,
     bookshelfCoverShadow = compatDsBoolean(PreferKey.bookshelfCoverShadow) ?: false,
-    headerStyle = BookshelfHeaderStyle.entries.firstOrNull {
-        it.storageValue == compatDsString(PreferKey.bookshelfHeaderStyle)
-    } ?: BookshelfHeaderStyle.Hidden,
+    headerStyle = BookshelfHeaderStyle.fromStorage(compatDsString(PreferKey.bookshelfHeaderStyle)),
     bookshelfCardColor = compatDsInt(PreferKey.bookshelfCardColor) ?: 0,
     bookshelfCardColorDark = compatDsInt(PreferKey.bookshelfCardColorDark) ?: 0,
     bookshelfGroupListStyle = compatDsInt(PreferKey.bookshelfGroupListStyle) ?: 0,

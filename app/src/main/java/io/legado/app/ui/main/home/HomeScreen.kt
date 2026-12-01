@@ -1813,7 +1813,7 @@ private fun HomeSheets(
         onDismissRequest = { onIntent(HomeIntent.DismissSheet) },
         visibleSections = visibleSections,
         headerStyle = headerStyle,
-        onHeaderStyleChanged = { onIntent(HomeIntent.SetBookshelfHeaderStyle(it)) },
+        onHeaderStyleChanged = { onIntent(HomeIntent.SetHeaderStyle(it)) },
         onSectionVisibilityChanged = { section, visible ->
             onIntent(HomeIntent.SetSectionVisible(section, visible))
         },
