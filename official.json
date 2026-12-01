@@ -1,89 +1,89 @@
 {
-  "tag_name": "3.26.32",
-  "name": "Release 3.26.32",
-  "body": "### 下载哪个包\n\n- legado-3.26.32-core-*.apk：基础包，不含本地推理运行时；云端 OCR、AI 识图/翻译可用。\n- legado-3.26.32-comic-*.apk：漫画增强版，内置本地 OCR、擦字与气泡检测，体积明显更大。\n- 原 full 版用户：产品标记已从 full 改为 comic，应用内更新不会跨包升级，请手动下载一次 comic 包，之后恢复正常更新。\n\n### 更新内容\n\n* fix(ui): 修复上游同步后的主题与菜单回归\n* feat(cache): 支持孤立章节缓存恢复及 TXT/EPUB 导出 (#2674)\n* feat(eink): 电纸书模式优化 (#2668)\n* fix: 修复 Web 阅读页空格跨章翻页中断 (#2666)\n* chore(ui): 同步 COUI、Miuix 和 Mochi 上游\n* feat(home): 优化最近阅读与立体书架\n* refactor(bookshelf): 失效信号改走 domain 广播并清理死配置\n* fix(readaloud): 空闲链路解析移出主线程并下沉语速换算\n* feat(bookshelf): 添加首页和书架的循环立体书架\n* fix(coui): 恢复单行开关设置项高度\n* feat(theme): 重整外观设置与导航项管理\n* feat(bookshelf): 书架新增按本地文件大小排序 (#2661)\n* fix(readaloud): 修复听书语速不生效与最高速度被限制在 2× (#2660)\n* chore(oxygenx): 更新依赖快照至 0.0.2-local.10\n\n## What's Changed\n* fix(readaloud): 修复听书语速不生效与最高速度被限制在 2× by @WangZhongDian in https://github.com/HapeLee/legado-with-MD3/pull/2660\n* feat(bookshelf): 书架新增按本地文件大小排序 by @KianaMei in https://github.com/HapeLee/legado-with-MD3/pull/2661\n* fix: 修复 Web 阅读页空格跨章翻页中断 by @linvva in https://github.com/HapeLee/legado-with-MD3/pull/2666\n* feat(eink): 电纸书模式优化 by @entr0pia in https://github.com/HapeLee/legado-with-MD3/pull/2668\n* feat(cache): 支持孤立章节缓存恢复及 TXT/EPUB 导出 by @ViqUey in https://github.com/HapeLee/legado-with-MD3/pull/2674\n\n## New Contributors\n* @WangZhongDian made their first contribution in https://github.com/HapeLee/legado-with-MD3/pull/2660\n* @KianaMei made their first contribution in https://github.com/HapeLee/legado-with-MD3/pull/2661\n* @linvva made their first contribution in https://github.com/HapeLee/legado-with-MD3/pull/2666\n* @entr0pia made their first contribution in https://github.com/HapeLee/legado-with-MD3/pull/2668\n\n**Full Changelog**: https://github.com/HapeLee/legado-with-MD3/compare/3.26.31...3.26.32",
+  "tag_name": "3.26.33",
+  "name": "Release 3.26.33",
+  "body": "### 下载哪个包\n\n- legado-3.26.33-core-*.apk：基础包，不含本地推理运行时；云端 OCR、AI 识图/翻译可用。\n- legado-3.26.33-comic-*.apk：漫画增强版，内置本地 OCR、擦字与气泡检测，体积明显更大。\n- 原 full 版用户：产品标记已从 full 改为 comic，应用内更新不会跨包升级，请手动下载一次 comic 包，之后恢复正常更新。\n\n### 更新内容\n\n* ci(workflows): Auto Build 现场构建 Web 前端，不再回写产物\n* ci(workflows): Build Web 产物提交后触发 Auto Build\n* fix(bookshelf): 首页与书架顶部展示设置分离\n* feat(reader): 书内链接跳转后可返回原阅读位置\n* fix(eink): 将电纸书模式开关移至外观设置\n* fix(reader): 取消下拉删除书签的提示\n* feat(bookshelf): 新增首页和书架顶部展示样式\n* fix(reader): 隔离同名书籍副本的阅读状态\n* fix(eink): 阅读正文跟随亮暗切换\n\n**Full Changelog**: https://github.com/HapeLee/legado-with-MD3/compare/3.26.32...3.26.33",
   "prerelease": false,
-  "created_at": "2026-11-30T13:30:59Z",
+  "created_at": "2026-12-01T18:55:34Z",
   "assets": [
     {
-      "browser_download_url": "https://github.com/HapeLee/legado-with-MD3/releases/download/3.26.32/legado-3.26.32-comic-arm64-v8a.apk",
+      "browser_download_url": "https://github.com/HapeLee/legado-with-MD3/releases/download/3.26.33/legado-3.26.33-comic-arm64-v8a.apk",
       "content_type": "application/vnd.android.package-archive",
-      "created_at": "2026-11-30T14:23:07Z",
+      "created_at": "2026-12-01T19:21:58Z",
       "download_count": 0,
-      "id": 813000350,
-      "name": "legado-3.26.32-comic-arm64-v8a.apk",
+      "id": 818868231,
+      "name": "legado-3.26.33-comic-arm64-v8a.apk",
       "state": "uploaded",
-      "url": "https://api.github.com/repos/HapeLee/legado-with-MD3/releases/assets/813000350"
+      "url": "https://api.github.com/repos/HapeLee/legado-with-MD3/releases/assets/818868231"
     },
     {
-      "browser_download_url": "https://github.com/HapeLee/legado-with-MD3/releases/download/3.26.32/legado-3.26.32-comic-armeabi-v7a.apk",
+      "browser_download_url": "https://github.com/HapeLee/legado-with-MD3/releases/download/3.26.33/legado-3.26.33-comic-armeabi-v7a.apk",
       "content_type": "application/vnd.android.package-archive",
-      "created_at": "2026-11-30T14:23:07Z",
+      "created_at": "2026-12-01T19:21:58Z",
       "download_count": 0,
-      "id": 813000357,
-      "name": "legado-3.26.32-comic-armeabi-v7a.apk",
+      "id": 818868212,
+      "name": "legado-3.26.33-comic-armeabi-v7a.apk",
       "state": "uploaded",
-      "url": "https://api.github.com/repos/HapeLee/legado-with-MD3/releases/assets/813000357"
+      "url": "https://api.github.com/repos/HapeLee/legado-with-MD3/releases/assets/818868212"
     },
     {
-      "browser_download_url": "https://github.com/HapeLee/legado-with-MD3/releases/download/3.26.32/legado-3.26.32-comic-universal.apk",
+      "browser_download_url": "https://github.com/HapeLee/legado-with-MD3/releases/download/3.26.33/legado-3.26.33-comic-universal.apk",
       "content_type": "application/vnd.android.package-archive",
-      "created_at": "2026-11-30T14:23:07Z",
+      "created_at": "2026-12-01T19:21:58Z",
       "download_count": 0,
-      "id": 813000344,
-      "name": "legado-3.26.32-comic-universal.apk",
+      "id": 818868215,
+      "name": "legado-3.26.33-comic-universal.apk",
       "state": "uploaded",
-      "url": "https://api.github.com/repos/HapeLee/legado-with-MD3/releases/assets/813000344"
+      "url": "https://api.github.com/repos/HapeLee/legado-with-MD3/releases/assets/818868215"
     },
     {
-      "browser_download_url": "https://github.com/HapeLee/legado-with-MD3/releases/download/3.26.32/legado-3.26.32-core-arm64-v8a.apk",
+      "browser_download_url": "https://github.com/HapeLee/legado-with-MD3/releases/download/3.26.33/legado-3.26.33-core-arm64-v8a.apk",
       "content_type": "application/vnd.android.package-archive",
-      "created_at": "2026-11-30T14:23:07Z",
+      "created_at": "2026-12-01T19:21:58Z",
       "download_count": 0,
-      "id": 813000343,
-      "name": "legado-3.26.32-core-arm64-v8a.apk",
+      "id": 818868226,
+      "name": "legado-3.26.33-core-arm64-v8a.apk",
       "state": "uploaded",
-      "url": "https://api.github.com/repos/HapeLee/legado-with-MD3/releases/assets/813000343"
+      "url": "https://api.github.com/repos/HapeLee/legado-with-MD3/releases/assets/818868226"
     },
     {
-      "browser_download_url": "https://github.com/HapeLee/legado-with-MD3/releases/download/3.26.32/legado-3.26.32-core-armeabi-v7a.apk",
+      "browser_download_url": "https://github.com/HapeLee/legado-with-MD3/releases/download/3.26.33/legado-3.26.33-core-armeabi-v7a.apk",
       "content_type": "application/vnd.android.package-archive",
-      "created_at": "2026-11-30T14:23:07Z",
+      "created_at": "2026-12-01T19:21:58Z",
       "download_count": 0,
-      "id": 813000342,
-      "name": "legado-3.26.32-core-armeabi-v7a.apk",
+      "id": 818868214,
+      "name": "legado-3.26.33-core-armeabi-v7a.apk",
       "state": "uploaded",
-      "url": "https://api.github.com/repos/HapeLee/legado-with-MD3/releases/assets/813000342"
+      "url": "https://api.github.com/repos/HapeLee/legado-with-MD3/releases/assets/818868214"
     },
     {
-      "browser_download_url": "https://github.com/HapeLee/legado-with-MD3/releases/download/3.26.32/legado-3.26.32-core-universal.apk",
+      "browser_download_url": "https://github.com/HapeLee/legado-with-MD3/releases/download/3.26.33/legado-3.26.33-core-universal.apk",
       "content_type": "application/vnd.android.package-archive",
-      "created_at": "2026-11-30T14:23:07Z",
+      "created_at": "2026-12-01T19:21:58Z",
       "download_count": 0,
-      "id": 813000348,
-      "name": "legado-3.26.32-core-universal.apk",
+      "id": 818868225,
+      "name": "legado-3.26.33-core-universal.apk",
       "state": "uploaded",
-      "url": "https://api.github.com/repos/HapeLee/legado-with-MD3/releases/assets/813000348"
+      "url": "https://api.github.com/repos/HapeLee/legado-with-MD3/releases/assets/818868225"
     },
     {
-      "browser_download_url": "https://github.com/HapeLee/legado-with-MD3/releases/download/3.26.32/mapping-comic.txt",
+      "browser_download_url": "https://github.com/HapeLee/legado-with-MD3/releases/download/3.26.33/mapping-comic.txt",
       "content_type": "text/plain",
-      "created_at": "2026-11-30T14:23:07Z",
+      "created_at": "2026-12-01T19:21:58Z",
       "download_count": 0,
-      "id": 813000355,
+      "id": 818868227,
       "name": "mapping-comic.txt",
       "state": "uploaded",
-      "url": "https://api.github.com/repos/HapeLee/legado-with-MD3/releases/assets/813000355"
+      "url": "https://api.github.com/repos/HapeLee/legado-with-MD3/releases/assets/818868227"
     },
     {
-      "browser_download_url": "https://github.com/HapeLee/legado-with-MD3/releases/download/3.26.32/mapping-core.txt",
+      "browser_download_url": "https://github.com/HapeLee/legado-with-MD3/releases/download/3.26.33/mapping-core.txt",
       "content_type": "text/plain",
-      "created_at": "2026-11-30T14:23:07Z",
+      "created_at": "2026-12-01T19:21:58Z",
       "download_count": 0,
-      "id": 813000346,
+      "id": 818868216,
       "name": "mapping-core.txt",
       "state": "uploaded",
-      "url": "https://api.github.com/repos/HapeLee/legado-with-MD3/releases/assets/813000346"
+      "url": "https://api.github.com/repos/HapeLee/legado-with-MD3/releases/assets/818868216"
     }
   ]
 }
