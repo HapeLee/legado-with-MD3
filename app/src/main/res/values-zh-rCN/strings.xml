@@ -368,7 +368,6 @@
     <string name="bookmark">书签</string>
     <string name="bookmark_add">添加书签</string>
     <string name="bookmark_added">已添加书签</string>
-    <string name="bookmark_removed">已取消书签</string>
     <string name="swipe_to_add_bookmark">下滑添加书签</string>
     <string name="bookmark_swipe_release_to_add">松手以添加书签</string>
     <string name="bookmark_swipe_release_to_remove">松手以取消书签</string>

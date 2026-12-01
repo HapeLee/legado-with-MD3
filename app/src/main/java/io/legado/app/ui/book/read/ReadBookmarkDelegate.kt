@@ -1,6 +1,5 @@
 package io.legado.app.ui.book.read
 
-import io.legado.app.R
 import io.legado.app.data.entities.Bookmark
 import io.legado.app.data.repository.BookmarkRepository
 import io.legado.app.feature.reader.core.navigation.ReaderPageContext
@@ -19,7 +18,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import splitties.init.appCtx
 import kotlin.math.abs
 
 /**
@@ -89,6 +87,7 @@ class ReadBookmarkDelegate(
 
     /**
      * 下滑手势：本页无书签则直接存一条（不弹编辑器），已有则删掉离当前阅读位置最近的一条。
+     * 添加和删除都通过书签角标反馈，避免 toast 遮挡正文。
      *
      * 页范围取 `[页首位置, 下一页页首位置)`；Canvas 就绪后直接使用 reader core
      * 从当前页面元素计算的范围与正文。
@@ -120,16 +119,12 @@ class ReadBookmarkDelegate(
                             content = "",
                         )
                     )
-                    // 不弹 toast：角标本身就是「已加书签」的即时反馈，提示条会遮挡正文。
                 } else {
                     // 只删离当前阅读位置最近的一条：同一页可能有多条书签，不应整页误删。
                     // 书签与划线笔记完全独立，这里只删书签本身。
                     val nearest = existing.minByOrNull { abs(it.chapterPos - ReadBook.durChapterPos) }
                         ?: return@withLock
                     bookmarkRepository.delete(nearest)
-                    host.emitEffect(
-                        ReadBookEffect.ShowToast(appCtx.getString(R.string.bookmark_removed))
-                    )
                 }
             }
         }
