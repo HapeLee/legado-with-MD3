@@ -27,6 +27,7 @@ import io.legado.app.feature.reader.platform.ReaderAndroidPaginationStyle
 import io.legado.app.feature.reader.platform.ReaderPerfTrace
 import io.legado.app.help.AppWebDav
 import io.legado.app.help.book.BookHelp
+import io.legado.app.help.book.ChapterCacheTheme
 import io.legado.app.help.book.ContentProcessor
 import io.legado.app.help.book.isEpub
 import io.legado.app.help.readaloud.cast.CastAssignmentStore
@@ -180,6 +181,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     val isCurrentBookReadAloud: Boolean
         get() = BaseReadAloudService.isRun && ReadAloud.bookSession.owns(book?.bookUrl)
     var bookSource: BookSource? = null
+    private var chapterThemeFingerprint: String? = null
     var msg: String? = null
     private val readRecordRepository: ReadRecordRepository by inject()
     private val readAloudSessionStore: ReadAloudSessionStore by inject()
@@ -353,6 +355,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         callBack?.upMenuView()
         renderCallBack?.upPageAnim()
         upWebBook(book)
+        chapterThemeFingerprint = ChapterCacheTheme.current(bookSource)?.fingerprint
         lastBookProgress = null
         readingAnchorJumpCount = 0
         webBookProgress = null
@@ -382,6 +385,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         }
         callBack?.upMenuView()
         upWebBook(book)
+        invalidateChapterThemeIfChanged()
         synchronized(this) {
             loadingChapters.clear()
             downloadedChapters.clear()
@@ -823,6 +827,17 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         clearTranslationObserverJobs()
         readerChapterInputWindow = ReaderChapterInputWindow()
         clearReaderPagination()
+    }
+
+    @Synchronized
+    internal fun invalidateChapterThemeIfChanged(): Boolean {
+        val fingerprint = ChapterCacheTheme.current(bookSource)?.fingerprint
+        if (fingerprint == chapterThemeFingerprint) return false
+        chapterThemeFingerprint = fingerprint
+        clearTextChapter()
+        downloadedChapters.clear()
+        downloadFailChapters.clear()
+        return true
     }
 
     @Synchronized
@@ -1520,16 +1535,17 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                 return@async
             }
             if (addLoading(index)) {
+                val fingerprint = ChapterCacheTheme.current(bookSource)?.fingerprint
                 val content = if (book.getTranslationMode()) {
                     TranslationManager.getCachedTranslation(book, chapter)
                         ?: run {
                             TranslationManager.startTranslation(book, chapter)?.let { taskFlow ->
                                 startTranslationObserver(taskFlow, book, chapter)
                             }
-                            BookHelp.getContent(book, chapter)
+                            BookHelp.getContent(book, chapter, fingerprint)
                         }
                 } else {
-                    BookHelp.getContent(book, chapter)
+                    BookHelp.getContent(book, chapter, fingerprint)
                 }
                 content?.let {
                     contentLoadFinish(
@@ -1575,6 +1591,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                     appDb.bookChapterDao.getChapter(book.bookUrl, index)
                 }!!
                 val content = ReaderPerfTrace.suspendSection("content.resolve") {
+                    val fingerprint = ChapterCacheTheme.current(bookSource)?.fingerprint
                     if (book.getTranslationMode()) {
                         TranslationManager.getCachedTranslation(book, chapter)
                             ?: run {
@@ -1582,10 +1599,10 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                                     ?.let { taskFlow ->
                                         startTranslationObserver(taskFlow, book, chapter)
                                     }
-                                BookHelp.getContent(book, chapter) ?: downloadAwait(chapter)
+                                BookHelp.getContent(book, chapter, fingerprint) ?: downloadAwait(chapter)
                             }
                     } else {
-                        BookHelp.getContent(book, chapter) ?: downloadAwait(chapter)
+                        BookHelp.getContent(book, chapter, fingerprint) ?: downloadAwait(chapter)
                     }
                 }
                 ReaderPerfTrace.suspendSection("content.layout-and-publish") {
@@ -1611,7 +1628,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         }
         val book = book ?: return
         val chapter = appDb.bookChapterDao.getChapter(book.bookUrl, index) ?: return
-        if (BookHelp.hasContent(book, chapter)) {
+        if (BookHelp.hasContent(book, chapter, ChapterCacheTheme.current(bookSource)?.fingerprint)) {
             downloadedChapters.add(chapter.index)
         } else {
             if (addLoading(index)) {

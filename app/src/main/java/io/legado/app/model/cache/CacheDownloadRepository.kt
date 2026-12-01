@@ -23,8 +23,8 @@ class CacheDownloadRepository {
         return if (explicitDownload) BookHelp.hasExplicitImageContent(book, chapter) else BookHelp.hasImageContent(book, chapter)
     }
 
-    fun hasContent(book: Book, chapter: BookChapter): Boolean {
-        return BookHelp.hasContent(book, chapter)
+    fun hasContent(book: Book, chapter: BookChapter, themeFingerprint: String?): Boolean {
+        return BookHelp.hasContent(book, chapter, themeFingerprint)
     }
 
     fun saveCachedImagesTask(

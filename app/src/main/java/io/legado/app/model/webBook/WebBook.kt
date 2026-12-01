@@ -7,6 +7,7 @@ import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.exception.NoStackTraceException
+import io.legado.app.help.book.ChapterCacheTheme
 import io.legado.app.help.book.addType
 import io.legado.app.help.book.removeAllBookType
 import io.legado.app.help.coroutine.Coroutine
@@ -24,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
 
@@ -406,7 +408,18 @@ object WebBook {
         needSave: Boolean = true,
     ): String = trackContentRequest(book.bookUrl) {
         // Even needSave=false may update a chapter title in BookContent.
-        fetchContent(bookSource, book, bookChapter, nextChapterUrl, needSave)
+        var theme = ChapterCacheTheme.current(bookSource)
+            ?: return@trackContentRequest fetchContent(bookSource, book, bookChapter, nextChapterUrl, needSave)
+        var content: String
+        while (true) {
+            content = withContext(theme) {
+                fetchContent(bookSource, book, bookChapter, nextChapterUrl, needSave)
+            }
+            val currentTheme = ChapterCacheTheme.current(bookSource)
+            if (currentTheme == null || currentTheme.fingerprint == theme.fingerprint) break
+            theme = currentTheme
+        }
+        content
     }
 
     internal suspend fun <T> trackContentRequest(bookUrl: String, request: suspend () -> T): T {

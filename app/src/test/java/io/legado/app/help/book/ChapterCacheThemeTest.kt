@@ -1,0 +1,156 @@
+package io.legado.app.help.book
+
+import android.app.Application
+import io.legado.app.data.entities.Book
+import io.legado.app.data.entities.BookChapter
+import io.legado.app.data.entities.BookSource
+import io.legado.app.data.repository.HighlightRuleRepository
+import io.legado.app.data.repository.ReadStyleConfigStore
+import io.legado.app.data.repository.ReadStyleRepository
+import io.legado.app.domain.gateway.ReadSettingsGateway
+import io.legado.app.domain.model.settings.ReadSettings
+import io.legado.app.help.config.ReadBookConfig
+import io.legado.app.help.config.ReadStyleResolver.ReadStyleMode
+import io.legado.app.model.ReadSessionState
+import io.legado.app.model.webBook.WebBook
+import io.legado.app.support.InMemoryAppDatabaseFixture
+import io.legado.app.utils.GSON
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import splitties.init.injectAsAppCtx
+import java.io.File
+import java.util.Base64
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [35])
+class ChapterCacheThemeTest {
+    private lateinit var database: InMemoryAppDatabaseFixture
+    private val readSettings = object : ReadSettingsGateway {
+        override val settings = MutableStateFlow(ReadSettings(tocCountWords = false))
+        override val currentSettings get() = settings.value
+        override suspend fun update(transform: (ReadSettings) -> ReadSettings) {
+            settings.value = transform(settings.value)
+        }
+    }
+    private val book = Book(bookUrl = "https://theme.example/book", origin = "https://theme.example", name = "Theme")
+    private val chapter = BookChapter(bookUrl = book.bookUrl, url = book.bookUrl, title = "One")
+    private val style = ReadBookConfig.Config(bgStr = "#fedcba", bgStrNight = "#123456", textColorNight = "#abcdef")
+
+    @Before
+    fun setUp() {
+        val context = RuntimeEnvironment.getApplication().also { it.injectAsAppCtx() }
+        stopKoin()
+        startKoin { modules(module { single<ReadSettingsGateway> { readSettings } }) }
+        database = InMemoryAppDatabaseFixture(context)
+        val repository = ReadStyleRepository(HighlightRuleRepository(database.database.highlightRuleDao, context))
+        File(repository.configFilePath).writeText(GSON.toJson(List(6) { style }))
+        File(repository.shareConfigFilePath).writeText(GSON.toJson(style))
+        ReadBookConfig.initialize(ReadStyleConfigStore(repository), readSettings)
+        ReadSessionState.isDarkThemeOverride = false
+        book.tocHtml = "<p>Local response body</p>"
+    }
+
+    @After
+    fun tearDown() {
+        BookHelp.clearCache(book)
+        ReadSessionState.isDarkThemeOverride = null
+        database.close()
+        stopKoin()
+    }
+
+    @Test
+    fun `legacy source JSON is opt out and enabled rules round trip`() {
+        val legacy = source("""{"content":"body"}""")
+        assertFalse(legacy.getContentRule().themeAware)
+        assertNull(ChapterCacheTheme.current(legacy))
+
+        val enabled = source("""{"themeAware":true}""")
+        val converters = BookSource.Converters()
+        val json = converters.contentRuleToString(enabled.ruleContent)
+        assertTrue(checkNotNull(converters.stringToContentRule(json)).themeAware)
+    }
+
+    @Test
+    fun `web chapter uses active colors and cache misses on a new theme`() = runBlocking {
+        val source = source("""{"themeAware":true}""").apply {
+            getContentRule().content = """@js:
+                var config = JSON.parse(java.getReadBookConfig());
+                var svg = '<svg><rect fill="' + config.bgStr + '"/><text fill="' + config.textColor + '">card</text></svg>';
+                '<img src="data:image/svg+xml;base64,' + java.base64Encode(svg, 2) + '"/>';
+            """.trimIndent()
+        }
+        val file = BookHelp.getChapterContentFile(book, chapter).apply {
+            parentFile!!.mkdirs()
+            writeText("unstamped")
+        }
+        val day = checkNotNull(ChapterCacheTheme.current(source))
+        assertNull(BookHelp.getContent(book, chapter, day.fingerprint))
+        assertFalse(BookHelp.hasContent(book, chapter, day.fingerprint))
+        assertEquals("unstamped", BookHelp.getContent(book, chapter))
+
+        val dayContent = WebBook.getContentAwait(source, book, chapter, nextChapterUrl = "next")
+        assertEquals(
+            """<svg><rect fill="#fedcba"/><text fill="${style.getTextColor()}">card</text></svg>""",
+            embeddedSvg(dayContent),
+        )
+        assertEquals(dayContent, BookHelp.getContent(book, chapter, day.fingerprint))
+        val adjacent = chapter.copy(index = 1, title = "Two")
+        val adjacentDayContent = WebBook.getContentAwait(source, book, adjacent, nextChapterUrl = "next")
+        assertEquals(adjacentDayContent, BookHelp.getContent(book, adjacent, day.fingerprint))
+
+        ReadSessionState.isDarkThemeOverride = true
+        val night = checkNotNull(ChapterCacheTheme.current(source))
+        assertFalse(BookHelp.hasContent(book, chapter, night.fingerprint))
+        assertFalse(BookHelp.hasContent(book, adjacent, night.fingerprint))
+        assertTrue(file.isFile)
+        val nightContent = WebBook.getContentAwait(source, book, chapter, nextChapterUrl = "next")
+        assertEquals(
+            """<svg><rect fill="#123456"/><text fill="#abcdef">card</text></svg>""",
+            embeddedSvg(nightContent),
+        )
+        assertEquals(nightContent, BookHelp.getContent(book, chapter, night.fingerprint))
+        assertNull(BookHelp.getContent(book, chapter, day.fingerprint))
+        assertEquals(adjacentDayContent, BookHelp.getContent(book, adjacent, day.fingerprint))
+
+        BookHelp.saveContent(book, chapter, "Late day response", day)
+        assertEquals(nightContent, BookHelp.getContent(book, chapter, night.fingerprint))
+
+        BookHelp.delContent(book, chapter)
+        assertFalse(File(file.path + ".theme-fp").exists())
+        assertFalse(BookHelp.hasContent(book, chapter, night.fingerprint))
+    }
+
+    @Test
+    fun `fingerprint follows active mode and each effective color input`() {
+        fun fingerprint(config: ReadBookConfig.Config, mode: ReadStyleMode = ReadStyleMode.Day) =
+            ChapterCacheTheme(config, mode).fingerprint
+
+        val day = fingerprint(style)
+        assertEquals(day, fingerprint(style.copy(bgStrNight = "unused")))
+        assertNotEquals(day, fingerprint(style.copy(bgStr = "changed")))
+        assertNotEquals(day, fingerprint(style.copy(bgType = 2)))
+        assertNotEquals(day, fingerprint(style.copy(textColor = "#123456")))
+        assertNotEquals(day, fingerprint(style, ReadStyleMode.Night))
+        assertNotEquals(day, fingerprint(style, ReadStyleMode.EInk))
+    }
+
+    private fun source(rule: String): BookSource = checkNotNull(
+        GSON.fromJson("""{"bookSourceUrl":"${book.origin}","ruleContent":$rule}""", BookSource::class.java)
+    )
+
+    private fun embeddedSvg(content: String): String {
+        val source = checkNotNull(Regex("data:image/svg\\+xml;base64,([A-Za-z0-9+/=]+)").find(content))
+        return Base64.getDecoder().decode(source.groupValues[1]).toString(Charsets.UTF_8)
+    }
+}

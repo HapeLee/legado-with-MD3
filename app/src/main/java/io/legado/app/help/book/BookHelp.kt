@@ -290,16 +290,16 @@ object BookHelp {
         }
     }
 
-    fun saveContent(
-        bookSource: BookSource,
+    internal fun saveContent(
         book: Book,
         bookChapter: BookChapter,
-        content: String
+        content: String,
+        theme: ChapterCacheTheme?,
     ) {
         try {
-            saveText(book, bookChapter, content)
-            //saveImages(bookSource, book, bookChapter, content)
-            postEvent(EventBus.SAVE_CONTENT, Pair(book, bookChapter))
+            if (saveText(book, bookChapter, content, fromSource = true, theme = theme)) {
+                postEvent(EventBus.SAVE_CONTENT, Pair(book, bookChapter))
+            }
         } catch (e: Exception) {
             e.printStackTrace()
             AppLog.put("保存正文失败 ${book.name} ${bookChapter.title}", e)
@@ -314,7 +314,19 @@ object BookHelp {
         // Initial EPUB extraction only populates a cache; its semantic source is unchanged.
         notifyContentChange: Boolean = true,
     ) {
-        if (content.isEmpty()) return
+        saveText(book, bookChapter, content, saveToSource, notifyContentChange, fromSource = false, theme = null)
+    }
+
+    private fun saveText(
+        book: Book,
+        bookChapter: BookChapter,
+        content: String,
+        saveToSource: Boolean = false,
+        notifyContentChange: Boolean = true,
+        fromSource: Boolean,
+        theme: ChapterCacheTheme?,
+    ): Boolean {
+        if (content.isEmpty()) return true
         if (book.isLocalTxt && saveToSource) {
             try {
                 saveToLocalTxt(book, bookChapter, content)
@@ -330,9 +342,22 @@ object BookHelp {
                 writeCheckedRubyCache(file, content)
             }
         } else {
-            withChapterContentFileLock(file) {
-                file.apply { parentFile?.mkdirs() }.writeText(content)
+            val written = withChapterContentFileLock(file) {
+                if (theme != null && !theme.isCurrent()) return@withChapterContentFileLock false
+                val stamp = themeCacheStamp(file)
+                // 先取消旧指纹，防止正文写入中断后仍命中旧主题。
+                if (fromSource && stamp.exists() && !stamp.delete()) {
+                    throw IOException("无法删除章节主题指纹: $stamp")
+                }
+                if (theme == null) {
+                    file.apply { parentFile?.mkdirs() }.writeText(content)
+                } else {
+                    FileUtils.writeTextAtomic(file.path, content)
+                    FileUtils.writeTextAtomic(stamp.path, theme.fingerprint)
+                }
+                true
             }
+            if (!written) return false
         }
         if (notifyContentChange) ContentProcessor.invalidateSemanticContent(book.bookUrl, bookChapter.index)
         if ((book.isOnLineTxt || book.isEpub || book.isMobi) && readGateway.currentSettings.tocCountWords) {
@@ -344,6 +369,7 @@ object BookHelp {
             bookChapter.wordCount = wordCount
             appDb.bookChapterDao.update(bookChapter)
         }
+        return true
     }
 
     /**
@@ -828,6 +854,26 @@ object BookHelp {
 
     private fun rubyCacheStamp(file: File) = File(file.path + ".ruby-v1")
 
+    private fun themeCacheStamp(file: File) = File(file.path + ".theme-fp")
+
+    private fun <T> withThemedChapterCache(
+        book: Book,
+        chapter: BookChapter,
+        themeFingerprint: String,
+        action: (File) -> T,
+    ): T? {
+        val file = getChapterContentFile(book, chapter)
+        return withChapterContentFileLock(file) {
+            val stamp = themeCacheStamp(file)
+            val matches = stamp.isFile && try {
+                stamp.readText() == themeFingerprint
+            } catch (_: IOException) {
+                false
+            }
+            if (matches && file.isFile && file.length() > 0L) action(file) else null
+        }
+    }
+
     private fun writeCheckedRubyCache(file: File, content: String) {
         FileUtils.writeTextAtomic(file.path, content)
         rubyCacheStamp(file).createNewFile()
@@ -981,11 +1027,13 @@ object BookHelp {
         }
     }
 
-    fun hasContent(book: Book, bookChapter: BookChapter): Boolean {
+    fun hasContent(book: Book, bookChapter: BookChapter, themeFingerprint: String? = null): Boolean {
         return if (book.isLocalTxt ||
             (bookChapter.isVolume && bookChapter.url.startsWith(bookChapter.title))
         ) {
             true
+        } else if (themeFingerprint != null) {
+            withThemedChapterCache(book, bookChapter, themeFingerprint) { true } == true
         } else {
             cachedChapterContentFile(book, bookChapter).isFile
         }
@@ -1097,8 +1145,12 @@ object BookHelp {
     /**
      * 读取章节内容
      */
-    fun getContent(book: Book, bookChapter: BookChapter): String? =
-        getContent(book, bookChapter) { cached -> LocalBook.upgradeCachedRubyText(book, bookChapter, cached) }
+    fun getContent(book: Book, bookChapter: BookChapter, themeFingerprint: String? = null): String? {
+        if (themeFingerprint != null) {
+            return withThemedChapterCache(book, bookChapter, themeFingerprint) { it.readText() }
+        }
+        return getContent(book, bookChapter) { cached -> LocalBook.upgradeCachedRubyText(book, bookChapter, cached) }
+    }
 
     internal fun getContent(
         book: Book,
@@ -1217,6 +1269,7 @@ object BookHelp {
             synchronized(localRubyCacheLock) {
                 rubyCacheStamp(file).delete()
                 rubyCacheStamp(legacyFile).delete()
+                themeCacheStamp(file).delete()
                 file.delete()
                 legacyFile.delete()
                 // 章节目录里可能还有图片，非空时 delete 会失败，不会误删。

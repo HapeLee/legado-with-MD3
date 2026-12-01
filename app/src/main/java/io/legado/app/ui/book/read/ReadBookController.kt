@@ -340,6 +340,13 @@ class ReadBookController(
         }
     }
 
+    private fun reloadThemeAwareChapterWindow(): Boolean {
+        if (!viewModel.isInitFinish || !ReadBook.invalidateChapterThemeIfChanged()) return false
+        rebuildDirectReaderPages()
+        ReadBook.loadContent(resetPageOffset = false, preserveReadAloudPosition = true)
+        return true
+    }
+
     /** Android image capability used by the Compose Canvas renderer. */
     suspend fun loadReaderImage(element: ReaderElement.Image): android.graphics.Bitmap? {
         return loadReaderImage(element, readerImageCacheKey(element))
@@ -1872,7 +1879,10 @@ class ReadBookController(
         if (
             appliedDarkTheme == isDarkTheme &&
             ReadSessionState.isDarkThemeOverride == isDarkTheme
-        ) return
+        ) {
+            reloadThemeAwareChapterWindow()
+            return
+        }
         val startedAt = System.nanoTime()
         val previous = ReadSessionState.isDarkThemeOverride
         // ToggleDayNight installs the target override before DataStore publishes the app
@@ -1920,7 +1930,10 @@ class ReadBookController(
         // java.getThemeConfig() 产出与主题相关的图片），而不是因为清了解码缓存。
         // Compose 不重建 Activity，这里走与样式方案切换相同的路径：
         // 重下当前窗口图片 → 替换位图 → loadContent(false) 重新处理正文并重排。
-        if (modeChanged) refreshInlineImagesThenReload()
+        val chapterWindowReloaded = reloadThemeAwareChapterWindow()
+        if (modeChanged && !chapterWindowReloaded && ReadBook.bookSource?.ruleContent?.themeAware != true) {
+            refreshInlineImagesThenReload()
+        }
         upSystemUiVisibility()
         LogUtils.d(
             "ReadBookTheme",
@@ -2522,6 +2535,7 @@ class ReadBookController(
                         contentPaddingBottomPx = viewport.contentPadding.bottom,
                     )
                 }
+                val chapterWindowReloaded = reloadThemeAwareChapterWindow()
                 effect.actions.forEach { action ->
                     when (action) {
                         ConfigUpdateAction.UpdateSystemUi -> upSystemUiVisibility()
@@ -2534,11 +2548,11 @@ class ReadBookController(
                         // 带 RefreshInlineImages 的路径（样式方案/预设切换）由
                         // refreshInlineImagesThenReload() 在图片替换完成后统一重载，避免两次重排。
                         ConfigUpdateAction.ReloadContent -> if (
-                            !refreshInlineImages && viewModel.isInitFinish
+                            !refreshInlineImages && !chapterWindowReloaded && viewModel.isInitFinish
                         ) {
                             ReadBook.loadContent(resetPageOffset = false)
                         }
-                        ConfigUpdateAction.RelayoutContent -> if (viewModel.isInitFinish) {
+                        ConfigUpdateAction.RelayoutContent -> if (!chapterWindowReloaded && viewModel.isInitFinish) {
                             layoutController.requestRelayout()
                         }
                         ConfigUpdateAction.UpdateContent -> Unit
@@ -2557,8 +2571,10 @@ class ReadBookController(
                         ConfigUpdateAction.UpdatePageAnim -> Unit
                     }
                 }
-                if (refreshInlineImages) refreshInlineImagesThenReload()
-                if (!refreshInlineImages && effect.actions.any(ConfigUpdateAction::invalidatesDirectReaderPages)) {
+                if (refreshInlineImages && !chapterWindowReloaded) refreshInlineImagesThenReload()
+                if (!refreshInlineImages && !chapterWindowReloaded &&
+                    effect.actions.any(ConfigUpdateAction::invalidatesDirectReaderPages)
+                ) {
                     rebuildDirectReaderPages()
                 }
             }

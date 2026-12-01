@@ -12,6 +12,7 @@ import io.legado.app.domain.gateway.ReadSettingsGateway
 import io.legado.app.exception.ContentEmptyException
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.book.BookHelp
+import io.legado.app.help.book.ChapterCacheTheme
 import io.legado.app.help.book.isAudio
 import io.legado.app.help.book.isOnLineTxt
 import io.legado.app.help.book.isVideo
@@ -205,7 +206,7 @@ object BookContent {
             throw ContentEmptyException("内容为空")
         }
         if (needSave) {
-            BookHelp.saveContent(bookSource, book, bookChapter, contentStr)
+            BookHelp.saveContent(book, bookChapter, contentStr, coroutineContext[ChapterCacheTheme])
         }
         return contentStr
     }

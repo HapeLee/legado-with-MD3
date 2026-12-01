@@ -6,6 +6,7 @@ import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
 import io.legado.app.exception.ConcurrentException
 import io.legado.app.help.book.BookHelp
+import io.legado.app.help.book.ChapterCacheTheme
 import io.legado.app.help.coroutine.CompositeCoroutine
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.model.cache.CACHE_DOWNLOAD_RETRY_LIMIT
@@ -533,12 +534,14 @@ class CacheBookModel(
                 onSkipped(chapterIndex)
                 return
             }
-            if (repository.hasImageContent(book, chapter, queue.isExplicitDownload(chapter.index))) {
+            val fingerprint = ChapterCacheTheme.current(bookSource)?.fingerprint
+            val hasContent = repository.hasContent(book, chapter, fingerprint)
+            if (hasContent && repository.hasImageContent(book, chapter, queue.isExplicitDownload(chapter.index))) {
                 onSkipped(chapterIndex)
                 return
             }
 
-            if (repository.hasContent(book, chapter)) {
+            if (hasContent) {
                 reportImageDownloadProgress(chapter, completed = 0)
                 val task = repository.saveCachedImagesTask(
                     scope = scope,
