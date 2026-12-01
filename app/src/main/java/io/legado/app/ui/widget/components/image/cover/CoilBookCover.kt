@@ -368,30 +368,33 @@ fun CoilBookCover(
         Modifier
     }
 
-    val coilDensity = LocalDensity.current
+    val morphOriginModifier = if (sharedCoverKey == null) {
+        Modifier
+    } else {
+        val coilDensity = LocalDensity.current
+        Modifier.graphicsLayer {
+            alpha = if (BookCoverMorphAnchors.isOriginCoverHidden(sharedCoverKey)) 0f else 1f
+        }
+            .onGloballyPositioned { coordinates ->
+                BookCoverMorphAnchors.report(
+                    key = sharedCoverKey,
+                    bounds = coordinates.boundsInRoot(),
+                    cornerRadiusPx = with(coilDensity) { radius.toPx() },
+                    bookName = name,
+                    author = author,
+                    coverPath = finalPath ?: path,
+                    sourceOrigin = sourceOrigin,
+                    bookUrl = bookUrl,
+                    badgeText = badgeText,
+                    showBadgeDot = showBadgeDot,
+                    leftBottomText = leftBottomText,
+                )
+            }
+    }
     Box(
         modifier = modifier
             .aspectRatio(5f / 7f)
-            .graphicsLayer {
-                alpha = if (BookCoverMorphAnchors.isOriginCoverHidden(sharedCoverKey)) 0f else 1f
-            }
-            .onGloballyPositioned { coordinates ->
-                if (sharedCoverKey != null) {
-                    BookCoverMorphAnchors.report(
-                        key = sharedCoverKey,
-                        bounds = coordinates.boundsInRoot(),
-                        cornerRadiusPx = with(coilDensity) { radius.toPx() },
-                        bookName = name,
-                        author = author,
-                        coverPath = finalPath ?: path,
-                        sourceOrigin = sourceOrigin,
-                        bookUrl = bookUrl,
-                        badgeText = badgeText,
-                        showBadgeDot = showBadgeDot,
-                        leftBottomText = leftBottomText,
-                    )
-                }
-            }
+            .then(morphOriginModifier)
             .then(
                 with(sharedTransitionScope) {
                     if (this != null && animatedVisibilityScope != null && sharedCoverKey != null) {

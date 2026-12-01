@@ -2,7 +2,10 @@ package io.legado.app.data.repository
 
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.entities.BookGroup
+import io.legado.app.data.local.preferences.LocalPreferencesKeys
+import io.legado.app.domain.model.settings.BookshelfHeaderStyle
 import io.legado.app.domain.model.settings.BookshelfSettings
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -31,6 +34,29 @@ class BookshelfSettingsMappingTest {
                 expected,
                 expected.expectedPrefMap().toTestPreferences().toBookshelfSettings(),
             )
+        }
+    }
+
+    @Test
+    fun `任一旧入口开启时迁移为立体书架 新设置优先`() = runBlocking {
+        val homeSectionsKey = LocalPreferencesKeys.HOME_DASHBOARD_SECTIONS.name
+        val legacyConfigurations = listOf(
+            mapOf(PreferKey.bookshelfDimensionalShelf to true),
+            mapOf(homeSectionsKey to "recent_book, dimensional_bookshelf"),
+        )
+        for (configuration in legacyConfigurations) {
+            val legacy = configuration.toTestPreferences()
+            assertEquals(true, BookshelfHeaderStyleMigration.shouldMigrate(legacy))
+            val migrated = BookshelfHeaderStyleMigration.migrate(legacy)
+            assertEquals("dimensional", migrated.toBookshelfSettings().headerStyle.storageValue)
+            assertEquals(false, BookshelfHeaderStyleMigration.shouldMigrate(migrated))
+
+            for (style in BookshelfHeaderStyle.entries) {
+                val explicit = (configuration + (PreferKey.bookshelfHeaderStyle to style.storageValue))
+                    .toTestPreferences()
+                assertEquals(style, explicit.toBookshelfSettings().headerStyle)
+                assertEquals(false, BookshelfHeaderStyleMigration.shouldMigrate(explicit))
+            }
         }
     }
 
@@ -161,7 +187,8 @@ private fun bookshelfMappingSamples(): List<BookshelfSettings> {
         base.copy(bookshelfTitleSmallFont = true),
         base.copy(bookshelfTitleCenter = true),
         base.copy(bookshelfCoverShadow = true),
-        base.copy(bookshelfDimensionalShelf = true),
+        base.copy(headerStyle = BookshelfHeaderStyle.Dimensional),
+        base.copy(headerStyle = BookshelfHeaderStyle.Diagonal),
         base.copy(bookshelfGridFixedColumns = true),
         base.copy(bookshelfGridFixedCoverWidth = true),
         base.copy(bookshelfGridImmersive = true),
@@ -213,7 +240,7 @@ private fun BookshelfSettings.expectedPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.bookshelfTitleCenter to bookshelfTitleCenter,
     PreferKey.bookshelfTitleMaxLines to bookshelfTitleMaxLines,
     PreferKey.bookshelfCoverShadow to bookshelfCoverShadow,
-    PreferKey.bookshelfDimensionalShelf to bookshelfDimensionalShelf,
+    PreferKey.bookshelfHeaderStyle to headerStyle.storageValue,
     PreferKey.bookshelfCardColor to bookshelfCardColor,
     PreferKey.bookshelfCardColorDark to bookshelfCardColorDark,
     PreferKey.bookshelfGroupListStyle to bookshelfGroupListStyle,

@@ -374,6 +374,7 @@ object PreferKey {
     const val bookshelfTitleMaxLines = "bookshelfTitleMaxLines"
     const val bookshelfCoverShadow = "bookshelfCoverShadow"
     const val bookshelfDimensionalShelf = "bookshelfDimensionalShelf"
+    const val bookshelfHeaderStyle = "bookshelfHeaderStyle"
     const val bookshelfSearchActionDirectToSearch = "bookshelfSearchActionDirectToSearch"
     const val bookshelfCardColor = "bookshelfCardColor"
     const val bookshelfCardColorDark = "bookshelfCardColorDark"

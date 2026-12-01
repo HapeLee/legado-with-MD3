@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -67,31 +66,21 @@ import kotlin.math.roundToInt
 private val ShelfCaptionSpacing = 2.dp
 private val ShelfPagerSpacing = 4.dp
 
-@Stable
-internal data class DimensionalShelfBook(
-    val key: String,
-    val bookUrl: String,
-    val title: String,
-    val author: String,
-    val cover: String?,
-    val origin: String?,
-)
-
 @Composable
 internal fun dimensionalBookshelfHeight(viewportWidth: Dp): Dp =
     dimensionalShelfSceneHeight(viewportWidth) + rememberShelfCaptionHeights().total
 
 @Composable
 internal fun DimensionalBookshelf(
-    books: ImmutableList<DimensionalShelfBook>,
+    books: ImmutableList<BookshelfHeaderBook>,
     onOpen: (Int) -> Unit,
     onPreview: (Int) -> Unit,
     modifier: Modifier = Modifier,
     preferCache: Boolean = false,
 ) {
     if (books.isEmpty()) return
-    var selectedKey by rememberSaveable { mutableStateOf(books.first().key) }
-    val bookKeys = remember(books) { books.map(DimensionalShelfBook::key) }
+    var selectedKey by rememberSaveable { mutableStateOf(books.first().bookUrl) }
+    val bookKeys = remember(books) { books.map(BookshelfHeaderBook::bookUrl) }
 
     // A changed book order gets a fresh scroll state anchored to the last selected book.
     key(bookKeys) {
@@ -114,7 +103,7 @@ internal fun DimensionalBookshelf(
                 }
             }
             val selectedIndex = selectedSlot.mod(books.size + 1)
-            SideEffect { selectedKey = books[selectedIndex].key }
+            SideEffect { selectedKey = books[selectedIndex].bookUrl }
             val scope = rememberCoroutineScope()
             val animation = remember {
                 spring(
@@ -247,7 +236,7 @@ private fun rememberShelfCaptionHeights(): ShelfCaptionHeights {
 
 @Composable
 private fun ShelfSelectionDetails(
-    book: DimensionalShelfBook,
+    book: BookshelfHeaderBook,
     index: Int,
     count: Int,
     onSelect: (Int) -> Unit,

@@ -399,6 +399,7 @@ object BackupConfig {
         PreferKey.bookshelfTitleMaxLines,
         PreferKey.bookshelfCoverShadow,
         PreferKey.bookshelfDimensionalShelf,
+        PreferKey.bookshelfHeaderStyle,
         PreferKey.bookshelfSearchActionDirectToSearch,
         PreferKey.bookshelfCardColor,
         PreferKey.bookshelfCardColorDark,

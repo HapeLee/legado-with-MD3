@@ -2,32 +2,63 @@ package io.legado.app.ui.main.home
 
 import android.app.Application
 import android.graphics.Bitmap
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.swipeWithVelocity
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import coil3.Image
 import coil3.ImageLoader
@@ -36,15 +67,17 @@ import coil3.intercept.Interceptor
 import coil3.request.ErrorResult
 import coil3.request.SuccessResult
 import io.legado.app.R
+import io.legado.app.core.ui.bookshelf.diagonalBookshelfHeaderHeight
 import io.legado.app.data.repository.CoverAlbumRepository
 import io.legado.app.data.repository.SettingsRepository
-import io.legado.app.domain.model.HomeDashboardSection
 import io.legado.app.domain.model.CoverAlbumImageInput
 import io.legado.app.domain.model.settings.AppUiConfiguration
+import io.legado.app.domain.model.settings.BookshelfHeaderStyle
 import io.legado.app.domain.usecase.CoverAlbumUseCase
 import io.legado.app.help.config.AppConfigStore
 import io.legado.app.ui.theme.AppTheme
 import io.legado.app.ui.theme.LegadoTheme
+import io.legado.app.ui.widget.components.LocalScaffoldBackgroundColor
 import io.legado.app.ui.widget.components.image.cover.BookCoverImage
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toImmutableList
@@ -69,6 +102,7 @@ import org.robolectric.annotation.GraphicsMode
 import splitties.init.injectAsAppCtx
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
@@ -95,6 +129,241 @@ class HomeDimensionalBookshelfTest {
     fun tearDown() = stopKoin()
 
     @Test
+    fun diagonalHeaderStaggersColumnsAndMovesDownWithTheSwipe() {
+        val books = (1..20).map { index ->
+            HomeRecentBookUi("book:$index", "Volume $index", "", null, null, null, null)
+        }.toImmutableList()
+        var style by mutableStateOf(BookshelfHeaderStyle.Dimensional)
+        var viewportWidth by mutableStateOf(400.dp)
+        var opened: HomeIntent? = null
+        var previewed: HomeRecentBookUi? = null
+        compose.setContent {
+            AppTheme(AppUiConfiguration()) {
+                Box(Modifier.width(viewportWidth)) {
+                    HomeDashboardContent(
+                        state = HomeUiState(
+                            headerStyle = style,
+                            headerBooks = books,
+                            visibleSections = persistentSetOf(),
+                        ),
+                        onIntent = { opened = it },
+                        onNavigateToReadRecord = {},
+                        onNavigateToReadRecordOverview = {},
+                        onBookDetails = { previewed = it },
+                        diagonalHeaderHeight = 344.dp,
+                    )
+                }
+            }
+        }
+
+        val application = RuntimeEnvironment.getApplication()
+        val shelf = compose.onNodeWithContentDescription(application.getString(R.string.dimensional_bookshelf))
+        val grid = compose.onNodeWithContentDescription(application.getString(R.string.bookshelf_header_diagonal))
+        shelf.assertIsDisplayed()
+        grid.assertDoesNotExist()
+        compose.runOnIdle { style = BookshelfHeaderStyle.Diagonal }
+        shelf.assertDoesNotExist()
+        grid.assertIsDisplayed()
+
+        val secondCover = compose.onNodeWithContentDescription("Volume 2")
+        val thirdCover = compose.onNodeWithContentDescription("Volume 3")
+        val fourthCover = compose.onNodeWithContentDescription("Volume 4")
+        val secondPosition = secondCover.fetchSemanticsNode().positionInRoot
+        val thirdPosition = thirdCover.fetchSemanticsNode().positionInRoot
+        val fourthPosition = fourthCover.fetchSemanticsNode().positionInRoot
+        assertTrue(secondPosition.x < thirdPosition.x && thirdPosition.x < fourthPosition.x)
+        assertTrue(secondPosition.y - thirdPosition.y > 36f)
+        assertTrue(fourthPosition.y - thirdPosition.y > 36f)
+        secondCover.performTouchInput { click(center) }
+        thirdCover.performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.runOnIdle {
+            assertEquals(HomeIntent.RecentHistoryBookClick("book:2"), opened)
+            assertEquals(books[2], previewed)
+        }
+
+        grid.performTouchInput {
+            swipe(
+                start = Offset(width * .62f, height * .75f),
+                end = Offset(width * .52f, height * .20f),
+                durationMillis = 550,
+            )
+        }
+        val middleCover = compose.onNodeWithContentDescription("Volume 10").assertIsDisplayed()
+        val before = middleCover.fetchSemanticsNode().positionInRoot
+        grid.performTouchInput {
+            swipeDown(startY = height * .35f, endY = height * .60f, durationMillis = 500)
+        }
+        val after = middleCover.fetchSemanticsNode().positionInRoot
+        assertTrue("The cover should follow a downward swipe", after.y - before.y > 48f)
+        assertTrue("The tilted grid should move slightly sideways as well", after.x - before.x > 5f)
+        compose.runOnIdle { viewportWidth = 700.dp }
+        assertEquals(700f, grid.fetchSemanticsNode().boundsInRoot.width, 1f)
+        compose.runOnIdle { style = BookshelfHeaderStyle.Hidden }
+        grid.assertDoesNotExist()
+        shelf.assertDoesNotExist()
+    }
+
+    @Test
+    fun diagonalHeaderLoopsInBothDirectionsAndLeavesThePageScrollableBelow() {
+        val books = (1..5).map { index ->
+            HomeRecentBookUi("book:$index", "Volume $index", "", null, null, null, null)
+        }.toImmutableList()
+        val pageScroll = ScrollState(0)
+        val inputModeManager = object : InputModeManager {
+            override var inputMode by mutableStateOf(InputMode.Touch)
+                private set
+
+            override fun requestInputMode(inputMode: InputMode): Boolean {
+                this.inputMode = inputMode
+                return true
+            }
+        }
+        var parentScrollEvents = 0
+        var parentFlings = 0
+        val topBarScroll = object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y != 0f) parentScrollEvents++
+                return Offset(0f, available.y / 2)
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (available.y != 0f) parentFlings++
+                return Velocity.Zero
+            }
+        }
+        var pageHeight by mutableStateOf(420.dp)
+        var fadeBackground by mutableStateOf(Color.Magenta)
+        compose.setContent {
+            AppTheme(AppUiConfiguration()) {
+                CompositionLocalProvider(
+                    LocalScaffoldBackgroundColor provides fadeBackground,
+                    LocalInputModeManager provides inputModeManager,
+                ) {
+                    Column(
+                        Modifier.size(400.dp, pageHeight)
+                            .background(Color.Magenta)
+                            .nestedScroll(topBarScroll)
+                            .verticalScroll(pageScroll),
+                    ) {
+                        HomeDashboardContent(
+                            state = HomeUiState(
+                                headerStyle = BookshelfHeaderStyle.Diagonal,
+                                headerBooks = books,
+                                visibleSections = persistentSetOf(),
+                            ),
+                            onIntent = {},
+                            onNavigateToReadRecord = {},
+                            onNavigateToReadRecordOverview = {},
+                            onBookDetails = {},
+                            diagonalHeaderHeight = diagonalBookshelfHeaderHeight(pageHeight),
+                        )
+                        Spacer(Modifier.fillMaxWidth().height(600.dp).testTag("standard_content"))
+                    }
+                }
+            }
+        }
+
+        val application = RuntimeEnvironment.getApplication()
+        val label = application.getString(R.string.bookshelf_header_diagonal)
+        val grid = compose.onNodeWithContentDescription(label)
+        val scrollable = compose.onNode(
+            hasAnyAncestor(hasContentDescription(label)) and
+                SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex),
+        )
+        fun scrollPosition(): Float =
+            scrollable.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        assertEquals(357f, grid.fetchSemanticsNode().boundsInRoot.height, 1f)
+        fun assertTopAndBottomFade() {
+            val pixels = grid.captureToImage().toPixelMap()
+            fun distanceFromBackground(y: Int): Double =
+                (60 until pixels.width - 60 step 5).map { x ->
+                    val color = pixels[x, y]
+                    abs(1f - color.red) + color.green + abs(1f - color.blue)
+                }.average()
+
+            fun assertFade(before: Int, inside: Int, edge: Int) {
+                val beforeFade = distanceFromBackground(before)
+                val insideFade = distanceFromBackground(inside)
+                val atEdge = distanceFromBackground(edge)
+                assertTrue("The covers should fade into the page", beforeFade > insideFade && insideFade > atEdge)
+                assertTrue("The page background should show at the edge", atEdge < beforeFade * .15)
+            }
+            assertFade(before = 74, inside = 30, edge = 2)
+            assertFade(before = pixels.height - 74, inside = pixels.height - 30, edge = pixels.height - 2)
+        }
+        assertTopAndBottomFade()
+        compose.runOnIdle { fadeBackground = Color.Unspecified }
+        assertTopAndBottomFade()
+
+        val initialPageOffset = compose.runOnIdle {
+            pageScroll.dispatchRawDelta(24f)
+            pageScroll.value
+        }
+        val initialPosition = scrollPosition()
+        grid.performTouchInput { swipeDown(durationMillis = 500) }
+        compose.runOnIdle {
+            assertEquals("A cover drag must not reach the top bar", 0, parentScrollEvents)
+            assertEquals(initialPageOffset, pageScroll.value)
+        }
+        assertTrue(scrollPosition() < initialPosition)
+        repeat(3) { grid.performTouchInput { swipeUp(durationMillis = 220) } }
+        grid.performTouchInput {
+            swipe(
+                start = Offset(width * .52f, height * .80f),
+                end = Offset(width * .82f, height * .20f),
+                durationMillis = 260,
+            )
+        }
+        assertTrue(scrollPosition() > initialPosition)
+        compose.runOnIdle {
+            assertEquals(0, parentScrollEvents)
+            assertEquals("Fling velocity must stay with the covers", 0, parentFlings)
+            assertEquals(initialPageOffset, pageScroll.value)
+            pageScroll.dispatchRawDelta(-initialPageOffset.toFloat())
+            pageHeight = 600.dp
+        }
+        assertEquals(510f, grid.fetchSemanticsNode().boundsInRoot.height, 1f)
+
+        // Jump close to the virtual start and verify the idle position wraps back near the middle.
+        scrollable.performSemanticsAction(SemanticsActions.ScrollToIndex) { it(4) }
+        assertTrue(scrollPosition() >= initialPosition)
+        val positionBeforeScrollAction = scrollPosition()
+        scrollable.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 140f) }
+        assertTrue(scrollPosition() > positionBeforeScrollAction)
+        compose.runOnIdle { assertEquals("Accessibility scroll reached the page", 0, parentScrollEvents) }
+        val positionBeforeWheel = scrollPosition()
+        grid.performMouseInput {
+            moveTo(center)
+            scroll(1f)
+        }
+        assertTrue(scrollPosition() > positionBeforeWheel)
+        compose.runOnIdle { assertEquals("Mouse wheel reached the page", 0, parentScrollEvents) }
+        compose.runOnIdle { inputModeManager.requestInputMode(InputMode.Keyboard) }
+        val frame = grid.fetchSemanticsNode().boundsInRoot
+        val focusableCover = compose.onAllNodes(
+            hasAnyAncestor(hasContentDescription(label)) and hasClickAction() and
+                SemanticsMatcher("cover inside the header") { node ->
+                    node.boundsInRoot.top > frame.top && node.boundsInRoot.bottom < frame.bottom
+                },
+        ).onFirst()
+        focusableCover.performSemanticsAction(SemanticsActions.RequestFocus) { assertTrue(it()) }
+        val eventsBeforePageKey = compose.runOnIdle { parentScrollEvents }
+        val positionBeforePageKey = scrollPosition()
+        focusableCover.performKeyInput { pressKey(Key.PageDown) }
+        assertTrue(scrollPosition() > positionBeforePageKey)
+        compose.runOnIdle {
+            assertEquals(eventsBeforePageKey, parentScrollEvents)
+            assertEquals(0, pageScroll.value)
+        }
+
+        compose.onNodeWithTag("standard_content").performTouchInput { swipeUp(durationMillis = 500) }
+        compose.runOnIdle {
+            assertTrue(pageScroll.value > 0)
+            assertTrue(parentScrollEvents > eventsBeforePageKey)
+        }
+    }
+
+    @Test
     fun eachSpineDotUsesItsBookCoverColor() {
         val red = "cover-fixture://red"
         val green = "cover-fixture://green"
@@ -119,13 +388,14 @@ class HomeDimensionalBookshelfTest {
                     Box(Modifier.width(400.dp)) {
                         HomeDashboardContent(
                             state = HomeUiState(
-                                visibleSections = persistentSetOf(HomeDashboardSection.DimensionalBookshelf),
-                                dimensionalShelfBooks = books,
+                                headerStyle = BookshelfHeaderStyle.Dimensional,
+                                headerBooks = books,
                             ),
                             onIntent = {},
                             onNavigateToReadRecord = {},
                             onNavigateToReadRecordOverview = {},
                             onBookDetails = {},
+                            diagonalHeaderHeight = 0.dp,
                         )
                     }
                 }
@@ -224,8 +494,8 @@ class HomeDimensionalBookshelfTest {
         ).toImmutableList()
         var state by mutableStateOf(
             HomeUiState(
-                visibleSections = persistentSetOf(HomeDashboardSection.DimensionalBookshelf),
-                dimensionalShelfBooks = books,
+                headerStyle = BookshelfHeaderStyle.Dimensional,
+                headerBooks = books,
             ),
         )
 
@@ -238,6 +508,7 @@ class HomeDimensionalBookshelfTest {
                         onNavigateToReadRecord = {},
                         onNavigateToReadRecordOverview = {},
                         onBookDetails = {},
+                        diagonalHeaderHeight = 0.dp,
                     )
                 }
             }
@@ -260,13 +531,13 @@ class HomeDimensionalBookshelfTest {
         }
         compose.onNodeWithContentDescription(books.last().name).assertIsSelected()
         compose.onNodeWithText("Author").assertDoesNotExist()
-        compose.runOnIdle { state = state.copy(dimensionalShelfBooks = books.takeLast(1).toImmutableList()) }
+        compose.runOnIdle { state = state.copy(headerBooks = books.takeLast(1).toImmutableList()) }
         assertEquals(height, shelf.fetchSemanticsNode().boundsInRoot.height, 0f)
         next.assertDoesNotExist()
     }
 
     @Test
-    fun shelfFollowsSectionVisibilityAndUsesDashboardBookActions() {
+    fun shelfFollowsHeaderStyleAndUsesDashboardBookActions() {
         var state by mutableStateOf(HomeUiState(visibleSections = persistentSetOf()))
         var viewportWidth by mutableStateOf(400.dp)
         var opened: HomeIntent? = null
@@ -292,6 +563,7 @@ class HomeDimensionalBookshelfTest {
                         onNavigateToReadRecord = {},
                         onNavigateToReadRecordOverview = {},
                         onBookDetails = { details = it },
+                        diagonalHeaderHeight = 0.dp,
                     )
                 }
             }
@@ -303,10 +575,10 @@ class HomeDimensionalBookshelfTest {
         val shelf = compose.onNodeWithContentDescription(shelfLabel)
         shelf.assertDoesNotExist()
         compose.runOnIdle {
-            state = state.copy(visibleSections = persistentSetOf(HomeDashboardSection.DimensionalBookshelf))
+            state = state.copy(headerStyle = BookshelfHeaderStyle.Dimensional)
         }
         shelf.assertDoesNotExist()
-        compose.runOnIdle { state = state.copy(dimensionalShelfBooks = books) }
+        compose.runOnIdle { state = state.copy(headerBooks = books) }
         val firstBook = compose.onNodeWithContentDescription("Volume 1")
         val secondBook = compose.onNodeWithContentDescription("Volume 2")
         val thirdBook = compose.onNodeWithContentDescription(books[2].name)
@@ -427,15 +699,15 @@ class HomeDimensionalBookshelfTest {
             swipeRight(startX = centerX - 48f, endX = centerX + 48f, durationMillis = 1300)
         }
         lastBook.assertIsSelected()
-        compose.runOnIdle { state = state.copy(dimensionalShelfBooks = books.takeLast(2).toImmutableList()) }
+        compose.runOnIdle { state = state.copy(headerBooks = books.takeLast(2).toImmutableList()) }
         lastBook.assertIsSelected()
         compose.onNodeWithContentDescription(next).performClick()
         compose.onNodeWithContentDescription("Volume 17").assertIsSelected()
         compose.onNodeWithContentDescription(previous).performClick()
         lastBook.assertIsSelected()
-        compose.runOnIdle { state = state.copy(dimensionalShelfBooks = books.takeLast(1).toImmutableList()) }
+        compose.runOnIdle { state = state.copy(headerBooks = books.takeLast(1).toImmutableList()) }
         assertEquals(expandedShelf.center.x, lastBook.fetchSemanticsNode().boundsInRoot.center.x, 1f)
-        compose.runOnIdle { state = state.copy(visibleSections = persistentSetOf()) }
+        compose.runOnIdle { state = state.copy(headerStyle = BookshelfHeaderStyle.Hidden) }
         shelf.assertDoesNotExist()
     }
 }

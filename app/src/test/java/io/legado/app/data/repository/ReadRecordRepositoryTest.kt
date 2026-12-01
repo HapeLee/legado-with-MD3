@@ -9,6 +9,7 @@ import io.legado.app.data.entities.BookGroup
 import io.legado.app.data.entities.readRecord.ReadRecord
 import io.legado.app.data.entities.readRecord.ReadRecordDetail
 import io.legado.app.data.entities.readRecord.ReadRecordSession
+import io.legado.app.data.local.preferences.LocalPreferencesKeys
 import io.legado.app.domain.model.HomeDashboardSection
 import io.legado.app.help.config.AppConfigStore
 import kotlinx.coroutines.flow.first
@@ -68,15 +69,21 @@ class ReadRecordRepositoryTest {
     }
 
     @Test
-    fun `the 3D bookshelf can be saved alongside existing dashboard sections`() = runBlocking {
-        val dashboard = HomeDashboardRepository(database.readRecordDao, SettingsRepository())
+    fun `legacy bookshelf section does not change the other dashboard selections`() = runBlocking {
+        val settings = SettingsRepository()
+        val dashboard = HomeDashboardRepository(database.readRecordDao, settings)
         val existing = setOf(HomeDashboardSection.RecentBook, HomeDashboardSection.RecentBooks)
         dashboard.updateVisibleSections(existing)
         assertEquals(existing, dashboard.observeVisibleSections().first())
 
-        val enabled = existing + HomeDashboardSection.DimensionalBookshelf
-        dashboard.updateVisibleSections(enabled)
-        assertEquals(enabled, dashboard.observeVisibleSections().first())
+        settings.updatePreference(
+            LocalPreferencesKeys.HOME_DASHBOARD_SECTIONS,
+            "recent_book,recent_books,dimensional_bookshelf",
+        )
+        assertEquals(existing, dashboard.observeVisibleSections().first())
+
+        settings.updatePreference(LocalPreferencesKeys.HOME_DASHBOARD_SECTIONS, "dimensional_bookshelf")
+        assertEquals(emptySet<HomeDashboardSection>(), dashboard.observeVisibleSections().first())
     }
 
     @Test

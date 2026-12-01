@@ -45,7 +45,7 @@ data class BookshelfSettings(
     val bookshelfTitleCenter: Boolean = true,
     val bookshelfTitleMaxLines: Int = 2,
     val bookshelfCoverShadow: Boolean = false,
-    val bookshelfDimensionalShelf: Boolean = false,
+    val headerStyle: BookshelfHeaderStyle = BookshelfHeaderStyle.Hidden,
     val bookshelfCardColor: Int = 0,
     val bookshelfCardColorDark: Int = 0,
     val bookshelfGroupListStyle: Int = 0,
@@ -70,4 +70,10 @@ data class BookshelfSettings(
     /** 沉浸网格是否真正生效：样式为紧凑(1)/仅封面(2)时才贴边排布。 */
     val gridImmersiveActive: Boolean
         get() = bookshelfGridImmersive && bookshelfGridLayout != 0
+}
+
+enum class BookshelfHeaderStyle(val storageValue: String) {
+    Hidden("hidden"),
+    Dimensional("dimensional"),
+    Diagonal("diagonal"),
 }
