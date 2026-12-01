@@ -69,7 +69,7 @@ data class HighlightRule(
      * 深色模式（夜间）颜色：为 null 表示跟随同名的浅色那一栏。
      *
      * 阅读背景本来就是白天/夜间/墨水屏三套（`bgStr` / `bgStrNight` / `bgStrEInk`），
-     * 高亮规则按同一口径给深浅两套颜色：白天与夜间各自取一套，墨水屏是白底、用浅色那一套。
+     * 高亮规则按当前阅读配色选深浅两套颜色：夜间配色取深色，白天和电纸书配色取浅色。
      * 解析口径统一在 [colorsFor] 里，各渲染点不要再各写一遍 `?: textColor`。
      */
     var textColorNight: Int? = null,
@@ -85,7 +85,7 @@ data class HighlightRule(
      * 一条规则在**指定阅读模式**下真正生效的四栏颜色。
      *
      * 深色那一栏为空就跟随浅色：老规则没有夜间色，读回来的颜色与加这个能力之前逐字节一致。
-     * 墨水屏走浅色那一套（白底），不要按系统深浅色误判成夜间。
+     * 调用方按当前阅读配色传入是否使用夜间色。
      */
     fun colorsFor(isNightTheme: Boolean): HighlightRuleColors {
         if (!isNightTheme) {

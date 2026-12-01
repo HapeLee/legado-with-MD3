@@ -54,7 +54,7 @@
 以下位置不直接读取 `LocalAppUiConfiguration`，均已统一收敛至 `AppConfig.isEInkMode` 或对齐运行时有效 E-Ink 状态：
 
 - `help/config/AppConfig.kt`：`isEInkMode` = `shell.eInkGlobalMode || theme.appTheme == "4"`（单一真相源）
-- `help/config/ReadStyleResolver.kt`：`isEInkModeCompat` 委托 `AppConfig.isEInkMode`（驱动阅读页正文自动切换 `ReadStyleMode.EInk` 白底黑字并保留原日/夜背景）
+- `help/config/ReadStyleResolver.kt`：电纸书模式下，亮色使用电纸书正文配色（默认白底黑字），暗色使用现有夜间正文配色。翻页仍读取电纸书专用设置。
 - `ui/config/readConfig/ReadConfig.kt`：`isEInkMode` 委托 `AppConfig.isEInkMode`
 - `utils/AnimationExtensions.kt`：`loadAnimation()` 委托 `AppConfig.isEInkMode`（开启时动画时长置 0）
 - `base/BasePrefDialogFragment.kt`、`lib/prefs/ListPreferenceDialog.kt`、`lib/prefs/MultiSelectListPreferenceDialog.kt`、`lib/prefs/EditTextPreferenceDialog.kt`：旧版偏好弹窗描边统一委托 `AppConfig.isEInkMode`

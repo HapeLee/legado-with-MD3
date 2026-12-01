@@ -129,8 +129,7 @@ object LegacyReaderChapterPaginator {
         paginationStyle: ReaderAndroidPaginationStyle,
         highlightRules: List<HighlightRule>,
         /**
-         * 高亮规则用白天还是夜间那套颜色。口径与阅读背景一致（见 [ReadStyleResolver]）：
-         * 墨水屏是白底，走白天那套。
+         * 高亮规则的深浅颜色与 [ReadStyleResolver] 选出的阅读背景配色一致。
          */
         isNightTheme: Boolean = ReadStyleResolver.currentMode() ==
             ReadStyleResolver.ReadStyleMode.Night,

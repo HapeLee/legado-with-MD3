@@ -956,19 +956,10 @@ object ReadBookConfig {
             )
         }
 
-        fun withCurPageAnim(@PageAnim.Anim anim: Int): Config = currentModeValue(
-            eInk = { copy(pageAnimEInk = anim) },
-            night = { copy(pageAnim = anim) },
-            day = { copy(pageAnim = anim) }
-        )
+        fun withCurPageAnim(@PageAnim.Anim anim: Int): Config =
+            if (ReadStyleResolver.isEInkMode) copy(pageAnimEInk = anim) else copy(pageAnim = anim)
 
-        fun curPageAnim(): Int {
-            return currentModeValue(
-                eInk = { pageAnimEInk },
-                night = { pageAnim },
-                day = { pageAnim }
-            )
-        }
+        fun curPageAnim(): Int = if (ReadStyleResolver.isEInkMode) pageAnimEInk else pageAnim
 
         /** 翻页速度挡位不随日夜/墨水屏分叉，直接写单一字段。 */
         fun withPageAnimSpeed(speed: Int): Config = copy(pageAnimSpeed = speed)

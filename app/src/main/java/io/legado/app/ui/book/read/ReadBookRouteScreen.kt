@@ -82,6 +82,8 @@ import io.legado.app.feature.reader.core.transition.ReaderPageTurnSpeed
 import io.legado.app.feature.reader.core.transition.ReaderTransitionMode
 import io.legado.app.feature.reader.platform.ReaderPerfTrace
 import io.legado.app.help.IntentHelp
+import io.legado.app.help.config.ReadStyleResolver.ReadStyleMode
+import io.legado.app.help.config.resolveReadStyleMode
 import io.legado.app.model.ReadBook
 import io.legado.app.model.SourceCallBack
 import io.legado.app.model.translation.TranslationChapterStatus
@@ -604,15 +606,16 @@ fun ReadBookRouteScreen(
         }
     }
 
-    val backgroundType = when {
-        isEInkMode -> state.styleConfig.bgTypeEInk
-        isDarkTheme -> state.styleConfig.bgTypeNight
-        else -> state.styleConfig.bgType
+    val readStyleMode = resolveReadStyleMode(isEInkMode = isEInkMode, isNightTheme = isDarkTheme)
+    val backgroundType = when (readStyleMode) {
+        ReadStyleMode.Day -> state.styleConfig.bgType
+        ReadStyleMode.Night -> state.styleConfig.bgTypeNight
+        ReadStyleMode.EInk -> state.styleConfig.bgTypeEInk
     }
-    val backgroundValue = when {
-        isEInkMode -> state.styleConfig.bgStrEInk
-        isDarkTheme -> state.styleConfig.bgStrNight
-        else -> state.styleConfig.bgStr
+    val backgroundValue = when (readStyleMode) {
+        ReadStyleMode.Day -> state.styleConfig.bgStr
+        ReadStyleMode.Night -> state.styleConfig.bgStrNight
+        ReadStyleMode.EInk -> state.styleConfig.bgStrEInk
     }
     val usesImageBackground = backgroundType != 0
     // Only image backgrounds need a neutral placeholder independent of asynchronous color extraction.
@@ -620,7 +623,7 @@ fun ReadBookRouteScreen(
         LegadoTheme.colorScheme.surface
     } else {
         runCatching { Color(android.graphics.Color.parseColor(backgroundValue)) }
-            .getOrDefault(if (isDarkTheme && !isEInkMode) Color.Black else Color.White)
+            .getOrDefault(if (readStyleMode == ReadStyleMode.Night) Color.Black else Color.White)
     }
     val readerSurfaceColor = if (usesImageBackground) {
         readerBackground.meanColorArgb.takeIf { it != 0 }?.let(::Color) ?: readerPlaceholderColor
