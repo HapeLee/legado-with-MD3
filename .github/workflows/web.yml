@@ -1,21 +1,17 @@
 name: Build Web
 
+# 只负责「前端能不能构建」的校验。
+# main 分支打包时由 Auto Build 现场构建前端并覆盖 app/src/main/assets/web/vue
+# （见 auto-release.yml 的 Build Web / Sync web build into app assets 步骤），
+# 这里不再回写产物：main 的规则集要求必须走 PR，GITHUB_TOKEN 推送会被 GH013 拒绝。
 on:
-  push:
-    branches:
-      # 本仓库默认分支是 main；原写 master 导致下面的「自动提交产物」步骤从未触发过。
-      - main
-    paths:
-      - '**/modules/web/**'
   pull_request:
     paths:
       - '**/modules/web/**'
   workflow_dispatch:
 
-# git-auto-commit-action 要往 main 提交 app/src/main/assets/web/vue/**，需要写权限；
-# 缺这段时 GITHUB_TOKEN 默认只读，push changes 会 403（与 auto-release.yml 的写法一致）。
 permissions:
-  contents: write
+  contents: read
 
 
 jobs:
@@ -52,18 +48,8 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pnpm-store-
 
-      - name: Build and move files
+      - name: Build
         working-directory: modules/web
         run: |
           pnpm i
           pnpm build
-          version="v$(date -d "8 hour" -u +3.%y.%m%d%H)"
-          echo "APP_VER=$version" >> $GITHUB_ENV
-
-      - name: push changes
-        if: ${{ github.event_name != 'pull_request' }}
-        uses: stefanzweifel/git-auto-commit-action@v6.0.1
-        with:
-          commit_message: Bump web ${{ env.APP_VER}}
-          file_pattern: app/src/main/assets/web/vue/
-
