@@ -13,9 +13,12 @@ on:
   pull_request:
     paths-ignore:
       - '**/modules/web/**'
+  # Build Web 用 GITHUB_TOKEN 把产物提交回 app/src/main/assets/web/vue/，
+  # 这类推送不会触发 push 工作流，只能靠 workflow_run 接住。
+  # 分支必须写 main：默认分支是 main，写 master 时这里永远不会命中。
   workflow_run:
     workflows: [Build Web]
-    branches: [master]
+    branches: [main]
     types:
       - completed
   workflow_dispatch:
@@ -38,7 +41,10 @@ jobs:
 
   prepare:
     runs-on: ubuntu-latest
-    if: ${{ !startsWith(github.event.head_commit.message, 'Merge pull request') }}
+    # workflow_run 在 Build Web 失败/取消时也会触发；那种情况下产物没有更新，直接跳过整个构建。
+    if: >-
+      ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+      && !startsWith(github.event.head_commit.message, 'Merge pull request') }}
     outputs:
       versionL: ${{ steps.set-ver.outputs.full_version_name }}
       version: ${{ steps.set-ver.outputs.current_version }}
