@@ -502,12 +502,41 @@ class ContentProcessorSemanticIntegrationTest {
         assertNull(repository.getLastSession(book.bookUrl))
     }
 
+    @Test fun internalLinkReturnRestoresLivePositionAndPreservesTheChapterJumpAnchor() {
+        fixture.database.bookChapterDao.insert(
+            BookChapter(bookUrl = book.bookUrl, index = 1, title = "Notes", url = "notes.xhtml"),
+        )
+        book.durChapterIndex = 1
+        ReadBook.resetData(book)
+
+        ReadBook.saveReadingAnchorBeforeChapterJump(0)
+        ReadBook.openChapter(0)
+        ReadBook.updateReadingPosition(20, publish = false)
+        ReadBook.openChapter(1, fromInternalLink = true)
+
+        assertTrue(ReadBook.hasReadingAnchor())
+        ReadBook.restoreLastBookProgress(fromCapsule = true)
+        assertEquals(0, ReadBook.durChapterIndex)
+        assertEquals(20, ReadBook.durChapterPos)
+        assertFalse(ReadBook.hasReadingAnchor())
+
+        ReadBook.saveReadingAnchorBeforeChapterJump(0, 3)
+        ReadBook.openChapter(0, 3)
+        assertTrue(ReadBook.hasReadingAnchor())
+        ReadBook.restoreLastBookProgress(fromCapsule = true)
+        assertEquals(1, ReadBook.durChapterIndex)
+        assertEquals(0, ReadBook.durChapterPos)
+    }
+
     private class Host : ReadBookmarkNavigateDelegate.Host {
         private var pending: PendingBookmarkTarget? = null
         override val pendingTarget: PendingBookmarkTarget? get() = pending
         var jumped: Pair<Int, Int>? = null
         val done = CompletableDeferred<Unit>()
-        override fun jumpToChapter(chapterIndex: Int, chapterPos: Int) { jumped = chapterIndex to chapterPos; done.complete(Unit) }
+        override fun jumpToChapter(chapterIndex: Int, chapterPos: Int, fromInternalLink: Boolean) {
+            jumped = chapterIndex to chapterPos
+            done.complete(Unit)
+        }
         override fun setPendingTarget(pending: PendingBookmarkTarget?) { this.pending = pending; done.complete(Unit) }
     }
     private fun delegate(host: Host, labels: Map<Int, String> = emptyMap()): ReadBookmarkNavigateDelegate {

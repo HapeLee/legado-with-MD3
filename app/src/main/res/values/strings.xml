@@ -2806,7 +2806,7 @@
     <string name="auto_switch_theme_reminder_title">Theme Mode Switch Reminder</string>
     <string name="auto_switch_theme_reminder_desc">Remind to switch light/dark mode based on ambient light</string>
     <string name="reading_anchor">Reading anchor</string>
-    <string name="reading_anchor_summary">Show a floating button to return to the original reading position after jumping chapters twice or more</string>
+    <string name="reading_anchor_summary">Show a return button after two or more chapter jumps or after opening a link within the book</string>
     <string name="read_aloud_detach_reminder">Read-aloud detach reminder</string>
     <string name="read_aloud_detach_reminder_summary">When enabled, shows a button to return to the speaking position after the page leaves it; when disabled, read-aloud follows manual page turns</string>
     <string name="switch_to_dark_mode_tip">Ambient light is low. Switch to dark mode?</string>

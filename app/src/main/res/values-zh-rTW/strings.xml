@@ -2582,7 +2582,7 @@
     <string name="auto_switch_theme_reminder_title">主題模式切換提醒</string>
     <string name="auto_switch_theme_reminder_desc">根據環境光提醒切換淺色/深色模式</string>
     <string name="reading_anchor">閱讀錨點</string>
-    <string name="reading_anchor_summary">跳轉章節兩次或以上後，顯示返回原閱讀位置的懸浮按鈕</string>
+    <string name="reading_anchor_summary">跳轉章節兩次以上，或開啟書內連結後，顯示返回原閱讀位置的浮動按鈕</string>
     <string name="read_aloud_detach_reminder">朗讀脫離提示</string>
     <string name="read_aloud_detach_reminder_summary">開啟時朗讀位置離開目前頁面會顯示「回到朗讀位置」懸浮按鈕；關閉時手動翻頁後朗讀跟隨新頁面</string>
     <string name="switch_to_dark_mode_tip">目前環境光較暗，是否切換至深色模式？</string>

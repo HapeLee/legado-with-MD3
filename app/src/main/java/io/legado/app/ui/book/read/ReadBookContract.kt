@@ -650,8 +650,8 @@ sealed interface ReadBookIntent {
     data class SetShowingSearchResult(val value: Boolean) : ReadBookIntent
     data class NavigateSearchResultByOffset(val offset: Int) : ReadBookIntent
     data class NavigateToSearchResult(val result: SearchResult, val index: Int) : ReadBookIntent
-    data object RestoreLastBookProgress : ReadBookIntent
-    data object KeepCurrentBookProgress : ReadBookIntent
+    data class RestoreLastBookProgress(val fromCapsule: Boolean = false) : ReadBookIntent
+    data class KeepCurrentBookProgress(val fromCapsule: Boolean = false) : ReadBookIntent
 
     // Read aloud
     data object ToggleReadAloud : ReadBookIntent
@@ -686,7 +686,11 @@ sealed interface ReadBookIntent {
     data class AddSourceAsNewBook(val book: Book, val toc: List<BookChapter>) : ReadBookIntent
 
     // Activity result intents
-    data class OpenChapterResult(val index: Int, val chapterPos: Int) : ReadBookIntent
+    data class OpenChapterResult(
+        val index: Int,
+        val chapterPos: Int,
+        val fromInternalLink: Boolean = false,
+    ) : ReadBookIntent
     data class SourceEditResult(val sourceUrl: String) : ReadBookIntent
     data class SourceEditHandled(val sourceUrl: String) : ReadBookIntent
     data object ReplaceRuleResult : ReadBookIntent

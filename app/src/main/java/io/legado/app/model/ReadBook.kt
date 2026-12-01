@@ -204,6 +204,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     /* 跳转进度前进度记录 */
     var lastBookProgress: BookProgress? = null
     private var readingAnchorJumpCount = 0
+    private var internalLinkReturnProgress: BookProgress? = null
 
     /* web端阅读进度记录 */
     var webBookProgress: BookProgress? = null
@@ -297,6 +298,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
 
     /** 用同一本书的新实例替换当前会话持有的 Book（仅替换引用，不重置章节/进度）。 */
     fun replaceCurrentBook(book: Book) {
+        if (!isCurrentBook(book)) internalLinkReturnProgress = null
         this.book = book
         publishSnapshot()
     }
@@ -312,6 +314,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     /** 清空当前会话持有的 Book（仅置空引用，不动章节/进度状态）。 */
     fun clearCurrentBook() {
         book = null
+        internalLinkReturnProgress = null
         publishSnapshot()
     }
 
@@ -353,6 +356,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         upWebBook(book)
         lastBookProgress = null
         readingAnchorJumpCount = 0
+        internalLinkReturnProgress = null
         webBookProgress = null
         TextFile.clear()
         MarkdownFile.clear()
@@ -783,22 +787,35 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     }
 
     fun saveReadingAnchorBeforeChapterJump(targetChapterIndex: Int, targetChapterPos: Int = 0) {
-        if (!ReadBookConfig.readingAnchorEnabled) return
         if (targetChapterIndex == durChapterIndex && targetChapterPos == durChapterPos) return
+        internalLinkReturnProgress = null
+        if (!ReadBookConfig.readingAnchorEnabled) return
         saveCurrentBookProgress()
         if (lastBookProgress != null) readingAnchorJumpCount++
     }
 
     fun hasReadingAnchor(): Boolean =
-        ReadBookConfig.readingAnchorEnabled && lastBookProgress != null && readingAnchorJumpCount >= 2
+        ReadBookConfig.readingAnchorEnabled && (internalLinkReturnProgress != null ||
+                (lastBookProgress != null && readingAnchorJumpCount >= 2))
 
-    fun discardReadingAnchor() {
+    fun discardReadingAnchor(fromCapsule: Boolean = false) {
+        if (fromCapsule && internalLinkReturnProgress != null) {
+            internalLinkReturnProgress = null
+            return
+        }
         lastBookProgress = null
         readingAnchorJumpCount = 0
     }
 
     //恢复跳转前进度
-    fun restoreLastBookProgress() {
+    fun restoreLastBookProgress(fromCapsule: Boolean = false) {
+        if (fromCapsule) {
+            internalLinkReturnProgress?.let { progress ->
+                internalLinkReturnProgress = null
+                setProgress(progress)
+                return
+            }
+        }
         lastBookProgress?.let {
             setProgress(it)
             discardReadingAnchor()
@@ -1285,14 +1302,22 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         durChapterPos: Int = 0,
         upContent: Boolean = true,
         preserveReadAloudPosition: Boolean = false,
+        fromInternalLink: Boolean = false,
         success: (() -> Unit)? = null
     ) {
+        if (fromInternalLink && index == durChapterIndex && durChapterPos == ReadBook.durChapterPos) return
         prepareManualNavigation()
         // 实时读取章节数而不是依赖缓存 chapterSize：更新目录后 chapterSize 若未同步，
         // 新增章节的 index 会超出旧值而被下方守卫静默吞掉，表现为「点击新章节无法跳转」。
         val chapterCount = book?.bookUrl?.let { appDb.bookChapterDao.getChapterCount(it) }
             ?: chapterSize
-        if (index < chapterCount) {
+        if (index in 0 until chapterCount) {
+            if (fromInternalLink && ReadBookConfig.readingAnchorEnabled) {
+                // Book 的进度异步写入，以点击链接时阅读器的实时位置为准。
+                internalLinkReturnProgress = book?.let {
+                    BookProgress(it).copy(durChapterIndex = durChapterIndex, durChapterPos = ReadBook.durChapterPos)
+                }
+            }
             clearTextChapter()
             if (upContent) renderCallBack?.upContent()
             durChapterIndex = index
@@ -2106,6 +2131,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             // 已更新而阅读页仍显示旧章节标题和序号。
             val currentChapterStart = readerChapterInputWindow.current?.chapter?.start
             book = newBook
+            internalLinkReturnProgress = null
             chapterSize = newBook.totalChapterNum
             simulatedChapterSize = newBook.simulatedTotalChapterNum()
             if (newBook.isLocalTxt && currentChapterStart != null) {

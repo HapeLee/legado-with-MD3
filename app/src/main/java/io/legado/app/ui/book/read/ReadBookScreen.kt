@@ -225,13 +225,13 @@ fun ReadBookScreen(
     )
     AppAlertDialog(
         show = restoreLastProgressDialog != null,
-        onDismissRequest = { onIntent(ReadBookIntent.KeepCurrentBookProgress) },
+        onDismissRequest = { onIntent(ReadBookIntent.KeepCurrentBookProgress()) },
         title = stringResource(R.string.draw),
         text = stringResource(R.string.restore_last_book_process),
         confirmText = stringResource(R.string.ok),
-        onConfirm = { onIntent(ReadBookIntent.RestoreLastBookProgress) },
+        onConfirm = { onIntent(ReadBookIntent.RestoreLastBookProgress()) },
         dismissText = stringResource(R.string.cancel),
-        onDismiss = { onIntent(ReadBookIntent.KeepCurrentBookProgress) },
+        onDismiss = { onIntent(ReadBookIntent.KeepCurrentBookProgress()) },
     )
     AppAlertDialog(
         show = skipDialog != null,
