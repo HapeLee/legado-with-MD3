@@ -88,6 +88,19 @@ class BookRepository(
         }
     }
 
+    /** 元数据保存与阅读进度写入可能并发，保留同一副本在事务内读到的进度。 */
+    suspend fun savePreservingReadingProgress(book: Book) = withContext(Dispatchers.IO) {
+        appDb.runInTransaction {
+            bookDao.getBook(book.bookUrl)?.let { saved ->
+                book.durChapterIndex = saved.durChapterIndex
+                book.durChapterPos = saved.durChapterPos
+                book.durChapterTitle = saved.durChapterTitle
+                book.durChapterTime = saved.durChapterTime
+            }
+            book.save()
+        }
+    }
+
     suspend fun getBook(name: String, author: String): Book? {
         return withContext(Dispatchers.IO) {
             bookDao.getBook(name, author)

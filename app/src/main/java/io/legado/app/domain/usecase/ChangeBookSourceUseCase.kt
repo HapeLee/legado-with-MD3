@@ -117,7 +117,7 @@ class ChangeBookSourceUseCase(
             readRecordRepository.reassignBookReadSessions(oldBook, newBook)
         }
         if (options.migrateChapters) {
-            ReadBook.onChapterListUpdated(newBook)
+            ReadBook.onChapterListUpdated(newBook, oldBookUrl)
         }
         return ChangeBookSourceResult(oldBookUrl, newBook)
     }

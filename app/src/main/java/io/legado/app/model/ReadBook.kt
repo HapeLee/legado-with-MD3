@@ -40,7 +40,6 @@ import io.legado.app.help.book.isLocalModified
 import io.legado.app.help.book.isLocalTxt
 import io.legado.app.help.book.isMarkdown
 import io.legado.app.help.book.isPdf
-import io.legado.app.help.book.isSameNameAuthor
 import io.legado.app.help.book.readSimulating
 import io.legado.app.help.book.simulatedTotalChapterNum
 import io.legado.app.help.book.update
@@ -294,8 +293,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     /** 当前会话是否正指向该 URL 的书。 */
     fun isCurrentBook(bookUrl: String): Boolean = book?.bookUrl == bookUrl
 
-    /** 当前会话是否正指向与 [other] 同名同作者的书。 */
-    fun isCurrentBook(other: Book): Boolean = book?.isSameNameAuthor(other) == true
+    fun isCurrentBook(other: Book): Boolean = isCurrentBook(other.bookUrl)
 
     /** 用同一本书的新实例替换当前会话持有的 Book（仅替换引用，不重置章节/进度）。 */
     fun replaceCurrentBook(book: Book) {
@@ -2099,8 +2097,10 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         }
     }
 
-    fun onChapterListUpdated(newBook: Book) {
-        if (newBook.isSameNameAuthor(book)) {
+    /** [previousBookUrl] 是换源或目录规则改写 URL 前的副本标识。 */
+    fun onChapterListUpdated(newBook: Book, previousBookUrl: String = newBook.bookUrl) {
+        // 目录规则也可能直接修改阅读器已持有的 Book 实例。
+        if (isCurrentBook(previousBookUrl) || book === newBook) {
             // 本地 TXT 改目录规则后，旧目录中的章节序号已经不再能表示同一段正文。
             // 在替换目录前保留当前章节的文件偏移，随后在新目录中重新定位，避免目录
             // 已更新而阅读页仍显示旧章节标题和序号。
