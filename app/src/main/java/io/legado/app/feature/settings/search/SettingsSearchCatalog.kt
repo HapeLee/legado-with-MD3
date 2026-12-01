@@ -48,6 +48,10 @@ object SettingsSearchCatalog {
         // Appearance group indices follow the keyed items in ThemeConfigScreen.
         SettingsSearchItem("theme.compose_engine", SettingsSearchPage.Theme, R.string.compose_engine, groupIndex = 0),
         SettingsSearchItem(
+            "theme.eink_global_mode", SettingsSearchPage.Theme, R.string.eink_global_mode_title,
+            groupIndex = 0, descriptionRes = R.string.eink_global_mode_summary,
+        ),
+        SettingsSearchItem(
             "theme.hyper_os4_components", SettingsSearchPage.Theme, R.string.hyper_os4_components,
             groupIndex = 0, descriptionRes = R.string.hyper_os4_components_summary,
             parentId = "theme.compose_engine",
@@ -249,7 +253,6 @@ object SettingsSearchCatalog {
         SettingsSearchItem("private.firebase_enable_title", SettingsSearchPage.Private, R.string.firebase_enable_title, groupIndex = 2, groupTitleRes = R.string.private_permission_title, descriptionRes = R.string.firebase_enable_summary),
         SettingsSearchItem("lab.lab_enabled_title", SettingsSearchPage.Lab, R.string.lab_enabled_title, groupIndex = 0, descriptionRes = R.string.lab_enabled_summary),
         SettingsSearchItem("lab.lab_page_estimate_diagnostics_title", SettingsSearchPage.Lab, R.string.lab_page_estimate_diagnostics_title, groupIndex = 0, groupTitleRes = R.string.lab_diagnostics),
-        SettingsSearchItem("my.eink_global_mode", SettingsSearchPage.My, R.string.eink_global_mode_title, groupIndex = 0, descriptionRes = R.string.eink_global_mode_summary),
         SettingsSearchItem("summary.ai_custom_prompt", SettingsSearchPage.AiSummary, R.string.ai_custom_prompt, groupIndex = 0, groupTitleRes = R.string.ai_prompt_setting, descriptionRes = R.string.ai_custom_prompt_desc),
         SettingsSearchItem("summary.ai_reset_prompt", SettingsSearchPage.AiSummary, R.string.ai_reset_prompt, groupIndex = 0, groupTitleRes = R.string.ai_prompt_setting, descriptionRes = R.string.ai_prompt_template),
         SettingsSearchItem("summary.ai_temperature", SettingsSearchPage.AiSummary, R.string.ai_temperature, groupIndex = 1, groupTitleRes = R.string.ai_param_setting),

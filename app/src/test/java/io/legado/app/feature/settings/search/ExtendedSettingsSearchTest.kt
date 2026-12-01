@@ -78,6 +78,37 @@ class ExtendedSettingsSearchTest {
     fun `English search covers every category and fixed item`() = checkCatalog()
 
     @Test
+    fun `e-ink mode is reachable and can be toggled in Appearance`() {
+        val app = RuntimeEnvironment.getApplication().also { it.injectAsAppCtx() }
+        val target = requireNotNull(SettingsSearchCatalog.find("theme.eink_global_mode"))
+        assertEquals(SettingsSearchPage.Theme, target.page)
+        assertNull(SettingsSearchCatalog.find("my.eink_global_mode"))
+        var shell by mutableStateOf(AppShellSettings(composeEngine = "material"))
+        compose.setContent {
+            AppTheme(AppUiConfiguration(appShell = shell)) {
+                SettingsSearchTargetScope(target) {
+                    ThemeConfigScreen(
+                        ThemeConfigUiState(appShell = shell),
+                        { intent ->
+                            if (intent is ThemeConfigIntent.SetEInkGlobalMode) {
+                                shell = shell.copy(eInkGlobalMode = intent.enabled)
+                            }
+                        },
+                        {}, {}, {},
+                    )
+                }
+            }
+        }
+        val row = hasAnyAncestor(hasTestTag("setting:theme.eink_global_mode"))
+        val toggle = compose.onNode(
+            hasText(app.getString(R.string.eink_global_mode_title)) and isToggleable() and row,
+        )
+        toggle.assertIsDisplayed().assertIsOff().performClick()
+        toggle.assertIsOn().performClick()
+        toggle.assertIsOff()
+    }
+
+    @Test
     fun `Mochi search omits the separate progressive blur setting`() {
         val app = RuntimeEnvironment.getApplication().also { it.injectAsAppCtx() }
         val vm = SettingsSearchViewModel(SavedStateHandle())

@@ -80,6 +80,7 @@ import io.legado.app.ui.widget.components.card.InfoCard
 import io.legado.app.ui.widget.components.dialog.ColorPickerSheet
 import io.legado.app.ui.widget.components.dialog.TimePickerDialog
 import io.legado.app.ui.widget.components.icon.AppIcon
+import io.legado.app.ui.widget.components.icon.AppIcons
 import io.legado.app.ui.widget.components.modalBottomSheet.SheetAction
 import io.legado.app.ui.widget.components.settingItem.ClickableSettingItem
 import io.legado.app.ui.widget.components.settingItem.DropdownListSettingItem
@@ -226,6 +227,17 @@ fun ThemeConfigScreen(
                             // 必须等它收起并摘掉再提交，否则会在测量期间移除 DecorView 子视图。
                             commitAfterDismiss = true,
                             onValueChange = { onIntent(ThemeConfigIntent.SetComposeEngine(it)) },
+                        )
+                    }
+                    SearchableSetting("theme.eink_global_mode") {
+                        SwitchSettingItem(
+                            title = stringResource(R.string.eink_global_mode_title),
+                            description = stringResource(R.string.eink_global_mode_summary),
+                            checked = appShell.eInkGlobalMode,
+                            imageVector = AppIcons.leadingOrNull(AppIcons.EInkReader),
+                            onCheckedChange = { enabled ->
+                                onIntent(ThemeConfigIntent.SetEInkGlobalMode(enabled))
+                            },
                         )
                     }
                     if (isMiuixEngine) {

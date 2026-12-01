@@ -184,17 +184,6 @@ fun MyScreen(
                     },
                     onNavigate = onNavigate
                 )
-                SearchableSetting("my.eink_global_mode") {
-                    SwitchSettingItem(
-                        title = stringResource(R.string.eink_global_mode_title),
-                        description = stringResource(R.string.eink_global_mode_summary),
-                        imageVector = AppIcons.leadingOrNull(AppIcons.EInkReader),
-                        checked = state.eInkGlobalMode,
-                        onCheckedChange = { enabled ->
-                            onIntent(MyIntent.SetEInkGlobalMode(enabled))
-                        },
-                    )
-                }
             }
 
             SplicedColumnGroup(

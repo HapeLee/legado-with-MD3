@@ -58,6 +58,7 @@ sealed interface ThemeConfigIntent {
     data class SelectTheme(val value: String) : ThemeConfigIntent
     data class SetThemeMode(val value: String) : ThemeConfigIntent
     data class SetComposeEngine(val value: String) : ThemeConfigIntent
+    data class SetEInkGlobalMode(val enabled: Boolean) : ThemeConfigIntent
     data class SetNavigationAnimationStyle(val style: NavigationAnimationStyle) : ThemeConfigIntent
     data class SetTextAnimationLevel(val level: TextAnimationLevel) : ThemeConfigIntent
     data class SetPredictiveBackEnabled(val enabled: Boolean) : ThemeConfigIntent
