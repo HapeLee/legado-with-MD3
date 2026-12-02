@@ -193,15 +193,7 @@ abstract class BaseReadAloudService : BaseService(),
          */
         private const val ESTIMATED_CHARS_PER_SECOND = 4f
 
-        /**
-         * 朗读媒体会话的固定动作集合。
-         *
-         * 「上一/下一」不在这里：它按 [ReadConfig.mediaButtonPerNext] 在
-         * [readAloudSkipAction] 里决定挂 SKIP 还是 FAST_FORWARD。系统媒体控件
-         * 是按 PlaybackState.actions 画按钮的，声明了 SKIP_TO_NEXT 就表示「切章」，
-         * 段落快进只能声明 FAST_FORWARD，否则 Android 13+ 会画出 ⏭ 却执行「下一段」
-         * （issue #2604：通知把动作硬编码成下一章，系统面板却按媒体按钮设置走段落）。
-         */
+        /** 朗读媒体会话的固定动作，切换动作按当前模式添加。 */
         private val READ_ALOUD_MEDIA_SESSION_BASE_ACTIONS =
             (PlaybackStateCompat.ACTION_PLAY
                     or PlaybackStateCompat.ACTION_PAUSE
@@ -1387,11 +1379,6 @@ abstract class BaseReadAloudService : BaseService(),
             navigateByChapter = navigateByChapter,
         )
 
-    private fun mediaSessionActions(): Long =
-        READ_ALOUD_MEDIA_SESSION_BASE_ACTIONS or
-            skipAction(false).playbackAction or
-            skipAction(true).playbackAction
-
     /**
      * 更新媒体状态
      */
@@ -1411,14 +1398,34 @@ abstract class BaseReadAloudService : BaseService(),
         lastMediaSessionState = state
         lastMediaSessionPositionMs = position
         lastMediaSessionUpdateElapsedMs = now
+        val skipByChapter = navigateByChapter
+        val previousSkip = readAloudSkipAction(forward = false, navigateByChapter = skipByChapter)
+        val nextSkip = readAloudSkipAction(forward = true, navigateByChapter = skipByChapter)
         val playbackState = PlaybackStateCompat.Builder()
-            .setActions(mediaSessionActions())
+            .setActions(
+                READ_ALOUD_MEDIA_SESSION_BASE_ACTIONS or previousSkip.playbackAction or
+                    nextSkip.playbackAction,
+            )
             // TTS 没有真实时间轴, 位置按字符进度与语速估算为毫秒时间
             .setState(
                 state,
                 position,
                 if (state == PlaybackStateCompat.STATE_PLAYING) 1f else 0f,
             )
+        if (!skipByChapter) {
+            // Android 13 起，先添加两个自定义切句动作，让它们占用系统媒体卡片的上一项和下一项。
+            playbackState
+                .addCustomAction(
+                    previousSkip.intentAction,
+                    getString(previousSkip.labelRes),
+                    previousSkip.iconRes,
+                )
+                .addCustomAction(
+                    nextSkip.intentAction,
+                    getString(nextSkip.labelRes),
+                    nextSkip.iconRes,
+                )
+        }
         if (androidMediaControlEnabled) {
             playbackState.addCustomAction(
                 PlaybackStateCompat.CustomAction.Builder(
@@ -1573,7 +1580,6 @@ abstract class BaseReadAloudService : BaseService(),
                 }
             }
 
-            /** 段落模式声明的是 FAST_FORWARD，系统只会走这里。 */
             override fun onFastForward() {
                 if (!navigateByChapter) nextP()
             }
@@ -1592,7 +1598,11 @@ abstract class BaseReadAloudService : BaseService(),
             }
 
             override fun onCustomAction(action: String, extras: Bundle?) {
-                if (action == ACTION_ADD_TIMER) addTimer()
+                when (action) {
+                    IntentAction.prevParagraph -> onRewind()
+                    IntentAction.nextParagraph -> onFastForward()
+                    ACTION_ADD_TIMER -> addTimer()
+                }
             }
 
             override fun onMediaButtonEvent(mediaButtonEvent: Intent): Boolean {
@@ -1622,7 +1632,7 @@ abstract class BaseReadAloudService : BaseService(),
                 .drop(1)
                 .collect {
                     navigateByChapter = it == true
-                    // 系统媒体控件的按钮来自 PlaybackState.actions，只刷通知不会换掉 ⏭/⏩。
+                    // 切换时同时刷新系统媒体卡片的标准动作和自定义动作。
                     lastMediaSessionState = PlaybackStateCompat.STATE_NONE
                     refreshMediaSessionPlaybackState()
                     upReadAloudNotification()
@@ -2078,10 +2088,7 @@ abstract class BaseReadAloudService : BaseService(),
 /**
  * 通知按钮与系统媒体控件共用的「上一/下一」定义。
  *
- * [playbackAction] 必须与 [intentAction] 语义一致：SKIP_TO_NEXT 就是切章，
- * FAST_FORWARD 才是段落快进。系统媒体控件按 [playbackAction] 决定画 ⏭ 还是 ⏩，
- * 用户按下去走 MediaSession 回调；两者对不上就会出现「按钮写着下一章、点了变快进」
- * （issue #2604）。
+ * 切章使用标准跳转动作。切句保留快进、快退指令，并用自定义按钮显示本地化名称。
  */
 internal data class ReadAloudSkipAction(
     val intentAction: String,
