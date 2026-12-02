@@ -18,9 +18,13 @@ class ReadStyleResolverTest {
     }
 
     @Test
-    fun `e ink mode keeps priority over system dark mode`() {
+    fun `e ink uses its own reading style in light mode and the night style in dark mode`() {
         assertEquals(
             ReadStyleResolver.ReadStyleMode.EInk,
+            resolveReadStyleMode(isEInkMode = true, isNightTheme = false)
+        )
+        assertEquals(
+            ReadStyleResolver.ReadStyleMode.Night,
             resolveReadStyleMode(isEInkMode = true, isNightTheme = true)
         )
     }

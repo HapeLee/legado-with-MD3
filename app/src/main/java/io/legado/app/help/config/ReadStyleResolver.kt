@@ -29,7 +29,7 @@ object ReadStyleResolver {
             else -> sysConfiguration.isNightMode
         }
 
-    private val isEInkModeCompat: Boolean
+    internal val isEInkMode: Boolean
         get() = AppConfig.isEInkMode
 
     enum class ReadStyleMode {
@@ -45,11 +45,11 @@ object ReadStyleResolver {
 
     fun currentMode(): ReadStyleMode {
         val isNightTheme = ReadSessionState.isDarkThemeOverride ?: isNightThemeCompat
-        return resolveReadStyleMode(isEInkModeCompat, isNightTheme)
+        return resolveReadStyleMode(isEInkMode, isNightTheme)
     }
 
     fun currentMode(isNightTheme: Boolean): ReadStyleMode {
-        return resolveReadStyleMode(isEInkModeCompat, isNightTheme)
+        return resolveReadStyleMode(isEInkMode, isNightTheme)
     }
 
     fun isNightTheme(): Boolean {
@@ -190,8 +190,8 @@ internal fun resolveReadStyleMode(
     isNightTheme: Boolean
 ): ReadStyleResolver.ReadStyleMode {
     return when {
-        isEInkMode -> ReadStyleResolver.ReadStyleMode.EInk
         isNightTheme -> ReadStyleResolver.ReadStyleMode.Night
+        isEInkMode -> ReadStyleResolver.ReadStyleMode.EInk
         else -> ReadStyleResolver.ReadStyleMode.Day
     }
 }

@@ -299,7 +299,6 @@
     <string name="bookmark">書籤</string>
     <string name="bookmark_add">添加書籤</string>
     <string name="bookmark_added">已添加書籤</string>
-    <string name="bookmark_removed">已取消書籤</string>
     <string name="swipe_to_add_bookmark">下滑新增書籤</string>
     <string name="bookmark_swipe_release_to_add">鬆手以新增書籤</string>
     <string name="bookmark_swipe_release_to_remove">鬆手以取消書籤</string>
@@ -2578,7 +2577,7 @@
     <string name="auto_switch_theme_reminder_title">主題模式切換提醒</string>
     <string name="auto_switch_theme_reminder_desc">根據環境光提醒切換淺色/深色模式</string>
     <string name="reading_anchor">閱讀錨點</string>
-    <string name="reading_anchor_summary">跳轉章節兩次或以上後，顯示返回原閱讀位置的懸浮按鈕</string>
+    <string name="reading_anchor_summary">跳轉章節兩次或以上，或開啟書內連結後，顯示返回原閱讀位置的懸浮按鈕</string>
     <string name="read_aloud_detach_reminder">朗讀脫離提示</string>
     <string name="read_aloud_detach_reminder_summary">開啟時朗讀位置離開當前頁會顯示「回到朗讀位置」懸浮按鈕；關閉時手動翻頁後朗讀跟隨新頁面</string>
     <string name="switch_to_dark_mode_tip">當前環境光較暗，是否切換至深色模式？</string>
@@ -3163,7 +3162,9 @@
     <string name="bookshelf_series_reset_cover">恢復卷封面</string>
     <string name="bookshelf_series">書籍系列</string>
     <string name="dimensional_bookshelf">立體書架</string>
-    <string name="dimensional_bookshelf_summary">在一般書籍版面上方顯示可橫向滑動的立體書架</string>
+    <string name="bookshelf_header_style">頂部展示</string>
+    <string name="bookshelf_header_hidden">不顯示</string>
+    <string name="bookshelf_header_diagonal">斜向封面</string>
     <string name="dimensional_bookshelf_open_book">開啟書籍</string>
     <string name="dimensional_bookshelf_preview_book">查看書籍</string>
     <string name="dimensional_bookshelf_book_position">第 %1$d 本，共 %2$d 本</string>

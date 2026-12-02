@@ -1565,7 +1565,7 @@ private fun PreviewModeChip(
     }
 }
 
-/** 这一刻正文用的是不是夜间那套：与渲染链路同一个口径（墨水屏是白底，不算夜间）。 */
+/** 高亮编辑使用与当前正文一致的阅读配色。 */
 private fun currentReadModeIsNight(): Boolean =
     ReadStyleResolver.currentMode() == ReadStyleResolver.ReadStyleMode.Night
 

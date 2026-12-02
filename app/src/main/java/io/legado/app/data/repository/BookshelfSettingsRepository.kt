@@ -3,12 +3,16 @@ package io.legado.app.data.repository
 import androidx.datastore.preferences.core.Preferences
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.entities.BookGroup
+import io.legado.app.data.local.preferences.LocalPreferencesKeys
 import io.legado.app.domain.gateway.BookshelfSettingsGateway
+import io.legado.app.domain.model.LEGACY_DIMENSIONAL_BOOKSHELF_SECTION
+import io.legado.app.domain.model.settings.BookshelfHeaderStyle
 import io.legado.app.domain.model.settings.BookshelfSettings
 import io.legado.app.help.config.AppConfigStore
 import io.legado.app.help.config.compatDsBoolean
 import io.legado.app.help.config.compatDsInt
 import io.legado.app.help.config.compatDsLong
+import io.legado.app.help.config.compatDsString
 import io.legado.app.help.config.rawPrefValue
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -75,7 +79,7 @@ internal fun Preferences.toBookshelfSettings() = BookshelfSettings(
     bookshelfTitleCenter = compatDsBoolean(PreferKey.bookshelfTitleCenter) ?: true,
     bookshelfTitleMaxLines = compatDsInt(PreferKey.bookshelfTitleMaxLines) ?: 2,
     bookshelfCoverShadow = compatDsBoolean(PreferKey.bookshelfCoverShadow) ?: false,
-    bookshelfDimensionalShelf = compatDsBoolean(PreferKey.bookshelfDimensionalShelf) ?: false,
+    headerStyle = BookshelfHeaderStyle.fromStorage(compatDsString(PreferKey.bookshelfHeaderStyle)),
     bookshelfCardColor = compatDsInt(PreferKey.bookshelfCardColor) ?: 0,
     bookshelfCardColorDark = compatDsInt(PreferKey.bookshelfCardColorDark) ?: 0,
     bookshelfGroupListStyle = compatDsInt(PreferKey.bookshelfGroupListStyle) ?: 0,
@@ -91,6 +95,17 @@ internal fun Preferences.toBookshelfSettings() = BookshelfSettings(
         ?: (rawPrefValue(PreferKey.saveTabPosition) as? Long)
         ?: BookGroup.IdAll,
 )
+
+internal fun Preferences.legacyBookshelfHeaderStyle(): BookshelfHeaderStyle {
+    val legacyHomeEnabled = compatDsString(LocalPreferencesKeys.HOME_DASHBOARD_SECTIONS.name)
+        ?.split(',')
+        ?.any { it.trim() == LEGACY_DIMENSIONAL_BOOKSHELF_SECTION } == true
+    return if (compatDsBoolean(PreferKey.bookshelfDimensionalShelf) == true || legacyHomeEnabled) {
+        BookshelfHeaderStyle.Dimensional
+    } else {
+        BookshelfHeaderStyle.Hidden
+    }
+}
 
 internal fun BookshelfSettings.toPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.bookGroupStyle to bookGroupStyle,
@@ -135,7 +150,7 @@ internal fun BookshelfSettings.toPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.bookshelfTitleCenter to bookshelfTitleCenter,
     PreferKey.bookshelfTitleMaxLines to bookshelfTitleMaxLines,
     PreferKey.bookshelfCoverShadow to bookshelfCoverShadow,
-    PreferKey.bookshelfDimensionalShelf to bookshelfDimensionalShelf,
+    PreferKey.bookshelfHeaderStyle to headerStyle.storageValue,
     PreferKey.bookshelfCardColor to bookshelfCardColor,
     PreferKey.bookshelfCardColorDark to bookshelfCardColorDark,
     PreferKey.bookshelfGroupListStyle to bookshelfGroupListStyle,

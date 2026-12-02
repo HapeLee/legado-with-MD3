@@ -2,6 +2,7 @@ package io.legado.app.domain.gateway
 
 import io.legado.app.domain.model.HomeDashboardSection
 import io.legado.app.domain.model.HomeReadingBook
+import io.legado.app.domain.model.settings.BookshelfHeaderStyle
 import kotlinx.coroutines.flow.Flow
 
 interface HomeDashboardGateway {
@@ -19,9 +20,14 @@ interface HomeDashboardGateway {
 
     fun observeVisibleSections(): Flow<Set<HomeDashboardSection>>
 
+    /** 首页顶部展示；与书架顶部展示是两项独立设置。 */
+    fun observeHeaderStyle(): Flow<BookshelfHeaderStyle>
+
     suspend fun updateDailyGoal(minutes: Int)
 
     suspend fun updateSelectedSourceSetUrl(sourceUrl: String)
 
     suspend fun updateVisibleSections(sections: Set<HomeDashboardSection>)
+
+    suspend fun updateHeaderStyle(style: BookshelfHeaderStyle)
 }

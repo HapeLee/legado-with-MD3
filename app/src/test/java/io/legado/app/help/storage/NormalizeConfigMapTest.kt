@@ -21,6 +21,16 @@ class NormalizeConfigMapTest {
         assertFalse(result.containsKey(PreferKey.brightnessVwPos))
     }
 
+    @Test
+    fun `旧备份恢复顶部展示 新选项优先且遵守书架布局忽略项`() {
+        val legacy = mapOf("home_dashboard_sections" to "dimensional_bookshelf")
+        val headerKey = PreferKey.bookshelfHeaderStyle
+        assertEquals("dimensional", normalize(legacy)[headerKey])
+        assertEquals("hidden", normalize(mapOf(PreferKey.bookshelfDimensionalShelf to false))[headerKey])
+        assertEquals("diagonal", normalize(legacy + (headerKey to "diagonal"))[headerKey])
+        assertFalse(normalize(legacy, keyIsNotIgnore = { it != headerKey }).containsKey(headerKey))
+    }
+
     private fun normalize(
         map: Map<String, Any?>,
         keyIsNotIgnore: (String) -> Boolean = { true },

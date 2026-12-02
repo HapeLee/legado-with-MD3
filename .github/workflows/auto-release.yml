@@ -9,15 +9,10 @@ on:
       # - '!**/assets/**'
       # - '!**.md'
       - '!**/ISSUE_TEMPLATE/**'
-      - '!**/modules/web/**'
+      # 不再排除 modules/web：前端由 build job 现场构建，web 改动同样要出包。
   pull_request:
     paths-ignore:
       - '**/modules/web/**'
-  workflow_run:
-    workflows: [Build Web]
-    branches: [master]
-    types:
-      - completed
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -201,6 +196,50 @@ jobs:
       - name: Remove Aliyun mirrors (unreliable in CI)
         run: |
           sed -i '/maven.aliyun.com/d' settings.gradle
+
+      # 前端在打包前现场构建，不再依赖仓库里提交的 app/src/main/assets/web/vue。
+      # 之前由 Build Web 工作流用 GITHUB_TOKEN 回写产物，被 main 的「必须走 PR」规则集挡住，
+      # 导致产物长期停在旧版本；这里直接构建，产物永远和 modules/web 源码同源。
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+          run_install: false
+
+      - name: Get pnpm store directory
+        id: pnpm-cache
+        shell: bash
+        run: echo "STORE_PATH=$(pnpm store path)" >> $GITHUB_OUTPUT
+
+      - uses: actions/cache@v4
+        name: Setup pnpm cache
+        with:
+          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('modules/web/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+
+      - name: Build Web
+        working-directory: modules/web
+        run: |
+          pnpm install
+          pnpm build
+
+      - name: Sync web build into app assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          # pnpm build 的 sync.js 在 Actions 环境里已经拷过一次；这里显式重建，
+          # 保证产物目录与 dist 完全一致（含删除旧 hash 文件），不依赖脚本副作用。
+          rm -rf app/src/main/assets/web/vue
+          cp -a modules/web/dist app/src/main/assets/web/vue
+          test -f app/src/main/assets/web/vue/index.html
+          echo "web assets: $(find app/src/main/assets/web/vue -type f | wc -l) files"
 
       - name: Build With Gradle
         run: |

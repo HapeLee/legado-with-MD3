@@ -6,6 +6,7 @@ import io.legado.app.data.entities.Book
 import io.legado.app.domain.model.DEFAULT_DAILY_READING_GOAL_MINUTES
 import io.legado.app.domain.model.DEFAULT_HOME_DASHBOARD_SECTIONS
 import io.legado.app.domain.model.HomeDashboardSection
+import io.legado.app.domain.model.settings.BookshelfHeaderStyle
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.persistentListOf
@@ -19,7 +20,8 @@ data class HomeUiState(
     val dailyGoalMinutes: Int = DEFAULT_DAILY_READING_GOAL_MINUTES,
     val recentBook: HomeRecentBookUi? = null,
     val recentBooks: ImmutableList<HomeRecentBookUi> = persistentListOf(),
-    val dimensionalShelfBooks: ImmutableList<HomeRecentBookUi> = persistentListOf(),
+    val headerStyle: BookshelfHeaderStyle = BookshelfHeaderStyle.Hidden,
+    val headerBooks: ImmutableList<HomeRecentBookUi> = persistentListOf(),
     val selectedSourceSetUrl: String? = null,
     val visibleSections: ImmutableSet<HomeDashboardSection> =
         DEFAULT_HOME_DASHBOARD_SECTIONS.toImmutableSet(),
@@ -29,7 +31,10 @@ data class HomeUiState(
     val isBackupActionRunning: Boolean = false,
     val activeDialog: HomeDialog? = null,
     val activeSheet: HomeSheet? = null,
-)
+) {
+    val hasBookshelfHeader: Boolean
+        get() = headerStyle != BookshelfHeaderStyle.Hidden && headerBooks.isNotEmpty()
+}
 
 @Stable
 data class HomeRecentBookUi(
@@ -52,6 +57,7 @@ sealed interface HomeIntent {
     data class RecentHistoryBookClick(val bookUrl: String) : HomeIntent
     data class SelectSourceSet(val sourceUrl: String) : HomeIntent
     data object DashboardSettingsClick : HomeIntent
+    data class SetHeaderStyle(val style: BookshelfHeaderStyle) : HomeIntent
     data class SetSectionVisible(
         val section: HomeDashboardSection,
         val visible: Boolean,

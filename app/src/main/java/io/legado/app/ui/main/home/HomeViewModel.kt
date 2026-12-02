@@ -8,6 +8,7 @@ import io.legado.app.domain.gateway.BackupSettingsGateway
 import io.legado.app.domain.model.HomeDashboardSection
 import io.legado.app.domain.model.HomeReadingBook
 import io.legado.app.domain.model.WebDavBackup
+import io.legado.app.domain.model.settings.BookshelfHeaderStyle
 import io.legado.app.domain.usecase.BackupRestoreUseCase
 import io.legado.app.domain.usecase.HomeDashboardUseCase
 import io.legado.app.domain.usecase.WebDavBackupUseCase
@@ -59,22 +60,30 @@ class HomeViewModel(
         _backupState,
         _activeDialog,
         _activeSheet,
-    ) { dashboardData, backup, dialog, sheet ->
+        homeDashboardUseCase.observeHeaderStyle(),
+    ) { dashboardData, backup, dialog, sheet, headerStyle ->
         val (dashboard, selectedSourceUrl, visibleSections) = dashboardData
+        val recentBooks = dashboard.recentBooks.take(7)
         HomeUiState(
             totalReadBooks = dashboard.totalReadBooks,
             totalReadTimeMillis = dashboard.totalReadTimeMillis,
             todayReadTimeMillis = dashboard.todayReadTimeMillis,
             dailyGoalMinutes = dashboard.dailyGoalMinutes,
-            recentBook = dashboard.recentBooks.firstOrNull()?.toUi(),
-            recentBooks = dashboard.recentBooks
+            recentBook = recentBooks.firstOrNull()?.toUi(),
+            recentBooks = recentBooks
                 .drop(1)
-                .take(6)
                 .map { it.toUi() }
                 .toImmutableList(),
-            dimensionalShelfBooks = if (HomeDashboardSection.DimensionalBookshelf in visibleSections) {
-                dashboard.recentBooks
+            headerStyle = headerStyle,
+            headerBooks = if (headerStyle != BookshelfHeaderStyle.Hidden) {
+                val headerCandidates = if (headerStyle == BookshelfHeaderStyle.Diagonal) {
+                    dashboard.recentBooks
+                } else {
+                    recentBooks
+                }
+                headerCandidates
                     .filter { !it.isPrivate && !it.bookUrl.isNullOrBlank() }
+                    .distinctBy { it.bookUrl }
                     .map { it.toUi() }
                     .toImmutableList()
             } else {
@@ -117,6 +126,9 @@ class HomeViewModel(
             is HomeIntent.SelectSourceSet -> selectSourceSet(intent.sourceUrl)
             HomeIntent.DashboardSettingsClick -> {
                 _activeSheet.value = HomeSheet.DashboardSettings
+            }
+            is HomeIntent.SetHeaderStyle -> viewModelScope.launch {
+                homeDashboardUseCase.updateHeaderStyle(intent.style)
             }
 
             is HomeIntent.SetSectionVisible -> {

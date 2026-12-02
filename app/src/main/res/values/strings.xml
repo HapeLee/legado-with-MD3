@@ -399,7 +399,6 @@
     <string name="bookmark">Bookmarks</string>
     <string name="bookmark_add">Add to Bookmarks</string>
     <string name="bookmark_added">Bookmark added</string>
-    <string name="bookmark_removed">Bookmark removed</string>
     <string name="swipe_to_add_bookmark">Swipe down to add bookmark</string>
     <string name="bookmark_swipe_release_to_add">Release to add bookmark</string>
     <string name="bookmark_swipe_release_to_remove">Release to remove bookmark</string>
@@ -2807,7 +2806,7 @@
     <string name="auto_switch_theme_reminder_title">Theme Mode Switch Reminder</string>
     <string name="auto_switch_theme_reminder_desc">Remind to switch light/dark mode based on ambient light</string>
     <string name="reading_anchor">Reading anchor</string>
-    <string name="reading_anchor_summary">Show a floating button to return to the original reading position after jumping chapters twice or more</string>
+    <string name="reading_anchor_summary">Show a return button after two or more chapter jumps or after opening a link within the book</string>
     <string name="read_aloud_detach_reminder">Read-aloud detach reminder</string>
     <string name="read_aloud_detach_reminder_summary">When enabled, shows a button to return to the speaking position after the page leaves it; when disabled, read-aloud follows manual page turns</string>
     <string name="switch_to_dark_mode_tip">Ambient light is low. Switch to dark mode?</string>
@@ -4074,7 +4073,9 @@
     <string name="bookshelf_series_reset_cover">Use volume covers</string>
     <string name="bookshelf_series">Book series</string>
     <string name="dimensional_bookshelf">3D bookshelf</string>
-    <string name="dimensional_bookshelf_summary">Show an interactive shelf above the book collection</string>
+    <string name="bookshelf_header_style">Top display</string>
+    <string name="bookshelf_header_hidden">Hidden</string>
+    <string name="bookshelf_header_diagonal">Diagonal covers</string>
     <string name="dimensional_bookshelf_open_book">Open book</string>
     <string name="dimensional_bookshelf_preview_book">Preview book</string>
     <string name="dimensional_bookshelf_book_position">Book %1$d of %2$d</string>

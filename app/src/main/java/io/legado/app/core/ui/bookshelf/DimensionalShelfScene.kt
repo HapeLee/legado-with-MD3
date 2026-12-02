@@ -139,7 +139,7 @@ private fun rememberShelfDimensions(viewportWidth: Dp): ShelfDimensions {
 
 @Composable
 internal fun DimensionalShelfScene(
-    books: ImmutableList<DimensionalShelfBook>,
+    books: ImmutableList<BookshelfHeaderBook>,
     position: State<Double>,
     viewportWidth: Dp,
     selectedSlot: Int,
@@ -162,8 +162,8 @@ internal fun DimensionalShelfScene(
             }
         }
     }
-    val coverColors = remember { mutableStateMapOf<Pair<DimensionalShelfBook, String?>, Color>() }
-    val pendingColors = remember { mutableSetOf<Pair<DimensionalShelfBook, String?>>() }
+    val coverColors = remember { mutableStateMapOf<Pair<BookshelfHeaderBook, String?>, Color>() }
+    val pendingColors = remember { mutableSetOf<Pair<BookshelfHeaderBook, String?>>() }
     val colorWorkers = remember { Semaphore(2) }
     val colorScope = rememberCoroutineScope()
     val resources = LocalContext.current.resources
@@ -171,7 +171,7 @@ internal fun DimensionalShelfScene(
     LaunchedEffect(paletteKeys) {
         coverColors.keys.retainAll(activePaletteKeys.value)
     }
-    fun sampleCoverColor(key: Pair<DimensionalShelfBook, String?>, image: Image) {
+    fun sampleCoverColor(key: Pair<BookshelfHeaderBook, String?>, image: Image) {
         // A looping shelf can show the same book in more than one slot.
         if (coverColors[key] != null || !pendingColors.add(key)) return
         colorScope.launch {
@@ -408,7 +408,7 @@ private fun smoothStep(value: Float): Float {
 
 @Composable
 private fun ShelfVolume(
-    book: DimensionalShelfBook?,
+    book: BookshelfHeaderBook?,
     number: String,
     coverColor: Color?,
     onCoverLoaded: ((Image) -> Unit)?,

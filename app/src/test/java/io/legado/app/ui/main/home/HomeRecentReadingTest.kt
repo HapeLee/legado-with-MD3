@@ -363,6 +363,7 @@ class HomeRecentReadingTest {
     ) {
         HomeDashboardContent(
             state = state,
+            diagonalHeaderHeight = 0.dp,
             onIntent = onIntent,
             onNavigateToReadRecord = {},
             onNavigateToReadRecordOverview = {},

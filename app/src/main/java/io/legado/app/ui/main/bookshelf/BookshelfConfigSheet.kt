@@ -31,6 +31,8 @@ import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.legado.app.R
+import io.legado.app.core.ui.bookshelf.BookshelfHeaderSetting
+import io.legado.app.domain.model.settings.BookshelfHeaderStyle
 import io.legado.app.domain.model.settings.BookshelfSettings
 import io.legado.app.ui.config.themeConfig.LabelColorManageSheet
 import io.legado.app.ui.config.themeConfig.TagColorPair
@@ -52,7 +54,7 @@ fun BookshelfConfigSheet(
     show: Boolean,
     settings: BookshelfSettings,
     onUpdate: ((BookshelfSettings) -> BookshelfSettings) -> Unit,
-    onDimensionalShelfChange: (Boolean) -> Unit,
+    onHeaderStyleChange: (BookshelfHeaderStyle) -> Unit,
     enableCustomTagColors: Boolean,
     customTagColors: List<TagColorPair>,
     themeColor: Int,
@@ -132,12 +134,9 @@ fun BookshelfConfigSheet(
 
             PillHeaderDivider(title = stringResource(R.string.bookshelf_section_layout))
 
-            CompactSwitchSettingItem(
-                title = stringResource(R.string.dimensional_bookshelf),
-                description = stringResource(R.string.dimensional_bookshelf_summary),
-                checked = settings.bookshelfDimensionalShelf,
-                color = LegadoTheme.colorScheme.surface,
-                onCheckedChange = onDimensionalShelfChange,
+            BookshelfHeaderSetting(
+                style = settings.headerStyle,
+                onStyleChange = onHeaderStyleChange,
             )
 
             // Layout Mode (non-folder)

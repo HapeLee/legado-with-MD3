@@ -41,8 +41,7 @@ object LegacyReaderStyleRangeMapper {
         /** 角色名 → 该角色自己设的气泡样式；空表 = 本书没人设气泡。 */
         castBubbles: Map<String, ReaderCharacterStyle> = emptyMap(),
         /**
-         * 用规则里的哪一套颜色：true = 夜间那套。由调用方按**阅读模式**给（墨水屏是白底，
-         * 与白天同一套），不要在这里自己读主题——预览要能单独看夜晚那套。
+         * 由调用方按阅读配色选择规则颜色。预览可单独指定夜间配色。
          */
         isNightTheme: Boolean,
     ): List<ReaderStyleRange> {

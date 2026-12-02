@@ -112,11 +112,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import coil3.Image
 import io.legado.app.R
-import io.legado.app.core.ui.bookshelf.DimensionalBookshelf
-import io.legado.app.core.ui.bookshelf.DimensionalShelfBook
+import io.legado.app.core.ui.bookshelf.BookshelfHeader
+import io.legado.app.core.ui.bookshelf.BookshelfHeaderBook
+import io.legado.app.core.ui.bookshelf.BookshelfHeaderSetting
+import io.legado.app.core.ui.bookshelf.diagonalBookshelfHeaderHeight
+import io.legado.app.core.ui.bookshelf.rememberDiagonalHeaderViewportHeight
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.domain.model.HomeDashboardSection
+import io.legado.app.domain.model.settings.BookshelfHeaderStyle
 import io.legado.app.domain.model.MAX_DAILY_READING_GOAL_MINUTES
 import io.legado.app.lib.permission.Permissions
 import io.legado.app.lib.permission.PermissionsCompat
@@ -133,6 +137,7 @@ import io.legado.app.ui.main.homepage.HomepageUiState
 import io.legado.app.ui.main.homepage.HomepageViewModel
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.LocalAppUiConfiguration
+import io.legado.app.ui.theme.LocalBottomOverlayPadding
 import io.legado.app.ui.theme.extendIntoHorizontalPadding
 import io.legado.app.ui.theme.extractSeedColor
 import io.legado.app.ui.widget.components.AppPullToRefresh
@@ -597,7 +602,13 @@ fun HomeScreen(
                     }
                 }
                 val viewportHeight = maxHeight
-                val hasDashboard = state.visibleSections.isNotEmpty()
+                val dashboardTopPadding = paddingValues.calculateTopPadding() + 8.dp
+                val dashboardBottomPadding =
+                    paddingValues.calculateBottomPadding().coerceAtLeast(LocalBottomOverlayPadding.current)
+                val diagonalViewportHeight = rememberDiagonalHeaderViewportHeight(
+                    viewportHeight - dashboardTopPadding,
+                ) - dashboardBottomPadding
+                val hasDashboard = state.visibleSections.isNotEmpty() || state.hasBookshelfHeader
 
                 Column(
                     modifier = Modifier
@@ -607,7 +618,7 @@ fun HomeScreen(
                     Spacer(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(paddingValues.calculateTopPadding() + 8.dp),
+                            .height(dashboardTopPadding),
                     )
                     if (hasDashboard) {
                         HomeDashboardContent(
@@ -616,6 +627,7 @@ fun HomeScreen(
                             onNavigateToReadRecord = onNavigateToReadRecord,
                             onNavigateToReadRecordOverview = onNavigateToReadRecordOverview,
                             onBookDetails = onDashboardBookDetails,
+                            diagonalHeaderHeight = diagonalBookshelfHeaderHeight(diagonalViewportHeight),
                             sharedTransitionScope = sharedTransitionScope,
                             animatedVisibilityScope = animatedVisibilityScope,
                         )
@@ -687,6 +699,7 @@ fun HomeScreen(
         HomeSheets(
             sheet = state.activeSheet,
             visibleSections = state.visibleSections,
+            headerStyle = state.headerStyle,
             onIntent = onIntent,
         )
         AppAlertDialog(
@@ -722,6 +735,7 @@ internal fun HomeDashboardContent(
     onNavigateToReadRecord: () -> Unit,
     onNavigateToReadRecordOverview: () -> Unit,
     onBookDetails: (HomeRecentBookUi) -> Unit,
+    diagonalHeaderHeight: Dp,
     modifier: Modifier = Modifier,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
@@ -731,16 +745,12 @@ internal fun HomeDashboardContent(
         modifier = modifier.padding(horizontal = sidePadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (HomeDashboardSection.DimensionalBookshelf in state.visibleSections &&
-            state.dimensionalShelfBooks.isNotEmpty()
-        ) {
-            val books = state.dimensionalShelfBooks
+        if (state.hasBookshelfHeader) {
+            val books = state.headerBooks
             val shelfBooks = remember(books) {
                 books.map { book ->
-                    val url = requireNotNull(book.bookUrl)
-                    DimensionalShelfBook(
-                        key = url,
-                        bookUrl = url,
+                    BookshelfHeaderBook(
+                        bookUrl = requireNotNull(book.bookUrl),
                         title = book.name,
                         author = book.author,
                         cover = book.coverPath,
@@ -748,12 +758,13 @@ internal fun HomeDashboardContent(
                     )
                 }.toImmutableList()
             }
-            DimensionalBookshelf(
+            BookshelfHeader(
+                style = state.headerStyle,
                 books = shelfBooks,
+                diagonalHeight = diagonalHeaderHeight,
                 onOpen = { onIntent(HomeIntent.RecentHistoryBookClick(shelfBooks[it].bookUrl)) },
                 onPreview = { onBookDetails(books[it]) },
                 modifier = Modifier.extendIntoHorizontalPadding(sidePadding),
-                preferCache = true,
             )
         }
 
@@ -1706,6 +1717,8 @@ private fun HomeDashboardSettingsSheet(
     show: Boolean,
     onDismissRequest: () -> Unit,
     visibleSections: Set<HomeDashboardSection>,
+    headerStyle: BookshelfHeaderStyle,
+    onHeaderStyleChanged: (BookshelfHeaderStyle) -> Unit,
     onSectionVisibilityChanged: (HomeDashboardSection, Boolean) -> Unit,
 ) {
     AppModalBottomSheet(
@@ -1716,6 +1729,7 @@ private fun HomeDashboardSettingsSheet(
             modifier = Modifier.padding(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            BookshelfHeaderSetting(style = headerStyle, onStyleChange = onHeaderStyleChanged)
             for (section in HomeDashboardSection.entries) {
                 TinySwitchSettingItem(
                     title = stringResource(section.labelRes()),
@@ -1791,12 +1805,15 @@ private fun HomeDialogs(
 private fun HomeSheets(
     sheet: HomeSheet?,
     visibleSections: Set<HomeDashboardSection>,
+    headerStyle: BookshelfHeaderStyle,
     onIntent: (HomeIntent) -> Unit,
 ) {
     HomeDashboardSettingsSheet(
         show = sheet is HomeSheet.DashboardSettings,
         onDismissRequest = { onIntent(HomeIntent.DismissSheet) },
         visibleSections = visibleSections,
+        headerStyle = headerStyle,
+        onHeaderStyleChanged = { onIntent(HomeIntent.SetHeaderStyle(it)) },
         onSectionVisibilityChanged = { section, visible ->
             onIntent(HomeIntent.SetSectionVisible(section, visible))
         },
@@ -1852,7 +1869,6 @@ private fun HomeDashboardSection.labelRes(): Int = when (this) {
     HomeDashboardSection.RecentBooks -> R.string.home_recent_books
     HomeDashboardSection.DailyGoal -> R.string.home_today_reading_goal
     HomeDashboardSection.WebDavBackup -> R.string.home_webdav_backup
-    HomeDashboardSection.DimensionalBookshelf -> R.string.dimensional_bookshelf
 }
 
 private fun bookAccessibilityLabel(

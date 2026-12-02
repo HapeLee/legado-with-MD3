@@ -336,7 +336,7 @@ class ReadBookLoadDelegate(
                         }
                         bookRepository.deleteChaptersByBook(oldBook.bookUrl)
                         bookRepository.insertChapters(*cList.toTypedArray())
-                        ReadBook.onChapterListUpdated(book)
+                        ReadBook.onChapterListUpdated(book, oldBook.bookUrl)
                         return true
                     }.onFailure {
                         coroutineContext.ensureActive()
