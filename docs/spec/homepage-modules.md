@@ -18,8 +18,8 @@
 | **title**        | `String` | 是  | 模块默认标题。用户可在本地自定义覆盖。                        |
 | **kindTitle**    | `String` | 否  | 用于匹配源「发现」规则中的分类标题。匹配成功后自动继承其 URL 和规则。      |
 | **url**          | `String` | 否  | 显式指定数据接口 URL。优先级高于 `kindTitle`。支持变量替换。     |
-| **args**         | `String` | 否  | 附加参数。在 `buttonGroup` 类型中为 JSON 数组字符串。      |
-| **layoutConfig** | `Object` | 否  | 布局配置对象，用于调整列数、行数、图标等。                      |
+| **args**         | `String` | 否  | 附加参数。在 `buttonGroup` 类型中为 JSON 数组字符串；在 `customHtml` 类型中为完整的 HTML 模板文本。 |
+| **layoutConfig** | `Object` | 否  | 布局配置对象，用于调整列数、行数、图标、卡片高度等。                 |
 
 ## 2. 模块类型 (Module Types)
 
@@ -45,6 +45,49 @@
 | 类型            | 描述    | 特点                                         |
 |:--------------|:------|:-------------------------------------------|
 | `buttonGroup` | 快捷按钮组 | 渲染为一组圆形/图标按钮，支持自动填充宽度与自动分列。通常用于放置常用分类或功能入口 |
+| `customHtml`  | 自定义 HTML 模板 | 用 WebView 渲染 `args` 中的单文件 HTML，不请求书源。推荐遵循 Reeden 分享模板契约 |
+
+### 自定义 HTML 模块 (`customHtml`)
+
+- 模板文本存在 `args` 中，必须是**单文件 HTML**：CSS/JS 全部内联，无 CDN、网络字体、外链图片。
+- 推荐遵循 Reeden 分享模板契约：`<meta name="reeden-template-version/name/type/width">` +
+  `window.ReedenShareTemplateMock` + `window.ReedenShareTemplate.render(payload)` +
+  `data-reeden-capture=""` 截图根节点。
+- 首页宿主会注入 `window.__REEDEN_SHARE_PAYLOAD__`（来自本地阅读记录的**真实数据**），并在页面加载完成后再次调用
+  `window.ReedenShareTemplate.render(payload)`；即使模板只写了 `render(window.ReedenShareTemplateMock)` 也会切到真实数据。
+  建议模板使用 `render(window.__REEDEN_SHARE_PAYLOAD__ || window.ReedenShareTemplateMock)`，保证直接打开时有预览。
+- 注入的 payload 字段见下节；本地封面会转成 data URI，因此 WebView 禁用网络（`blockNetworkLoads`）也能显示真实书封。
+- WebView 启用 JavaScript 但禁用网络加载（`blockNetworkLoads`），仅渲染模板自带内容与本地封面。
+- 卡片高度默认按模板内容**自适应**（JS 在有限时间点采样内容高度并一次性上报，范围 80–2000dp；不使用持续观察器，避免高度上报与重组互相触发）；对写死 420px/375px 宽度的 Reeden 海报，宿主会把根容器宽度收敛到视口，避免横向溢出被裁；`layoutConfig.height`
+  只作为页面加载前的初始高度，加载后会按实际内容高度覆盖。
+- 仓库内提供可直接粘贴的示例模板：`app/src/main/assets/homepage/html_template_sample.html`。
+- 添加入口：首页右上角设置 → 首页模块管理 → 右上角的「+」（或列表底部的「添加自定义 HTML 模块」、
+  分组详情页的同名按钮），无需书源；若尚无分组会自动创建名为「自定义 HTML」的本地分组。也可在书源
+  模块浏览的「添加模块」弹窗中选择「自定义 HTML」。打开弹窗后点「载入示例模板」即可填入样例。
+
+### 注入字段（Injected Payload）
+
+`customHtml` 渲染时注入的 `window.__REEDEN_SHARE_PAYLOAD__` 由本地数据生成，常用字段：
+
+注入的 payload 是**全类型字段超集**，一次生成所有 Reeden 模板类型需要的字段；模板只读取自己需要的部分，
+无需依赖 `reeden-template-type` 是否匹配。所有字段均来自本地阅读记录、书架与书签。
+
+| 字段组 | 关键字段 | 对应模板类型 |
+|:--|:--|:--|
+| `profile` / `generatedAt` / `appearance` | `name`、`bio`、`colorTheme`、`showCover`、`hideComment` | 通用 |
+| `bookList` / `books` / `cards` / `gallery` / `list` / `book` | `items[].title/author/cover/description/tags/readStatusText/readProgressPercentText` | `bookList` |
+| `cover` | `title`、`author`、`cover` | `cover` |
+| `myReading` | `totalCount/finishedCount/displayCount/goalBooks/books` | `myReading` |
+| `statistics` | `totalMinutes/totalWords/totalDays/noteCount/wordsPerMinute/monthlyRecords[].readMinutes` | `statistics` |
+| `goal` | `todayWords/todayMinutes/goalWords/goalMinutes/goalBooks/yearlyBooks/yearlyMinutes/motto` | `dailyGoal`、`yearlyGoal` |
+| `review` | `content/createdAt/author/rating` | `review` |
+| `note` | `description/commentSegments/sectionName/createAt` | `note` |
+| `theme` / `screens` | `colors.*`、`screens[].page/label/darkMode` | `themePreview` |
+| `characterChat` / `relationGraph` | `messages`、`nodes/relations` | `characterChat`、`characterRelation` |
+| `params` | `layout/theme/angle/depth/pitch/showCaptions/showControls/autoplay/subtitle/title/motto` | 3D 画廊系列 |
+
+`items[].cover` 是本地封面的 `data:` URI（无封面时为 `null`）；私密书籍不注入。
+`statistics.monthlyRecords` 按阅读记录月份聚合；`note` 取最近一条书签正文；`goal` 的今日数据来自当天阅读记录。
 
 ## 3. 布局配置 (LayoutConfig)
 
@@ -55,6 +98,7 @@
 | `columns` | `Int`    | `grid`, `waterfall`, `infiniteGrid` | 3   | 每行显示的列数                                 |
 | `icon`    | `String` | `buttonGroup`                       | -   | 按钮组的默认统一图标 URL                          |
 | `icons`   | `Object` | `buttonGroup`                       | -   | 图标映射表。例：`{"排行": "http://path/to/icon"}` |
+| `height`  | `Int`    | `customHtml`                        | 320 | 初始高度（dp，80–1200）；加载后按内容自适应覆盖        |
 
 ## 4. 数据绑定逻辑 (Data Binding)
 
@@ -101,6 +145,15 @@
     "kindTitle": "全部",
     "layoutConfig": {
       "columns": 2
+    }
+  },
+  {
+    "key": "reading_stats",
+    "type": "customHtml",
+    "title": "阅读统计",
+    "args": "<!DOCTYPE html><html>...完整的单文件 HTML 模板...</html>",
+    "layoutConfig": {
+      "height": 320
     }
   }
 ]

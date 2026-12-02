@@ -60,6 +60,7 @@ import io.legado.app.ui.main.homepage.modules.CardModule
 import io.legado.app.ui.main.homepage.modules.GridModule
 import io.legado.app.ui.main.homepage.modules.GridRankingModule
 import io.legado.app.ui.main.homepage.modules.HomepageModuleSkeleton
+import io.legado.app.ui.main.homepage.modules.HtmlTemplateModule
 import io.legado.app.ui.main.homepage.modules.RankingModule
 import io.legado.app.ui.main.homepage.modules.WaterfallItem
 import io.legado.app.ui.theme.LegadoTheme
@@ -150,7 +151,10 @@ fun HomepageModuleFeed(
                                 put(moduleUi.globalId, sourceTitle)
                             }
                         },
-                        onNavigate = if (moduleUi.type == HomepageModuleType.ButtonGroup) {
+                        onNavigate = if (
+                            moduleUi.type == HomepageModuleType.ButtonGroup ||
+                            moduleUi.type == HomepageModuleType.CustomHtml
+                        ) {
                             null
                         } else {
                             {
@@ -290,6 +294,25 @@ fun HomepageModuleFeed(
                                 modifier = Modifier.fillMaxWidth(),
                                 columns = moduleUi.config["layout_columns"]?.toIntOrNull() ?: 5,
                                 layoutConfig = moduleUi.layoutConfig
+                            )
+                        }
+                    }
+
+                    is ModuleLoadState.Html -> {
+                        item(
+                            key = "html_${moduleUi.globalId}",
+                            span = StaggeredGridItemSpan.FullLine
+                        ) {
+                            val height = moduleUi.config["layout_height"]
+                                ?.toIntOrNull()
+                                ?.dp
+                                ?.coerceIn(80.dp, 1200.dp)
+                                ?: 320.dp
+                            HtmlTemplateModule(
+                                html = state.html,
+                                payloadJson = state.payloadJson,
+                                height = height,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }

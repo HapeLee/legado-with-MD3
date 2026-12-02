@@ -2255,6 +2255,13 @@
     <string name="homepage_edit_module">编辑模块</string>
     <string name="homepage_type_label">类型</string>
     <string name="homepage_layout_config_label">布局配置</string>
+    <string name="homepage_custom_html_label">HTML 模板</string>
+    <string name="homepage_custom_html_hint">粘贴单文件 HTML，支持 Reeden 分享模板契约</string>
+    <string name="homepage_custom_html_height_hint">布局配置可用 {"height": 320} 设置卡片高度（dp）</string>
+    <string name="homepage_html_template_empty">HTML 模板内容为空</string>
+    <string name="homepage_custom_html_load_sample">载入示例模板</string>
+    <string name="homepage_add_custom_html">添加自定义 HTML 模块</string>
+    <string name="homepage_custom_html_set_name">自定义 HTML</string>
     <string name="homepage_edit_raw_json">编辑原始 JSON (LayoutConfig)</string>
     <string name="home_recent_reading">最近阅读</string>
     <string name="home_recent_book_position">第 %1$d 本，共 %2$d 本</string>

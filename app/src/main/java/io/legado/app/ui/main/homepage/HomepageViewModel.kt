@@ -7,9 +7,12 @@ import io.legado.app.base.BaseViewModel
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.data.entities.SearchBook
+import io.legado.app.data.repository.BookmarkRepository
+import io.legado.app.data.repository.ReadRecordRepository
 import io.legado.app.data.repository.BookSourceRepository
 import io.legado.app.data.repository.SearchRepository
 import io.legado.app.domain.gateway.HomepageModulesGateway
+import io.legado.app.domain.gateway.HomeDashboardGateway
 import io.legado.app.domain.gateway.HomepageSettingsGateway
 import io.legado.app.domain.model.BookShelfState
 import io.legado.app.domain.model.BookshelfConflict
@@ -64,7 +67,16 @@ class HomepageViewModel(
     private val resolveBookShelfStateUseCase: ResolveBookShelfStateUseCase,
     private val addToBookshelfUseCase: AddToBookshelfUseCase,
     private val resolveBookshelfConflictUseCase: ResolveBookshelfConflictUseCase,
+    private val homeDashboardGateway: HomeDashboardGateway,
+    private val readRecordRepository: ReadRecordRepository,
+    private val bookmarkRepository: BookmarkRepository,
 ) : BaseViewModel(application) {
+
+    private val htmlTemplatePayloadBuilder = HtmlTemplatePayloadBuilder(
+        homeDashboardGateway = homeDashboardGateway,
+        readRecordRepository = readRecordRepository,
+        bookmarkRepository = bookmarkRepository,
+    )
 
     private val _bookshelf = MutableStateFlow<Set<BookShelfKey>>(emptySet())
 
@@ -465,6 +477,17 @@ class HomepageViewModel(
 
     private fun loadModule(module: ModuleItem) {
         loadJobs[module.id]?.cancel()
+        // 自定义 HTML 模板不依赖书源，但会注入本地阅读数据作为真实 payload
+        if (module.type == HomepageModuleType.CustomHtml.key) {
+            loadJobs[module.id] = viewModelScope.launch {
+                val payloadJson = runCatching { htmlTemplatePayloadBuilder.build() }
+                    .getOrDefault("{}")
+                _moduleContentStates.update {
+                    it + (module.id to ModuleLoadState.Html(module.args.orEmpty(), payloadJson))
+                }
+            }
+            return
+        }
         val rankingKindTitles = module.rankingKindTitles()
         if (rankingKindTitles != null) {
             loadJobs[module.id] = viewModelScope.launch {
@@ -739,6 +762,40 @@ class HomepageViewModel(
         viewModelScope.launch {
             val source = bookSourceRepository.getBookSource(sourceUrl)
             if (source != null) ensureSetForSource(sourceUrl, source.bookSourceName)
+            gateway.upsertAll(listOf(module))
+            _pendingUserModules.update { list -> if (list.any { it.id == id }) list else list + module }
+            notifyConfigChanged()
+        }
+    }
+
+    /**
+     * 从「首页模块管理」直接添加自定义 HTML 模块。
+     * 未指定分组时自动创建/复用一个本地分组，不依赖任何书源。
+     */
+    fun addHtmlModule(targetSetId: String?, def: ModuleDef) {
+        val key = def.key.ifBlank { def.title }
+        val sourceUrl = "local_html"
+        viewModelScope.launch {
+            val setId = targetSetId?.takeIf { it.isNotBlank() } ?: run {
+                val localSetId = "local_html"
+                if (gateway.getCustomSetById(localSetId) == null) {
+                    gateway.upsertCustomSet(
+                        CustomSetItem(
+                            id = localSetId,
+                            name = getApplication<Application>().getString(
+                                R.string.homepage_custom_html_set_name
+                            )
+                        )
+                    )
+                }
+                localSetId
+            }
+            val id = ModuleDef.globalIdOf(sourceUrl, key, setId)
+            val module = ModuleItem(
+                id = id, sourceUrl = sourceUrl, moduleKey = key, type = def.type, title = def.title,
+                args = def.args, layoutConfig = def.layoutConfig, url = def.url, isEnabled = true,
+                isUserCreated = true, customSetId = setId, syncedAt = System.currentTimeMillis()
+            )
             gateway.upsertAll(listOf(module))
             _pendingUserModules.update { list -> if (list.any { it.id == id }) list else list + module }
             notifyConfigChanged()

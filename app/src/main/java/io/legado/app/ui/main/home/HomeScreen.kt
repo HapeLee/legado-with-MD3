@@ -247,6 +247,9 @@ fun HomeRouteScreen(
             onAddCustomModule = { sourceUrl, targetSetId, def ->
                 homepageViewModel.addCustomModule(sourceUrl, targetSetId, def)
             },
+            onAddHtmlModule = { targetSetId, def ->
+                homepageViewModel.addHtmlModule(targetSetId, def)
+            },
             onAddButtonGroupFromKinds = { sourceUrl, targetSetId, title, kinds ->
                 homepageViewModel.addButtonGroupFromKinds(sourceUrl, targetSetId, title, kinds)
             },

@@ -400,6 +400,10 @@ fun HomepageModuleSkeleton(
             // ButtonGroup loads instantly (no network), no skeleton needed
         }
 
+        HomepageModuleType.CustomHtml -> {
+            // 自定义 HTML 从本地 args 直接渲染，无需骨架屏
+        }
+
         HomepageModuleType.Unknown -> {}
     }
 }

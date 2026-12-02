@@ -1573,6 +1573,13 @@
     <string name="homepage_edit_module">編輯模塊</string>
     <string name="homepage_type_label">類型</string>
     <string name="homepage_layout_config_label">佈局配置</string>
+    <string name="homepage_custom_html_label">HTML 模板</string>
+    <string name="homepage_custom_html_hint">粘貼單文件 HTML，支援 Reeden 分享模板契約</string>
+    <string name="homepage_custom_html_height_hint">佈局配置可用 {"height": 320} 設定卡片高度（dp）</string>
+    <string name="homepage_html_template_empty">HTML 模板內容為空</string>
+    <string name="homepage_custom_html_load_sample">載入示例模板</string>
+    <string name="homepage_add_custom_html">加入自訂 HTML 模組</string>
+    <string name="homepage_custom_html_set_name">自訂 HTML</string>
     <string name="homepage_edit_raw_json">編輯原始 JSON (LayoutConfig)</string>
     <string name="home_recent_reading">最近閱讀</string>
     <string name="home_recent_book_position">第 %1$d 本，共 %2$d 本</string>

@@ -11,9 +11,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.google.gson.JsonParser
@@ -31,6 +33,9 @@ import io.legado.app.ui.widget.components.divider.PillHeaderDivider
 import io.legado.app.ui.widget.components.settingItem.CompactClickableSettingItem
 import io.legado.app.ui.widget.components.settingItem.CompactDropdownSettingItem
 import io.legado.app.ui.widget.components.text.AppText
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class AddDialogPrefill(
     val title: String = "",
@@ -58,6 +63,9 @@ fun <T> AddCustomModuleDialog(
     var args by remember(data) { mutableStateOf(prefillArgs) }
     var layoutConfig by remember(data) { mutableStateOf(prefillLayoutConfig) }
     var showRawLayoutConfig by remember(data) { mutableStateOf(false) }
+    val isHtmlTemplate = type == HomepageModuleType.CustomHtml.key
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     val hasVisualizableKeys = remember(layoutConfig) {
         runCatching {
@@ -90,13 +98,15 @@ fun <T> AddCustomModuleDialog(
                     label = stringResource(R.string.homepage_title_label),
                     modifier = Modifier.fillMaxWidth()
                 )
-                AppTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    backgroundColor = LegadoTheme.colorScheme.onSheetContent,
-                    label = "URL",
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (!isHtmlTemplate) {
+                    AppTextField(
+                        value = url,
+                        onValueChange = { url = it },
+                        backgroundColor = LegadoTheme.colorScheme.onSheetContent,
+                        label = "URL",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 val typeList = remember(canSelectInfinite) {
                     HomepageModuleType.entries.filter {
                         it != HomepageModuleType.Unknown && (canSelectInfinite || !HomepageViewModel.isInfinite(
@@ -131,13 +141,46 @@ fun <T> AddCustomModuleDialog(
                     value = args,
                     onValueChange = { args = it },
                     backgroundColor = LegadoTheme.colorScheme.onSheetContent,
-                    label = "Args (JSON)",
+                    label = if (isHtmlTemplate) {
+                        stringResource(R.string.homepage_custom_html_label)
+                    } else {
+                        "Args (JSON)"
+                    },
+                    placeholderText = if (isHtmlTemplate) {
+                        stringResource(R.string.homepage_custom_html_hint)
+                    } else {
+                        null
+                    },
+                    minLines = if (isHtmlTemplate) 6 else 1,
+                    maxLines = if (isHtmlTemplate) 12 else Int.MAX_VALUE,
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 PillHeaderDivider(
                     title = stringResource(R.string.homepage_layout_config_label)
                 )
+
+                if (isHtmlTemplate) {
+                    AppText(
+                        text = stringResource(R.string.homepage_custom_html_height_hint),
+                        color = LegadoTheme.colorScheme.onSurfaceVariant,
+                        style = LegadoTheme.typography.bodySmall,
+                    )
+                    CompactClickableSettingItem(
+                        title = stringResource(R.string.homepage_custom_html_load_sample),
+                        onClick = {
+                            scope.launch(Dispatchers.IO) {
+                                runCatching {
+                                    context.assets.open("homepage/html_template_sample.html").use {
+                                        it.readBytes().toString(Charsets.UTF_8)
+                                    }
+                                }.getOrNull()?.let { sample ->
+                                    withContext(Dispatchers.Main) { args = sample }
+                                }
+                            }
+                        },
+                    )
+                }
 
                 if (hasVisualizableKeys) {
                     JsonConfigEditor(

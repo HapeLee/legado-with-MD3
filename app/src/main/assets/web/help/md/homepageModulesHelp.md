@@ -18,8 +18,8 @@
 | **title**        | `String` | 是  | 模块默认标题。用户可在本地自定义覆盖。                                   |
 | **kindTitle**    | `String` | 否  | 用于匹配书源「发现」规则中的分类标题。匹配成功后自动继承其 URL 和规则。                |
 | **url**          | `String` | 否  | 显式指定数据接口 URL。优先级高于 `kindTitle`。支持变量替换。                |
-| **args**         | `String` | 否  | 附加参数。在 `buttonGroup` 类型中为 JSON 数组字符串。                 |
-| **layoutConfig** | `Object` | 否  | 布局配置对象，用于调整列数、行数、图标等。详见 [布局配置](#3-布局配置-layoutconfig)。 |
+| **args**         | `String` | 否  | 附加参数。在 `buttonGroup` 类型中为 JSON 数组字符串；在 `customHtml` 类型中为完整的 HTML 模板文本。 |
+| **layoutConfig** | `Object` | 否  | 布局配置对象，用于调整列数、行数、图标、卡片高度等。详见 [布局配置](#3-布局配置-layoutconfig)。 |
 
 ---
 
@@ -47,6 +47,25 @@
 | 类型 (Type)     | 描述    | 特点                                          |
 |:--------------|:------|:--------------------------------------------|
 | `buttonGroup` | 快捷按钮组 | 渲染为一组圆形/图标按钮，支持自动填充宽度与自动分列。通常用于放置常用分类或功能入口。 |
+| `customHtml`  | 自定义 HTML 模板 | 用 WebView 渲染 `args` 中的单文件 HTML，不请求书源。推荐遵循 Reeden 分享模板契约。 |
+
+### 自定义 HTML 模板（`customHtml`）
+
+- 模板文本存放在 `args` 中，必须是**单文件 HTML**：CSS/JS 全部内联，无 CDN、网络字体和外链图片。
+- 推荐遵循 Reeden 分享模板契约：`reeden-template-*` meta 声明、`window.ReedenShareTemplateMock`
+  预览数据、`window.ReedenShareTemplate.render(payload)` 渲染入口，以及 `data-reeden-capture=""` 截图根节点。
+- 首页宿主会注入 `window.__REEDEN_SHARE_PAYLOAD__`（来自本地阅读记录的真实数据），并在页面加载完成后再次调用 `window.ReedenShareTemplate.render(payload)`；即使模板只写了 `render(window.ReedenShareTemplateMock)` 也会切换到真实数据。建议模板使用 `render(window.__REEDEN_SHARE_PAYLOAD__ || window.ReedenShareTemplateMock)`，保证直接打开 HTML 时仍有预览。
+- 注入字段是**全类型超集**，一次生成所有 Reeden 模板类型所需字段，模板只读自己需要的部分：
+  - 书单/封面：`bookList.items`、`books`、`cards`、`gallery`、`list`、`book`、`cover`（`title/author/cover/description/tags/readStatusText/readProgressPercentText`）；
+  - 阅读/统计：`myReading`（`totalCount/finishedCount/books`）、`statistics`（`totalMinutes/totalWords/totalDays/noteCount/monthlyRecords`）；
+  - 目标：`goal`（`todayWords/todayMinutes/goalWords/goalMinutes/goalBooks/yearlyBooks/yearlyMinutes`）；
+  - 书评/笔记：`review`、`note`（`description/commentSegments/sectionName/createAt`）；
+  - 主题/角色：`theme`、`screens`、`characterChat`、`relationGraph`；
+  - 通用：`appearance`、`profile`、`generatedAt`、`params`（3D 画廊的布局/配色/文案参数）。
+  - 本地封面转成 data URI，私密书籍不注入；笔记取最近一条书签正文，统计按阅读记录真实聚合。
+- WebView 启用 JavaScript 但禁用网络加载；封面为本地 data URI，仍可正常显示。
+- 卡片高度默认按模板内容自适应（范围 80–2000dp，加载后有限次采样并按内容高度设置一次）；对写死宽度的 Reeden 海报会自动收敛到屏幕宽度避免横向裁切；`layoutConfig.height` 仅作为加载前初始高度。
+- 添加入口：首页右上角设置 → 首页模块管理 → 右上角的「+」（或列表底部/分组详情页的「添加自定义 HTML 模块」），无需书源；若尚无分组会自动创建名为「自定义 HTML」的本地分组。也可在书源模块浏览的「添加模块」弹窗中选择「自定义 HTML」。弹窗内可点「载入示例模板」快速填入样例。
 
 ---
 
@@ -59,6 +78,7 @@
 | `columns`     | `Int`    | `grid`, `waterfall`, `infiniteGrid` | 3   | 每行显示的列数。                                 |
 | `icon`        | `String` | `buttonGroup`                       | -   | 按钮组的默认统一图标 URL。                          |
 | `icons`       | `Object` | `buttonGroup`                       | -   | 图标映射表。例：`{"排行": "http://path/to/icon"}`。 |
+| `height`      | `Int`    | `customHtml`                        | 320 | 初始高度（dp，80–1200）；加载后按内容自适应覆盖。        |
 
 ---
 
@@ -109,6 +129,15 @@
     "kindTitle": "全部",
     "layoutConfig": {
       "columns": 2
+    }
+  },
+  {
+    "key": "reading_stats",
+    "type": "customHtml",
+    "title": "阅读统计",
+    "args": "<!DOCTYPE html><html>...完整的单文件 HTML 模板...</html>",
+    "layoutConfig": {
+      "height": 320
     }
   }
 ]
