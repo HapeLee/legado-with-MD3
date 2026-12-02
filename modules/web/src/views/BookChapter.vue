@@ -43,14 +43,14 @@
           <div class="iconfont">&#58892;</div>
           <div class="icon-text">书架</div>
         </div>
-        <div class="tool-icon" :class="{ 'no-point': noPoint }" @click="toTop">
+        <div class="tool-icon" :class="{ 'no-point': noPoint }" @click="jumpFromToolbar(top)">
           <div class="iconfont">&#58914;</div>
           <div class="icon-text">顶部</div>
         </div>
         <div
           class="tool-icon"
           :class="{ 'no-point': noPoint }"
-          @click="toBottom"
+          @click="jumpFromToolbar(bottom)"
         >
           <div class="iconfont">&#58915;</div>
           <div class="icon-text">底部</div>
@@ -346,17 +346,12 @@ watch(
   width => checkPageWidth(width),
 )
 // 顶部底部跳转
-const top = ref()
-const bottom = ref()
-const toTop = () => {
-  cancelPendingPage()
-  pauseAutoPage()
-  jump(top.value)
-}
-const toBottom = () => {
-  cancelPendingPage()
-  pauseAutoPage()
-  jump(bottom.value)
+const top = ref<HTMLElement>()
+const bottom = ref<HTMLElement>()
+const jumpFromToolbar = (target: HTMLElement | undefined) => {
+  if (!canJump || !target) return
+  onUserScrollInput()
+  jumpWithKeyboardLock(target)
 }
 
 // 书架路由切换
@@ -672,6 +667,11 @@ const finishJump = () => {
   }
 }
 
+const jumpWithKeyboardLock = (target: number | HTMLElement, duration?: number) => {
+  canJump = false
+  jump(target, { duration, callback: finishJump })
+}
+
 // 监听方向键
 const handleKeyPress = (event: KeyboardEvent) => {
   if (bookshelfConfirmation || !canJump) return
@@ -695,11 +695,7 @@ const handleKeyPress = (event: KeyboardEvent) => {
       if (document.documentElement.scrollTop === 0) {
         ElMessage.warning('已到达页面顶部')
       } else {
-        canJump = false
-        jump(0 - document.documentElement.clientHeight + 100, {
-          duration: store.config.jumpDuration,
-          callback: finishJump,
-        })
+        jumpWithKeyboardLock(100 - viewportHeight(), store.config.jumpDuration)
       }
       break
     case 'ArrowDown':
@@ -713,11 +709,7 @@ const handleKeyPress = (event: KeyboardEvent) => {
       ) {
         ElMessage.warning('已到达页面底部')
       } else {
-        canJump = false
-        jump(document.documentElement.clientHeight - 100, {
-          duration: store.config.jumpDuration,
-          callback: finishJump,
-        })
+        jumpWithKeyboardLock(viewportHeight() - 100, store.config.jumpDuration)
       }
       break
   }
@@ -800,6 +792,9 @@ onMounted(async () => {
     }),
   )
   initXboxGamepad({
+    onScrollInput: () => {
+      if (!leavingReader) onUserScrollInput()
+    },
     onToggleCatalog: () => {
       popCataVisible.value = !popCataVisible.value
     },
