@@ -203,7 +203,9 @@ const startAutoPage = () => {
     const elapsed = now - autoPageLastFrame
     autoPageLastFrame = now
     // 与App端一致：每帧滚动 视口高度 / (速度秒数 × 1000ms) × 本帧毫秒数
-    if (!pendingPage) window.scrollBy(0, (window.innerHeight / autoPageDurationMs()) * elapsed)
+    if (!pendingPage && !pageScroll) {
+      window.scrollBy(0, (window.innerHeight / autoPageDurationMs()) * elapsed)
+    }
     // 未开启无限加载时章末不会再有新内容：停在章末，不继续空转
     if (!infiniteLoading.value && atChapterEnd()) {
       pauseAutoPage(0)
@@ -422,19 +424,25 @@ const getContent = (index: number, chapterPos = 0) => {
   )
 }
 
-// 无限加载使用实际可滚动距离，空格在正文追加后仍以第一次按键的绝对位置为准。
+// 无限加载追加正文后，继续滚到本次翻页的目标位置。
 const continuationFailed = ref(false)
 const pageScrollTolerance = 3
+const fastPageScrollDuration = 180
 let continuationRequest: AbortController | undefined
 let continuationFrame = 0
-let pendingPage: { target: number; waitingAt: number } | undefined
-let pageForwardQueued = false
+let pendingPage: { target: number; waitingAt: number; duration: number } | undefined
+let pageScroll: { target: number; frame: number } | undefined
+let queuedPageDuration: number | undefined
 let leavingReader = false
 let bookshelfConfirmation: Promise<boolean> | undefined
 
 const cancelPendingPage = () => {
   pendingPage = undefined
-  pageForwardQueued = false
+  queuedPageDuration = undefined
+  if (pageScroll) {
+    cancelAnimationFrame(pageScroll.frame)
+    pageScroll = undefined
+  }
 }
 
 const resetContinuation = () => {
@@ -456,7 +464,35 @@ const scrollEnd = () => Math.max(
   0,
   (document.scrollingElement ?? document.documentElement).scrollHeight - viewportHeight(),
 )
-const scrollToPageEnd = (top: number) => window.scrollTo({ top, behavior: 'instant' })
+const scrollToPageEnd = (target: number, duration: number) => {
+  if (pageScroll) cancelAnimationFrame(pageScroll.frame)
+  const start = window.scrollY
+  const distance = target - start
+  const finish = () => {
+    pageScroll = undefined
+    if (pendingPage) pendingPage.waitingAt = window.scrollY
+  }
+  if (
+    duration <= 0 || Math.abs(distance) <= pageScrollTolerance ||
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  ) {
+    window.scrollTo({ top: target, behavior: 'instant' })
+    finish()
+    return
+  }
+  const startedAt = performance.now()
+  const animate = (now: number) => {
+    const progress = Math.min((now - startedAt) / duration, 1)
+    const top = start + distance * progress * (2 - progress)
+    window.scrollTo({ top, behavior: 'instant' })
+    if (progress < 1) {
+      pageScroll = { target, frame: requestAnimationFrame(animate) }
+    } else {
+      finish()
+    }
+  }
+  pageScroll = { target, frame: requestAnimationFrame(animate) }
+}
 
 const loadContinuation = async (index: number) => {
   const request = new AbortController()
@@ -467,7 +503,7 @@ const loadContinuation = async (index: number) => {
     if (request.signal.aborted) return
     if (!data.isSuccess) {
       continuationFailed.value = true
-      cancelPendingPage()
+      pendingPage = undefined
       return
     }
     chapterData.value.push(prepareChapter(bookUrl, index, data.data))
@@ -475,7 +511,7 @@ const loadContinuation = async (index: number) => {
   } catch {
     if (request.signal.aborted) return
     continuationFailed.value = true
-    cancelPendingPage()
+    pendingPage = undefined
   } finally {
     if (continuationRequest === request) {
       continuationRequest = undefined
@@ -491,12 +527,9 @@ const scheduleContinuation = () => {
     const index = nextChapterIndex()
     const end = scrollEnd()
     if (pendingPage && (pendingPage.target <= end || index === undefined)) {
-      scrollToPageEnd(pendingPage.target)
-      if (pendingPage.target - window.scrollY <= pageScrollTolerance || index === undefined) {
-        cancelPendingPage()
-      } else {
-        pendingPage.waitingAt = window.scrollY
-      }
+      const { target, duration } = pendingPage
+      pendingPage = undefined
+      scrollToPageEnd(Math.min(target, end), duration)
     }
     if (index === undefined || continuationRequest || continuationFailed.value) return
     if (pendingPage || end - window.scrollY <= 1.5 * viewportHeight()) {
@@ -511,7 +544,8 @@ const retryContinuation = () => {
 }
 
 const onReaderScroll = () => {
-  if (pendingPage && Math.abs(window.scrollY - pendingPage.waitingAt) > pageScrollTolerance) {
+  if (!pageScroll && pendingPage &&
+      Math.abs(window.scrollY - pendingPage.waitingAt) > pageScrollTolerance) {
     cancelPendingPage()
   }
   scheduleContinuation()
@@ -616,23 +650,25 @@ const toPreChapter = () => {
 }
 
 let canJump = true
-const pageForward = () => {
+const pageForward = (duration: number) => {
   pauseAutoPage()
-  const target = window.scrollY + Math.max(1, viewportHeight() - 100)
-  scrollToPageEnd(target)
-  const waitingAt = window.scrollY
+  const start = pageScroll?.target ?? window.scrollY
+  const target = start + Math.max(1, viewportHeight() - 100)
+  const waitingAt = Math.min(target, scrollEnd())
   if (target - waitingAt > pageScrollTolerance && nextChapterIndex() !== undefined) {
     continuationFailed.value = false
-    pendingPage = { target, waitingAt }
+    pendingPage = { target, waitingAt, duration }
   }
+  scrollToPageEnd(waitingAt, duration)
   scheduleContinuation()
 }
 
 const finishJump = () => {
   canJump = true
-  if (pageForwardQueued) {
-    pageForwardQueued = false
-    pageForward()
+  if (queuedPageDuration !== undefined) {
+    const duration = queuedPageDuration
+    queuedPageDuration = undefined
+    pageForward(duration)
   }
 }
 
@@ -667,6 +703,7 @@ const handleKeyPress = (event: KeyboardEvent) => {
       }
       break
     case 'ArrowDown':
+      if (infiniteLoading.value) break
       event.stopPropagation()
       event.preventDefault()
       if (
@@ -688,30 +725,32 @@ const handleKeyPress = (event: KeyboardEvent) => {
 
 const onReaderKeyDown = (event: KeyboardEvent) => {
   if (bookshelfConfirmation) return
-  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+  const { key, target } = event
+  const isForwardKey = key === ' ' || key === 'PageDown' || key === 'ArrowDown'
+  if (
+    infiniteLoading.value && isForwardKey && showContent.value && !leavingReader &&
+    !event.defaultPrevented && !event.shiftKey && !event.ctrlKey && !event.altKey &&
+    !event.metaKey && !event.isComposing && !popCataVisible.value && !readSettingsVisible.value &&
+    !(target instanceof Element && target.closest(
+      'button, input, select, textarea, a[href], summary, [contenteditable], [tabindex], [role="button"]',
+    ))
+  ) {
+    event.preventDefault()
+    if (event.repeat || pendingPage) return
+    const duration = key === 'ArrowDown' ? store.config.jumpDuration : fastPageScrollDuration
+    if (canJump) pageForward(duration)
+    else queuedPageDuration = duration
+    return
+  }
+
+  if (key === 'ArrowUp' || (key === 'ArrowDown' && !infiniteLoading.value)) {
     event.preventDefault()
     event.stopPropagation()
   }
-  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) {
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End'].includes(key) ||
+      (key === ' ' && event.shiftKey)) {
     cancelPendingPage()
   }
-  if (
-    event.defaultPrevented || event.key !== ' ' || event.shiftKey || event.ctrlKey ||
-    event.altKey || event.metaKey || event.isComposing || leavingReader ||
-    !infiniteLoading.value || !showContent.value ||
-    popCataVisible.value || readSettingsVisible.value
-  ) return
-  if (event.target instanceof Element && event.target.closest(
-    'button, input, select, textarea, a[href], summary, [contenteditable], [tabindex], [role="button"]',
-  )) return
-
-  event.preventDefault()
-  if (event.repeat || pendingPage) return
-  if (!canJump) {
-    pageForwardQueued = true
-    return
-  }
-  pageForward()
 }
 
 onMounted(async () => {
