@@ -342,7 +342,7 @@ class CloudTtsViewModel(
                 appId = engine.appId,
                 model = engine.model,
                 optionsJson = engine.optionsJson,
-                customVoicesText = if (engine.provider == CloudTtsProviderType.BreezeTts) {
+                customVoicesText = if (engine.provider in CUSTOM_VOICE_SYNC_PROVIDERS) {
                     BreezeCloudTtsOptions.formatCustomVoicesText(engine.optionsJson)
                 } else {
                     ""
@@ -593,7 +593,7 @@ class CloudTtsViewModel(
     private fun saveEngine() = viewModelScope.launch {
         val engine = buildEngine() ?: return@launch
         engineGateway.upsert(engine)
-        val syncedCount = syncBreezeCustomVoices(engine)
+        val syncedCount = syncCustomEngineVoices(engine)
         _uiState.update { it.copy(engineEditor = null) }
         if (syncedCount > 0) {
             toast(application.getString(R.string.cloud_tts_engine_saved_with_voices, syncedCount))
@@ -602,12 +602,12 @@ class CloudTtsViewModel(
         }
     }
 
-    private suspend fun syncBreezeCustomVoices(engine: CloudTtsEngine): Int {
-        if (engine.provider != CloudTtsProviderType.BreezeTts) return 0
+    private suspend fun syncCustomEngineVoices(engine: CloudTtsEngine): Int {
+        if (engine.provider !in CUSTOM_VOICE_SYNC_PROVIDERS) return 0
         val customEntries = BreezeCloudTtsOptions.parseCustomVoices(engine.optionsJson)
         if (customEntries.isEmpty()) return 0
         val resolved = runCatching {
-            synthesizer.resolveBreezeCustomVoices(engine, customEntries)
+            synthesizer.resolveCustomVoices(engine, customEntries)
         }.getOrElse {
             customEntries.map { entry ->
                 io.legado.app.domain.model.readaloud.CloudTtsVoiceDescriptor(
@@ -640,6 +640,7 @@ class CloudTtsViewModel(
                                 format = defaultAudioFormat,
                             )
                         ),
+                        emotionCatalogJson = GSON.toJson(descriptor.styles),
                         managedBy = ReadAloudVoice.MANAGED_BY_USER,
                         revision = 1L,
                         createdAt = now,
@@ -812,7 +813,7 @@ class CloudTtsViewModel(
         }
         val old = editor.editingEngineId?.let { id -> engines.firstOrNull { it.id == id } }
         val now = System.currentTimeMillis()
-        val resolvedOptionsJson = if (provider == CloudTtsProviderType.BreezeTts) {
+        val resolvedOptionsJson = if (provider in CUSTOM_VOICE_SYNC_PROVIDERS) {
             BreezeCloudTtsOptions.updateCustomVoices(
                 optionsJson = editor.optionsJson.trim().ifBlank { "{}" },
                 customVoicesText = editor.customVoicesText,
@@ -1553,6 +1554,10 @@ private fun String.isHttpTtsImportUri(): Boolean {
 }
 
 private const val DEFAULT_ENGINE_VOICE_ID = "__engine_default__"
+private val CUSTOM_VOICE_SYNC_PROVIDERS = setOf(
+    CloudTtsProviderType.BreezeTts,
+    CloudTtsProviderType.FishAudio,
+)
 
 /** 用户音色可删除，外部目录音色可排除；其他自动目录由同步维护。 */
 internal fun isRemovable(voice: ReadAloudVoice): Boolean =

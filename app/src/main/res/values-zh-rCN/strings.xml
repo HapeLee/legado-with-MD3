@@ -3471,6 +3471,9 @@
     <string name="cloud_tts_breeze_custom_voices">预设 voc 音色列表（可选，每行一个）</string>
     <string name="cloud_tts_breeze_custom_voices_hint">支持 voc_xxx 或 名称=voc_xxx（换行或逗号分隔），保存引擎后自动同步到「音色」列表。</string>
     <string name="cloud_tts_breeze_options_json">扩展参数 JSON（guidance_scale、use_speaker_boost、language_code）</string>
+    <string name="cloud_tts_fish_custom_voices">预设 reference_id 音色列表（可选，每行一个）</string>
+    <string name="cloud_tts_fish_custom_voices_hint">支持 reference_id、名称=id 或直接粘贴 fish.audio/m/id 链接（换行或逗号分隔），保存引擎后自动同步到「音色」列表。</string>
+    <string name="cloud_tts_fish_options_json">扩展参数 JSON（latency、temperature、top_p、mp3_bitrate）</string>
     <string name="cloud_tts_engine_saved_with_voices">云 TTS 引擎已保存，并同步 %1$d 个音色</string>
     <string name="cloud_tts_voices_saved_count">已保存 %1$d 个音色预设</string>
     <string name="cloud_tts_search_remote_voices">在线搜索“%1$s”</string>

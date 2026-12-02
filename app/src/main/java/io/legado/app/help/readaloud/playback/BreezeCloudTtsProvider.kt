@@ -44,23 +44,49 @@ internal object BreezeCloudTtsOptions {
     private fun parseSingleToken(raw: String): BreezeCustomVoiceEntry? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
-        val separatorIndex = trimmed.indexOfFirst { it == '=' || it == ':' || it == '：' }
+        val separatorIndex = findAliasSeparatorIndex(trimmed)
         if (separatorIndex <= 0 || separatorIndex >= trimmed.lastIndex) {
-            return BreezeCustomVoiceEntry(id = trimmed)
+            return BreezeCustomVoiceEntry(id = normalizeVoiceIdToken(trimmed))
         }
         val left = trimmed.substring(0, separatorIndex).trim()
         val right = trimmed.substring(separatorIndex + 1).trim()
         if (left.isEmpty() || right.isEmpty()) {
-            return BreezeCustomVoiceEntry(id = left.ifEmpty { right })
+            return BreezeCustomVoiceEntry(id = normalizeVoiceIdToken(left.ifEmpty { right }))
         }
         return if (left.startsWith("voc_", ignoreCase = true) &&
             !right.startsWith("voc_", ignoreCase = true)
         ) {
-            BreezeCustomVoiceEntry(id = left, name = right)
+            BreezeCustomVoiceEntry(id = normalizeVoiceIdToken(left), name = right)
         } else {
-            BreezeCustomVoiceEntry(id = right, name = left)
+            BreezeCustomVoiceEntry(id = normalizeVoiceIdToken(right), name = left)
         }
     }
+
+    private fun findAliasSeparatorIndex(value: String): Int {
+        val equalsIndex = value.indexOf('=')
+        if (equalsIndex > 0) return equalsIndex
+        for (i in value.indices) {
+            val ch = value[i]
+            if (ch == '：') return i
+            if (ch == ':') {
+                val isUrlScheme = i + 2 < value.length && value[i + 1] == '/' && value[i + 2] == '/'
+                if (!isUrlScheme) return i
+            }
+        }
+        return -1
+    }
+
+    /**
+     * 兼容直接粘贴 Fish Audio 分享链接（如 `https://fish.audio/m/ca3007f96ae7499ab87d27ea3599956a`），
+     * 自动提取其中的 `reference_id`。
+     */
+    internal fun normalizeVoiceIdToken(raw: String): String {
+        val trimmed = raw.trim()
+        val match = FISH_MODEL_URL_REGEX.find(trimmed)
+        return match?.groupValues?.getOrNull(1)?.trim()?.takeIf(String::isNotEmpty) ?: trimmed
+    }
+
+    private val FISH_MODEL_URL_REGEX = Regex("(?:https?://)?(?:www\\.)?fish\\.audio/m/([^/?#\\s]+)", RegexOption.IGNORE_CASE)
 
     fun parseCustomVoices(optionsJson: String): List<BreezeCustomVoiceEntry> {
         val root = parseJsonObjectOrNull(optionsJson) ?: return emptyList()
@@ -225,7 +251,7 @@ internal class BreezeCloudTtsProvider(
     /**
      * 解析引擎自定义 `voc` 列表的展示信息（不拉取公共目录，专供保存引擎时快速同步音色预设）。
      */
-    internal fun resolveCustomVoices(
+    override fun resolveCustomVoices(
         engine: CloudTtsEngine,
         entries: List<BreezeCustomVoiceEntry>,
     ): List<CloudTtsVoiceDescriptor> {

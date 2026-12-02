@@ -924,7 +924,8 @@ private fun CloudTtsEngineEditorContent(
                                         model = option.profile.defaultModel,
                                         region = option.profile.regionOptions.firstOrNull()
                                             .orEmpty(),
-                                        customVoicesText = if (option == CloudTtsProviderType.BreezeTts &&
+                                        customVoicesText = if ((option == CloudTtsProviderType.BreezeTts ||
+                                            option == CloudTtsProviderType.FishAudio) &&
                                             editor.customVoicesText.isBlank()
                                         ) {
                                             BreezeCloudTtsOptions.formatCustomVoicesText(editor.optionsJson)
@@ -1067,6 +1068,24 @@ private fun CloudTtsEngineEditorContent(
                         editor.optionsJson,
                         { update(editor.copy(optionsJson = it)) },
                         stringResource(R.string.cloud_tts_breeze_options_json)
+                    )
+                }
+                if (provider == CloudTtsProviderType.FishAudio) {
+                    AppTextField(
+                        value = editor.customVoicesText,
+                        onValueChange = { update(editor.copy(customVoicesText = it)) },
+                        label = stringResource(R.string.cloud_tts_fish_custom_voices),
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    AppText(
+                        text = stringResource(R.string.cloud_tts_fish_custom_voices_hint),
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                    Field(
+                        editor.optionsJson,
+                        { update(editor.copy(optionsJson = it)) },
+                        stringResource(R.string.cloud_tts_fish_options_json)
                     )
                 }
                 if (provider == CloudTtsProviderType.Volcengine) {

@@ -39,13 +39,12 @@ class CloudTtsAudioSynthesizer(
             registry.get(engine.provider).searchVoices(engine, query)
         }
 
-    internal suspend fun resolveBreezeCustomVoices(
+    internal suspend fun resolveCustomVoices(
         engine: CloudTtsEngine,
         entries: List<BreezeCustomVoiceEntry>,
     ): List<CloudTtsVoiceDescriptor> =
         withContext(Dispatchers.IO) {
-            (registry.get(CloudTtsProviderType.BreezeTts) as BreezeCloudTtsProvider)
-                .resolveCustomVoices(engine, entries)
+            registry.get(engine.provider).resolveCustomVoices(engine, entries)
         }
 
     suspend fun synthesize(

@@ -21,6 +21,7 @@ enum class CloudTtsProviderType(val storageValue: String) {
     GeminiTts("gemini_tts"),
     Mimo("mimo"),
     BreezeTts("breeze_tts"),
+    FishAudio("fish_audio"),
     AzureSpeech("azure_speech"),
     AlibabaCloud("alibaba_cloud"),
     AwsPolly("aws_polly"),
@@ -85,6 +86,20 @@ val CloudTtsProviderType.profile: CloudTtsProviderProfile
                 "breeze-tts-2-multilingual",
             ),
             audioFormats = listOf("mp3", "wav", "aac", "opus", "flac"),
+            voiceCatalogType = CloudTtsVoiceCatalogType.Remote,
+        )
+        CloudTtsProviderType.FishAudio -> CloudTtsProviderProfile(
+            displayName = "Fish Audio",
+            defaultModel = "s2.1-pro-free",
+            modelOptions = listOf(
+                "s2.1-pro-free",
+                "s2.1-pro",
+                "s2-pro",
+                "drama-3",
+                "s3-pro",
+                "s1",
+            ),
+            audioFormats = listOf("mp3", "wav", "opus", "pcm"),
             voiceCatalogType = CloudTtsVoiceCatalogType.Remote,
         )
         CloudTtsProviderType.AzureSpeech -> CloudTtsProviderProfile(

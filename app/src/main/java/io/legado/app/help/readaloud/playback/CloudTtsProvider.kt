@@ -22,6 +22,12 @@ internal interface CloudTtsProvider {
                 voice.locale.contains(query, ignoreCase = true) ||
                 voice.id.contains(query, ignoreCase = true)
         }
+    fun resolveCustomVoices(
+        engine: CloudTtsEngine,
+        entries: List<BreezeCustomVoiceEntry>,
+    ): List<CloudTtsVoiceDescriptor> = entries.map { entry ->
+        CloudTtsVoiceDescriptor(id = entry.id, displayName = entry.name.ifBlank { entry.id })
+    }
     fun synthesize(engine: CloudTtsEngine, request: CloudTtsSynthesisRequest): CloudTtsAudio
 }
 
@@ -31,6 +37,7 @@ internal class CloudTtsProviderRegistry(
         GeminiCloudTtsProvider(),
         MimoCloudTtsProvider(),
         BreezeCloudTtsProvider(),
+        FishAudioCloudTtsProvider(),
         AzureSpeechCloudTtsProvider(),
         AlibabaCloudTtsProvider(),
         AwsPollyCloudTtsProvider(),
