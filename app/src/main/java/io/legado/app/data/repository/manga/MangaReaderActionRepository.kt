@@ -2,8 +2,12 @@ package io.legado.app.data.repository.manga
 
 import android.app.Application
 import android.graphics.Bitmap
+import androidx.core.net.toUri
 import coil3.ImageLoader
+import coil3.request.CachePolicy
+import coil3.request.ErrorResult
 import coil3.request.ImageRequest
+import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
 import io.legado.app.R
@@ -31,10 +35,17 @@ import io.legado.app.utils.ImageSaveUtils
 import io.legado.app.utils.isAbsUrl
 import io.legado.app.utils.isTrue
 import io.legado.app.utils.postEvent
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+
+data class MangaImageSource(
+    val url: String,
+    val chapterSubject: String? = null,
+)
 
 sealed interface MangaReaderActionPaymentResult {
     data class OpenUrl(
@@ -137,60 +148,133 @@ class MangaReaderActionRepository(
         bookUrl: String,
         sourceOrigin: String?,
         folderName: String = "Legado",
-    ): Boolean {
-        val result = imageLoader.execute(
-            ImageRequest.Builder(application)
-                .data(url)
-                .allowHardware(false)
-                .apply {
-                    extras[CoverExtras.Manga] = true
-                    extras[CoverExtras.MangaBookUrl] = bookUrl
-                    extras[CoverExtras.SourceOrigin] = sourceOrigin
-                }
-                .build()
-        )
-        val bitmap = requireNotNull(result.image).toBitmap()
-        val bytes = ByteArrayOutputStream().use { output ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 100, output)
-            output.toByteArray()
-        }
-        return ImageSaveUtils.saveImageToGallery(application, bytes, folderName = folderName)
-    }
+        chapterSubject: String? = null,
+    ): Boolean = saveImages(
+        pages = listOf(MangaImageSource(url, chapterSubject)),
+        bookUrl = bookUrl,
+        sourceOrigin = sourceOrigin,
+        folderName = folderName,
+        quality = 100,
+    )
 
     suspend fun prepareImageFile(
-        urls: List<String>,
+        pages: List<MangaImageSource>,
         bookUrl: String,
         sourceOrigin: String?,
     ): File {
-        require(urls.isNotEmpty())
-        val bitmaps = urls.map { loadBitmap(it, bookUrl, sourceOrigin) }
-        val bitmap = if (bitmaps.size == 1) bitmaps.single() else combineHorizontally(bitmaps)
-        val directory = File(application.cacheDir, "manga-actions").apply { mkdirs() }
-        return File(directory, "manga-${System.currentTimeMillis()}.jpg").also { file ->
-            FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        val bytes = renderJpegBytes(pages, bookUrl, sourceOrigin, quality = 95)
+        return withContext(Dispatchers.IO) {
+            val directory = File(application.cacheDir, "manga-actions").apply { mkdirs() }
+            File(directory, "manga-${System.currentTimeMillis()}.jpg").also { file ->
+                FileOutputStream(file).use { it.write(bytes) }
+            }
         }
     }
 
-    suspend fun saveImages(urls: List<String>, bookUrl: String, sourceOrigin: String?): Boolean {
-        val file = prepareImageFile(urls, bookUrl, sourceOrigin)
-        return ImageSaveUtils.saveImageToGallery(
-            application,
-            file.readBytes(),
-            folderName = "Legado"
+    suspend fun saveImages(
+        pages: List<MangaImageSource>,
+        bookUrl: String,
+        sourceOrigin: String?,
+        folderName: String = "Legado",
+        quality: Int = 95,
+    ): Boolean {
+        val bytes = renderJpegBytes(pages, bookUrl, sourceOrigin, quality = quality)
+        withContext(Dispatchers.IO) {
+            ImageSaveUtils.saveImageToGalleryOrThrow(application, bytes, folderName = folderName)
+        }
+        return true
+    }
+
+    suspend fun setBookCover(
+        bookUrl: String,
+        imageUrl: String,
+        chapterSubject: String? = null,
+    ) {
+        val book = withContext(Dispatchers.IO) { database.bookDao.getBook(bookUrl) } ?: return
+        val sourceFile = prepareImageFile(
+            pages = listOf(MangaImageSource(imageUrl, chapterSubject)),
+            bookUrl = book.bookUrl,
+            sourceOrigin = book.origin,
         )
+        withContext(Dispatchers.IO) {
+            val coverFile = File(LocalBook.getCoverPath(book)).apply { parentFile?.mkdirs() }
+            sourceFile.copyTo(coverFile, overwrite = true)
+            book.customCoverUrl = coverFile.toURI().toString()
+            database.bookDao.update(book)
+        }
     }
 
-    suspend fun setBookCover(bookUrl: String, imageUrl: String) {
-        val book = database.bookDao.getBook(bookUrl) ?: return
-        val sourceFile = prepareImageFile(listOf(imageUrl), book.bookUrl, book.origin)
-        val coverFile = File(LocalBook.getCoverPath(book)).apply { parentFile?.mkdirs() }
-        sourceFile.copyTo(coverFile, overwrite = true)
-        book.customCoverUrl = coverFile.toURI().toString()
-        database.bookDao.update(book)
+    private suspend fun renderJpegBytes(
+        pages: List<MangaImageSource>,
+        bookUrl: String,
+        sourceOrigin: String?,
+        quality: Int,
+    ): ByteArray {
+        require(pages.isNotEmpty())
+        val bitmaps = pages.map { loadBitmap(it.url, bookUrl, sourceOrigin, it.chapterSubject) }
+        val combined = if (bitmaps.size == 1) null else combineHorizontally(bitmaps)
+        val outputBitmap = combined ?: bitmaps.single()
+        return try {
+            withContext(Dispatchers.IO) {
+                ByteArrayOutputStream().use { output ->
+                    check(outputBitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)) {
+                        "Failed to encode image"
+                    }
+                    output.toByteArray()
+                }
+            }
+        } finally {
+            combined?.recycle()
+        }
     }
 
-    private suspend fun loadBitmap(url: String, bookUrl: String, sourceOrigin: String?): Bitmap {
-        val result = imageLoader.execute(
+    private suspend fun loadBitmap(
+        url: String,
+        bookUrl: String,
+        sourceOrigin: String?,
+        chapterSubject: String?,
+    ): Bitmap {
+        val uri = url.toUri()
+        val localData: Any? = when {
+            uri.scheme.equals("file", ignoreCase = true) -> uri.path?.let(::File) ?: uri
+            uri.scheme.equals("content", ignoreCase = true) ||
+                uri.scheme.equals("android.resource", ignoreCase = true) -> uri
+            uri.scheme == null && !url.isAbsUrl() && !url.startsWith("data:", true) -> File(url)
+            else -> null
+        }
+        if (localData != null) {
+            return decodeBitmapFromRequest(
+                ImageRequest.Builder(application)
+                    .data(localData)
+                    .diskCachePolicy(CachePolicy.DISABLED)
+                    .allowHardware(false)
+                    .build()
+            )
+        }
+        val book = withContext(Dispatchers.IO) { database.bookDao.getBook(bookUrl) }
+        if (book != null) {
+            val source = withContext(Dispatchers.IO) {
+                database.bookSourceDao.getBookSource(sourceOrigin ?: book.origin)
+            }
+            val (file, lease) = BookHelp.acquireReadingImage(
+                bookSource = source,
+                book = book,
+                src = url,
+                chapterSubject = chapterSubject,
+            )
+            return try {
+                decodeBitmapFromRequest(
+                    ImageRequest.Builder(application)
+                        .data(file)
+                        .diskCachePolicy(CachePolicy.DISABLED)
+                        .allowHardware(false)
+                        .build()
+                )
+            } finally {
+                lease.close()
+            }
+        }
+        return decodeBitmapFromRequest(
             ImageRequest.Builder(application)
                 .data(url)
                 .allowHardware(false)
@@ -198,10 +282,19 @@ class MangaReaderActionRepository(
                     extras[CoverExtras.Manga] = true
                     extras[CoverExtras.MangaBookUrl] = bookUrl
                     extras[CoverExtras.SourceOrigin] = sourceOrigin
+                    if (chapterSubject != null) {
+                        extras[CoverExtras.MangaChapterSubject] = chapterSubject
+                    }
                 }
                 .build()
         )
-        return requireNotNull(result.image).toBitmap()
+    }
+
+    private suspend fun decodeBitmapFromRequest(request: ImageRequest): Bitmap {
+        return when (val result = imageLoader.execute(request)) {
+            is SuccessResult -> result.image.toBitmap()
+            is ErrorResult -> throw result.throwable
+        }
     }
 
     private fun combineHorizontally(bitmaps: List<Bitmap>): Bitmap {
