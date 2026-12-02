@@ -1,7 +1,6 @@
 package io.legado.app.ui.main
 
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.scene.OverlayScene
@@ -18,22 +17,16 @@ class ModalOverlaySceneStrategyTest {
     private val scope = SceneStrategyScope<NavKey>()
 
     @Test
-    fun `search predictive back updates both overlay and reader from one progress`() = runBlocking {
-        val animation = SearchOverlayAnimation(underlayKey = "reader")
+    fun `page slide predictive back updates position and opacity from one progress`() = runBlocking {
+        val animation = PageSlideAnimation()
         animation.progress.snapTo(1f)
         animation.opacity.snapTo(1f)
-        animation.underlayOpacity.snapTo(0f)
 
         animation.previewBack(0.4f)
 
         assertEquals(true, animation.removing)
         assertEquals(1f - FastOutSlowInEasing.transform(0.4f), animation.progress.value, 0.0001f)
         assertEquals(animation.progress.value, animation.opacity.value, 0.0001f)
-        assertEquals(
-            LinearOutSlowInEasing.transform(0.4f),
-            animation.underlayOpacity.value,
-            0.0001f
-        )
     }
 
     @Test
@@ -77,7 +70,7 @@ class ModalOverlaySceneStrategyTest {
         val home = entry(MainRouteHome)
         val reader = entry(MainRouteReadBook(bookUrl = "book-url"), overlay = true)
         val searchOverlay = entry(
-            MainRouteSearchContent(bookUrl = "book-url"), overlay = true, searchSlide = true,
+            MainRouteSearchContent(bookUrl = "book-url"), overlay = true,
         )
         val searchPlain = entry(MainRouteSearchContent(bookUrl = "book-url"))
 
@@ -105,11 +98,9 @@ class ModalOverlaySceneStrategyTest {
     private fun entry(
         key: NavKey,
         overlay: Boolean = false,
-        searchSlide: Boolean = false,
     ): NavEntry<NavKey> =
         NavEntry(
             key = key,
-            metadata = (if (overlay) ModalOverlaySceneStrategy.modalOverlay() else emptyMap()) +
-                    (if (searchSlide) ModalOverlaySceneStrategy.searchSlide() else emptyMap()),
+            metadata = if (overlay) ModalOverlaySceneStrategy.modalOverlay() else emptyMap(),
         ) {}
 }

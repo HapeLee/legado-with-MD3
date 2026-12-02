@@ -4060,6 +4060,12 @@
     <string name="page_anim_parallax">Parallax</string>
     <string name="bookmark_target_content_mismatch">The content has changed or its original location can no longer be verified, redirect anyway?</string>
     <string name="search_content_changed">The content or processing settings changed. Please search again.</string>
+    <string name="search_content_stop">Stop search</string>
+    <string name="search_content_this_book">This book only</string>
+    <string name="search_content_no_history">No search history</string>
+    <string name="search_content_clear_history">Clear search history</string>
+    <string name="search_content_current_chapter">Current chapter</string>
+    <string name="search_content_no_matches">No matching content</string>
     <string name="a11y_close_read_menu">Close reading menu</string>
     <string name="a11y_open_playback">Open player</string>
     <string name="a11y_open_playback_named">Open player for %1$s</string>

@@ -31,6 +31,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.itos.coui.textfield.CouiTextFieldDefaults
 import io.legado.app.ui.theme.ComposeEngine
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.coui.AppCouiTextField
@@ -498,7 +499,7 @@ fun AppDenseTextField(
 
     AppTextField(
         state = state,
-        modifier = modifier.heightIn(min = denseMinHeight),
+        modifier = if (isCoui) modifier else modifier.heightIn(min = denseMinHeight),
         enabled = enabled,
         readOnly = readOnly,
         backgroundColor = denseBackgroundColor,
@@ -632,6 +633,8 @@ private fun Modifier.oxygenInputSemantics(isError: Boolean): Modifier {
 }
 
 @Composable
-private fun appTextFieldShape(): Shape =
-    if (LegadoTheme.composeEngine == ComposeEngine.Oxygen) io.oxygenx.ui.basic.TextFieldDefaults.shape
-    else TextFieldDefaults.shape
+private fun appTextFieldShape(): Shape = when (LegadoTheme.composeEngine) {
+    ComposeEngine.Coui -> CouiTextFieldDefaults.shape
+    ComposeEngine.Oxygen -> io.oxygenx.ui.basic.TextFieldDefaults.shape
+    else -> TextFieldDefaults.shape
+}

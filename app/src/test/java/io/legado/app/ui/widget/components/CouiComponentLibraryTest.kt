@@ -1,24 +1,35 @@
 package io.legado.app.ui.widget.components
 
 import android.app.Application
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import com.itos.coui.textfield.CouiTextFieldDefaults
+import com.itos.coui.textfield.TextField as CouiTextField
 import io.legado.app.R
 import io.legado.app.domain.model.settings.AppShellSettings
 import io.legado.app.domain.model.settings.AppUiConfiguration
@@ -73,6 +84,44 @@ class CouiComponentLibraryTest {
         compose.onNodeWithText("地点").assertIsDisplayed()
         compose.onNode(hasSetTextAction()).performTextInput("西湖")
         compose.runOnIdle { assertEquals("西湖", state.text.toString()) }
+    }
+
+    @Test
+    fun denseCouiFieldMatchesNativeCardAndHonorsAnExplicitShape() {
+        val container = Color.Magenta
+        setCouiContent {
+            Column(Modifier.width(200.dp).background(Color.Black)) {
+                CouiTextField(
+                    state = TextFieldState(),
+                    modifier = Modifier.fillMaxWidth().testTag("native"),
+                    singleLine = true,
+                    colors = CouiTextFieldDefaults.colors().copy(container = container),
+                )
+                AppDenseTextField(
+                    state = TextFieldState(),
+                    modifier = Modifier.fillMaxWidth().testTag("dense"),
+                    backgroundColor = container,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                )
+                AppDenseTextField(
+                    state = TextFieldState(),
+                    modifier = Modifier.fillMaxWidth().testTag("rectangular"),
+                    backgroundColor = container,
+                    shape = RectangleShape,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                )
+            }
+        }
+
+        val native = compose.onNodeWithTag("native").captureToImage().toPixelMap()
+        val dense = compose.onNodeWithTag("dense").captureToImage().toPixelMap()
+        val rectangular = compose.onNodeWithTag("rectangular").captureToImage().toPixelMap()
+        assertEquals(native.height, dense.height)
+        for (x in 0 until native.width / 2) {
+            assertEquals("Top edge at x=$x", native[x, 0], dense[x, 0])
+        }
+        assertEquals(Color.Black, dense[0, 0])
+        assertEquals(container, rectangular[0, 0])
     }
 
     @Test

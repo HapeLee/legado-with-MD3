@@ -1571,7 +1571,9 @@ class ReadBookViewModel(
             is ReadBookIntent.TextActionSearchContent -> {
                 _uiState.update { it.copy(searchContentQuery = intent.text) }
                 ReadBook.book?.bookUrl?.let { bookUrl ->
-                    _effects.tryEmit(ReadBookEffect.OpenSearch(intent.text, bookUrl))
+                    _effects.tryEmit(
+                        ReadBookEffect.OpenSearch(intent.text, bookUrl, autoFocus = false)
+                    )
                 }
             }
 

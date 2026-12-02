@@ -1,24 +1,31 @@
 package io.legado.app.ui.book.searchContent
 
-import androidx.activity.compose.PredictiveBackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Close
@@ -31,38 +38,44 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.animateFloatingActionButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
-import io.legado.app.data.repository.SearchContentChangedException
 import io.legado.app.data.entities.SearchContentHistory
-import io.legado.app.ui.main.LocalSearchOverlayAnimation
+import io.legado.app.data.repository.SearchContentChangedException
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.adaptiveHorizontalPadding
-import io.legado.app.ui.widget.components.AppFloatingActionButton
-import io.legado.app.ui.widget.components.AppScaffold
+import io.legado.app.ui.widget.components.AppDenseTextField
 import io.legado.app.ui.widget.components.EmptyMessage
-import io.legado.app.ui.widget.components.SearchBar
 import io.legado.app.ui.widget.components.button.series.MediumOutlinedButton
 import io.legado.app.ui.widget.components.button.series.SmallPlainButton
 import io.legado.app.ui.widget.components.button.series.SmallToggleButton
@@ -71,293 +84,260 @@ import io.legado.app.ui.widget.components.card.TextCard
 import io.legado.app.ui.widget.components.icon.AppIcon
 import io.legado.app.ui.widget.components.icon.AppIcons
 import io.legado.app.ui.widget.components.lazylist.FastScrollLazyColumn
+import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
+import io.legado.app.ui.widget.components.modalBottomSheet.SheetAction
 import io.legado.app.ui.widget.components.progressIndicator.AppLinearProgressIndicator
 import io.legado.app.ui.widget.components.text.AppText
-import io.legado.app.ui.widget.components.topbar.GlassMediumFlexibleTopAppBar
-import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
-import io.legado.app.ui.widget.components.topbar.TopBarAnimatedActionButton
-import io.legado.app.ui.widget.components.topbar.TopBarNavigationButton
-import kotlinx.coroutines.CancellationException
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import org.koin.androidx.compose.koinViewModel
 
-/**
- * 搜索正文是压在阅读界面之上的叠层目的地；进出动画由导航 Scene 管理。
- */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchContentRouteScreen(
     onBack: () -> Unit,
-    isTopRoute: Boolean = true,
-    predictiveBackEnabled: Boolean = true,
-    autoFocus: Boolean = true,
-    viewModel: SearchContentViewModel = koinViewModel()
+    isTopRoute: Boolean,
+    autoFocus: Boolean,
+    viewModel: SearchContentViewModel,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    LaunchedEffect(viewModel) {
-        viewModel.effects.collect { effect ->
-            when (effect) {
-                SearchContentEffect.NavigateBack -> onBack()
+    val query = rememberTextFieldState(initialText = state.searchQuery)
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var focusPending by rememberSaveable { mutableStateOf(autoFocus) }
+    var imeVisible by remember { mutableStateOf(false) }
+    val currentChapterResult = remember(state.searchResults, state.durChapterIndex) {
+        state.searchResults.indexOfFirst { it.chapterIndex == state.durChapterIndex }
+    }
+
+    LaunchedEffect(viewModel, query, isTopRoute) {
+        if (isTopRoute) {
+            snapshotFlow { query.text.toString() }.collect { text ->
+                viewModel.onIntent(SearchContentIntent.UpdateQuery(text))
             }
         }
     }
-    DisposableEffect(viewModel) {
-        onDispose { viewModel.onIntent(SearchContentIntent.LeaveSearch) }
+    LaunchedEffect(state.resultOpened, isTopRoute) {
+        if (state.resultOpened && isTopRoute) onBack()
     }
-    val overlayAnimation = LocalSearchOverlayAnimation.current
-    val backScope = rememberCoroutineScope()
-    // Nav3 场景持有进退场状态；页面只把系统手势进度送给当前场景，完成后再退栈。
-    PredictiveBackHandler(enabled = isTopRoute) { events ->
-        try {
-            events.collect { event ->
-                if (predictiveBackEnabled) overlayAnimation?.previewBack(event.progress)
-            }
-            onBack()
-        } catch (cancelled: CancellationException) {
-            if (predictiveBackEnabled && isTopRoute) {
-                backScope.launch { overlayAnimation?.cancelPreview() }
-            }
-            throw cancelled
+    LaunchedEffect(isTopRoute, state.shouldAutoScroll, currentChapterResult) {
+        if (isTopRoute && state.shouldAutoScroll && currentChapterResult >= 0) {
+            snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it > currentChapterResult }
+            listState.scrollToItem(currentChapterResult)
+            viewModel.onIntent(SearchContentIntent.MarkAutoScrollDone)
         }
     }
-    SearchContentScreen(
-        state = state,
-        autoFocus = autoFocus,
-        onIntent = viewModel::onIntent,
-        onBack = onBack,
-    )
+
+    val windowSize = LocalWindowInfo.current.containerSize
+    val density = LocalDensity.current
+    val windowHeight = with(density) { windowSize.height.toDp() }
+    val windowWidth = with(density) { windowSize.width.toDp() }
+    val showHeader = windowHeight >= 480.dp || !imeVisible
+    AppModalBottomSheet(
+        show = isTopRoute,
+        onDismissRequest = onBack,
+        title = if (showHeader && windowWidth >= 360.dp) stringResource(R.string.search_content) else null,
+        startSheetActions = if (showHeader) {
+            persistentListOf(
+                SheetAction(
+                    icon = Icons.Default.FindReplace,
+                    selected = state.replaceEnabled,
+                    contentDescription = stringResource(R.string.use_replace_rule),
+                    onClick = {
+                        viewModel.onIntent(SearchContentIntent.ToggleReplace(!state.replaceEnabled))
+                    },
+                ),
+                SheetAction(
+                    icon = Icons.Default.Code,
+                    selected = state.regexReplace,
+                    contentDescription = stringResource(R.string.use_regex),
+                    onClick = {
+                        viewModel.onIntent(SearchContentIntent.ToggleRegex(!state.regexReplace))
+                    },
+                ),
+            )
+        } else persistentListOf(),
+        endSheetAction = when {
+            !showHeader -> null
+            state.isSearching -> SheetAction(
+                icon = Icons.Default.Stop,
+                contentDescription = stringResource(R.string.search_content_stop),
+                onClick = { viewModel.onIntent(SearchContentIntent.StopSearch) },
+            )
+            currentChapterResult >= 0 -> SheetAction(
+                icon = Icons.Default.MyLocation,
+                contentDescription = stringResource(R.string.a11y_locate_current_chapter),
+                onClick = { scope.launch { listState.animateScrollToItem(currentChapterResult) } },
+            )
+            else -> null
+        },
+        animateContentSize = false,
+        contentPaddingEnabled = false,
+        modifier = Modifier.heightIn(max = windowHeight * 0.76f),
+    ) {
+        // Some engines open the sheet in a separate window with its own IME insets.
+        val sheetImeVisible = WindowInsets.isImeVisible
+        SideEffect { imeVisible = sheetImeVisible }
+        SearchContentSheet(
+            state = state,
+            query = query,
+            listState = listState,
+            autoFocus = focusPending,
+            onAutoFocusConsumed = { focusPending = false },
+            onIntent = viewModel::onIntent,
+        )
+    }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SearchContentScreen(
+private fun SearchContentSheet(
     state: SearchContentUiState,
-    autoFocus: Boolean = true,
+    query: TextFieldState,
+    listState: LazyListState,
+    autoFocus: Boolean,
+    onAutoFocusConsumed: () -> Unit,
     onIntent: (SearchContentIntent) -> Unit,
-    onBack: () -> Unit,
 ) {
-    val searchQuery = state.searchQuery
-    val replaceEnabled = state.replaceEnabled
-    val regexReplace = state.regexReplace
-    val searchHistory = state.searchHistory
-    val historyOnlyThisBook = state.historyOnlyThisBook
-
-    val isSearching = state.isSearching
-    val searchResults = state.searchResults
-    val durChapterIndex = state.durChapterIndex
-    val isEInkMode = state.isEInkMode
-    val error = state.error
-
-    val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
-    val listState = rememberLazyListState()
     val historyListState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val hideSearchKeyboard = {
-        focusManager.clearFocus(force = true)
+    val hideKeyboard = {
+        focusManager.clearFocus()
         keyboardController?.hide()
     }
 
-    val scrollToCurrentChapter = {
-        val targetIndex = searchResults.indexOfFirst { it.chapterIndex == durChapterIndex }
-        if (targetIndex != -1) {
-            scope.launch {
-                listState.animateScrollToItem(targetIndex)
-            }
-        }
-    }
-
-    LaunchedEffect(searchResults) {
-        if (searchResults.isNotEmpty() && state.shouldAutoScroll) {
-            val targetIndex = searchResults.indexOfFirst { it.chapterIndex == durChapterIndex }
-            if (targetIndex != -1) {
-                snapshotFlow { listState.layoutInfo.totalItemsCount }.collect { count ->
-                    if (count > targetIndex) {
-                        listState.animateScrollToItem(targetIndex)
-                        onIntent(SearchContentIntent.MarkAutoScrollDone)
-                        return@collect
-                    }
-                }
-            }
-        }
-    }
-
-    val contentState = when {
-        error != null -> SearchContentState.Error(error)
-        // 仓库逐章 emit 增量结果：只有还没有任何结果时才让加载态占住列表区，
-        // 否则边搜边出的结果会被 Loading 一直挡住，直到整本扫完才显示。
-        isSearching && searchResults.isEmpty() -> SearchContentState.Loading
-        searchQuery.isBlank() -> SearchContentState.History
-        searchResults.isEmpty() -> SearchContentState.EmptyResult
-        else -> null
-    }
-
-    AppScaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        topBar = {
-            Column {
-                GlassMediumFlexibleTopAppBar(
-                    title = if (searchQuery.isNotBlank() && searchResults.isNotEmpty()) {
-                        "共 ${searchResults.size} 条结果"
-                    } else "搜索内容",
-                    isContentScrolled = when (contentState) {
-                        SearchContentState.History -> searchHistory.isNotEmpty() && historyListState.canScrollBackward
-                        null -> listState.canScrollBackward
-                        else -> false
-                    },
-                    navigationIcon = { TopBarNavigationButton(onClick = onBack) },
-                    actions = {
-                        TopBarAnimatedActionButton(
-                            checked = replaceEnabled,
-                            onCheckedChange = { onIntent(SearchContentIntent.ToggleReplace(it)) },
-                            iconChecked = Icons.Default.FindReplace,
-                            iconUnchecked = Icons.Default.FindReplace,
-                            activeText = "替换开启",
-                            inactiveText = "替换关闭"
-                        )
-
-                        TopBarAnimatedActionButton(
-                            checked = regexReplace,
-                            onCheckedChange = { onIntent(SearchContentIntent.ToggleRegex(it)) },
-                            iconChecked = Icons.Default.Code,
-                            iconUnchecked = Icons.Default.Code,
-                            activeText = "正则开启",
-                            inactiveText = "正则关闭"
-                        )
-                    },
-                    scrollBehavior = scrollBehavior
-                )
-                Box(
-                    modifier = Modifier.adaptiveHorizontalPadding()
-                ) {
-                    SearchBar(
-                        query = searchQuery,
-                        autoFocus = autoFocus,
-                        scrollState = listState,
-                        onQueryChange = { onIntent(SearchContentIntent.UpdateQuery(it)) },
-                        onSearch = { onIntent(SearchContentIntent.SubmitSearch(it)) },
-                        onClear = { onIntent(SearchContentIntent.UpdateQuery("")) },
-                    )
-                }
-
-                AnimatedVisibility(visible = isSearching) {
-                    AppLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-            }
-        },
-        floatingActionButton = {
-            val fabVisible = (isSearching || searchResults.isNotEmpty()) && searchQuery.isNotBlank()
-            AppFloatingActionButton(
-                modifier = Modifier.animateFloatingActionButton(
-                    visible = fabVisible,
-                    alignment = Alignment.BottomEnd,
-                ),
-                onClick = {
-                    if (isSearching) {
-                        onIntent(SearchContentIntent.StopSearch)
-                    } else {
-                        scrollToCurrentChapter()
-                    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
+    ) {
+        Column(Modifier.adaptiveHorizontalPadding()) {
+            SearchContentField(
+                query = query,
+                autoFocus = autoFocus,
+                onAutoFocusConsumed = onAutoFocusConsumed,
+                onSearch = {
+                    onIntent(SearchContentIntent.SubmitSearch(query.text.toString()))
+                    hideKeyboard()
                 },
-                tooltipText = if (isSearching) "停止搜索" else "跳转到当前章节"
-            ) {
-                AnimatedContent(
-                    targetState = isSearching,
-                    label = "FabIconTransition"
-                ) { searching ->
-                    if (searching) {
-                        AppIcon(Icons.Default.Stop, contentDescription = stringResource(R.string.stop))
-                    } else {
-                        AppIcon(
-                            Icons.Default.MyLocation,
-                            contentDescription = stringResource(R.string.a11y_locate_current_chapter)
-                        )
-                    }
-                }
+            )
+            if (state.searchResults.isNotEmpty()) {
+                AppText(
+                    text = stringResource(R.string.search_result_count, state.searchResults.size),
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    style = LegadoTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
-    ) { paddingValues ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-        ) {
-            AnimatedContent(
-                targetState = contentState,
-                label = "SearchContentTransition",
-                modifier = Modifier.weight(1f)
-            ) { state ->
-                when (state) {
-                    is SearchContentState.Error -> {
-                        val message = if (state.throwable is SearchContentChangedException) {
-                            stringResource(R.string.search_content_changed)
-                        } else {
-                            state.throwable.localizedMessage ?: "发生未知错误"
-                        }
-                        EmptyMessage(
-                            message = message,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .wrapContentSize()
-                        )
-                    }
 
-                    SearchContentState.History -> {
-                        SearchHistoryList(
-                            history = searchHistory,
-                            listState = historyListState,
-                            onlyThisBook = historyOnlyThisBook,
-                            onHistoryClick = {
-                                hideSearchKeyboard()
-                                onIntent(SearchContentIntent.UpdateQuery(it.query))
+        AnimatedVisibility(visible = state.isSearching) {
+            AppLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+
+        Box(Modifier.weight(1f)) {
+            val error = state.error
+            when {
+                error != null -> EmptyMessage(
+                    message = when (error) {
+                        is SearchContentChangedException -> stringResource(R.string.search_content_changed)
+                        else -> error.localizedMessage ?: stringResource(R.string.unknown_error)
+                    },
+                    modifier = Modifier.fillMaxSize().wrapContentSize(),
+                )
+                state.searchQuery.isBlank() -> SearchHistoryList(
+                    history = state.searchHistory,
+                    onlyThisBook = state.historyOnlyThisBook,
+                    listState = historyListState,
+                    onHistoryClick = {
+                        query.setTextAndPlaceCursorAtEnd(it.query)
+                        hideKeyboard()
+                    },
+                    onDeleteHistory = { onIntent(SearchContentIntent.DeleteHistory(it)) },
+                    onClearHistory = { onIntent(SearchContentIntent.ClearHistory) },
+                    onToggleScope = { onIntent(SearchContentIntent.ToggleHistoryScope) },
+                )
+                state.searchResults.isNotEmpty() -> FastScrollLazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    items(
+                        items = state.searchResults,
+                        key = { result -> "${result.chapterIndex}:${result.resultCountWithinChapter}" },
+                    ) { result ->
+                        SearchResultItem(
+                            modifier = Modifier.animateItem(),
+                            result = result,
+                            isEInkMode = state.isEInkMode,
+                            isCurrentChapter = result.chapterIndex == state.durChapterIndex,
+                            onClick = {
+                                hideKeyboard()
+                                onIntent(SearchContentIntent.OpenResult(result))
                             },
-                            onDeleteHistory = {
-                                onIntent(SearchContentIntent.DeleteHistory(it))
-                            },
-                            onClearHistory = { onIntent(SearchContentIntent.ClearHistory) },
-                            onToggleScope = { onIntent(SearchContentIntent.ToggleHistoryScope) }
                         )
                     }
-                    SearchContentState.EmptyResult -> {
-                        EmptyMessage(
-                            message = "没有找到相关内容！",
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .wrapContentSize()
-                        )
-                    }
-
-                    null -> {
-                        FastScrollLazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            itemsIndexed(searchResults) { index, result ->
-                                SearchResultItem(
-                                    modifier = Modifier.animateItem(),
-                                    result = result,
-                                    isEInkMode = isEInkMode,
-                                    isCurrentChapter = result.chapterIndex == durChapterIndex,
-                                    onClick = {
-                                        onIntent(SearchContentIntent.OpenResult(result))
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    else -> {}
                 }
+                !state.isSearching -> EmptyMessage(
+                    message = stringResource(R.string.search_content_no_matches),
+                    modifier = Modifier.fillMaxSize().wrapContentSize(),
+                )
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SearchHistoryList(
-    history: List<SearchContentHistory>,
+private fun SearchContentField(
+    query: TextFieldState,
+    autoFocus: Boolean,
+    onAutoFocusConsumed: () -> Unit,
+    onSearch: () -> Unit,
+) {
+    val focusRequester = remember { FocusRequester() }
+    val windowInfo = LocalWindowInfo.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    LaunchedEffect(autoFocus, windowInfo) {
+        if (autoFocus) {
+            snapshotFlow { windowInfo.isWindowFocused }.first { it }
+            withFrameNanos { }
+            if (focusRequester.requestFocus(FocusDirection.Enter)) {
+                keyboardController?.show()
+                onAutoFocusConsumed()
+            }
+        }
+    }
+
+    val label = stringResource(R.string.search_content)
+    val placeholder = stringResource(R.string.search_placeholder)
+    AppDenseTextField(
+        state = query,
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(focusRequester)
+            .semantics { contentDescription = label },
+        placeholder = { AppText(placeholder) },
+        placeholderText = placeholder,
+        leadingIcon = { AppIcon(AppIcons.Search, contentDescription = null) },
+        trailingIcon = if (query.text.isNotEmpty()) {
+            {
+                SmallPlainButton(
+                    onClick = { query.setTextAndPlaceCursorAtEnd("") },
+                    icon = Icons.Default.Close,
+                    contentDescription = stringResource(R.string.clear),
+                )
+            }
+        } else null,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        onKeyboardAction = { onSearch() },
+        lineLimits = TextFieldLineLimits.SingleLine,
+    )
+}
+
+@Composable
+private fun SearchHistoryList(
+    history: ImmutableList<SearchContentHistory>,
     onlyThisBook: Boolean,
     onHistoryClick: (SearchContentHistory) -> Unit,
     onDeleteHistory: (SearchContentHistory) -> Unit,
@@ -366,32 +346,36 @@ fun SearchHistoryList(
     listState: LazyListState = rememberLazyListState(),
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .adaptiveHorizontalPadding()
                 .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             AppText(
-                text = "搜索历史",
+                modifier = Modifier.weight(1f),
+                text = stringResource(R.string.search_history),
                 style = LegadoTheme.typography.titleSmallEmphasized,
                 color = LegadoTheme.colorScheme.primary,
-                modifier = Modifier.align(Alignment.Center)
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             SmallToggleButton(
-                modifier = Modifier.align(Alignment.CenterEnd),
+                modifier = Modifier.heightIn(min = 48.dp),
                 checked = onlyThisBook,
                 onCheckedChange = { onToggleScope() },
                 style = ToggleStyle.Tonal,
                 iconChecked = Icons.Default.Book,
                 icon = Icons.Default.CollectionsBookmark,
-                text = "仅本书"
+                text = stringResource(R.string.search_content_this_book)
             )
         }
 
         if (history.isEmpty()) {
             EmptyMessage(
-                message = "暂无搜索历史",
+                message = stringResource(R.string.search_content_no_history),
                 modifier = Modifier
                     .fillMaxSize()
                     .wrapContentSize()
@@ -437,7 +421,7 @@ fun SearchHistoryList(
                             onClick = onClearHistory,
                             modifier = Modifier.fillMaxWidth(0.6f),
                             icon = Icons.Outlined.DeleteSweep,
-                            text = "清除搜索历史"
+                            text = stringResource(R.string.search_content_clear_history)
                         )
                     }
                 }
@@ -447,7 +431,7 @@ fun SearchHistoryList(
 }
 
 @Composable
-fun SearchResultItem(
+private fun SearchResultItem(
     modifier: Modifier,
     result: SearchResult,
     isEInkMode: Boolean,
@@ -492,14 +476,14 @@ fun SearchResultItem(
                 )
             }
 
-            Row (
+            Row(
                 modifier = Modifier.align(Alignment.TopEnd),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
 
                 if (isCurrentChapter) {
                     TextCard(
-                        text = "当前章节",
+                        text = stringResource(R.string.search_content_current_chapter),
                         backgroundColor = LegadoTheme.colorScheme.secondaryContainer,
                         contentColor = LegadoTheme.colorScheme.onSecondaryContainer,
                         cornerRadius = 8.dp,

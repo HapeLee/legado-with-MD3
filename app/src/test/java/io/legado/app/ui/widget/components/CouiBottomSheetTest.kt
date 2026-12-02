@@ -1,7 +1,14 @@
 package io.legado.app.ui.widget.components
 
 import android.app.Application
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -10,14 +17,21 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.dp
 import com.itos.coui.effect.LocalCouiContourGlowEnabled
 import io.legado.app.domain.model.settings.AppShellSettings
 import io.legado.app.domain.model.settings.AppUiConfiguration
 import io.legado.app.ui.theme.AppTheme
 import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
+import io.legado.app.ui.widget.components.modalBottomSheet.CouiSheetHeader
 import io.legado.app.ui.widget.components.modalBottomSheet.SheetAction
 import io.legado.app.ui.widget.components.modalBottomSheet.toCouiSheetButton
 import io.legado.app.ui.widget.components.text.AppText
@@ -141,10 +155,6 @@ class CouiBottomSheetTest {
             source.contains("import com.itos.coui.sheet.BottomSheet"),
         )
         assertTrue(
-            "标题行必须由各引擎共用，避免 COUI 与 M3 各写一份",
-            source.contains("private fun SheetHeader(") && source.contains("SheetHeader("),
-        )
-        assertTrue(
             "面板不能自带滚动容器：内层 Lazy 列表会拿到无限高度并崩溃",
             source.contains("scrollableContent = false"),
         )
@@ -181,30 +191,51 @@ class CouiBottomSheetTest {
         assertNotNull("只有图标时必须带上图标内容", iconOnly.icon)
     }
 
-    /**
-     * 库的 SheetToolbar 只接受 CouiSheetButton，App 的任意 Composable 操作槽只能自绘；
-     * 自绘就必须补回工具栏那两段留白（11dp 顶部间距 + 50dp 高度），否则正文和按钮
-     * 会顶到 45dp 圆角边缘。
-     */
     @Test
-    fun couiPanelKeepsToolbarLikeTopSpacingForTheAppHeader() {
-        val source = sourceOf(SHEET)
-        assertTrue(
-            "走库工具栏时不能再叠加顶部间距",
-            source.contains("libraryToolbar -> 0.dp"),
-        )
-        assertTrue(
-            "自绘头部时必须按库工具栏的顶部间距起排",
-            source.contains("hasHeader -> CouiSheetDefaults.toolbarTopSpacing"),
-        )
-        assertTrue(
-            "没有头部时正文自己让开 45dp 圆角",
-            source.contains("else -> 16.dp"),
-        )
-        assertTrue(
-            "自绘的标题行必须复刻库工具栏高度，操作按钮才不会贴住上边缘",
-            source.contains("modifier = Modifier.heightIn(min = CouiSheetDefaults.toolbarHeight)"),
-        )
+    fun selectedSheetActionExposesSelectionOnItsCouiButton() {
+        val button = SheetAction(icon = Icons.Default.Check, selected = true).toCouiSheetButton()
+        setCouiContent {
+            Spacer(button.modifier.size(40.dp).testTag("selected-action"))
+        }
+        compose.onNodeWithTag("selected-action").assertIsSelected()
+    }
+
+    @Test
+    fun multipleActionsKeepCouiToolbarInsetsAndCenterTheTitle() {
+        val title = "Manage chapter sources and search options"
+        setCouiContent {
+            Column(Modifier.width(280.dp).testTag("panel")) {
+                CouiSheetHeader(
+                    title = title,
+                    startAction = {
+                        Row(Modifier.testTag("start"), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Spacer(Modifier.size(40.dp))
+                            Spacer(Modifier.size(40.dp))
+                        }
+                    },
+                    endAction = { Spacer(Modifier.size(40.dp).testTag("end")) },
+                )
+                Spacer(Modifier.fillMaxWidth().height(10.dp).testTag("body"))
+            }
+        }
+        val panel = compose.onNodeWithTag("panel").getUnclippedBoundsInRoot()
+        val start = compose.onNodeWithTag("start").getUnclippedBoundsInRoot()
+        val end = compose.onNodeWithTag("end").getUnclippedBoundsInRoot()
+        val titleBounds = compose.onNodeWithText(title).getUnclippedBoundsInRoot()
+        val body = compose.onNodeWithTag("body").getUnclippedBoundsInRoot()
+        val titleHeight = maxOf(26.dp, titleBounds.bottom - titleBounds.top) + 24.dp
+        val actionHeight = start.bottom - start.top
+        val toolbarHeight = maxOf(50.dp, actionHeight, end.bottom - end.top, titleHeight)
+
+        assertEquals(16f, (start.left - panel.left).value, 1f)
+        assertEquals(16f, (panel.right - end.right).value, 1f)
+        val actionTop = 11.dp + (toolbarHeight - actionHeight) / 2
+        assertEquals(actionTop.value, (start.top - panel.top).value, 1f)
+        assertEquals(start.top.value, end.top.value, 1f)
+        assertEquals((11.dp + toolbarHeight).value, (body.top - panel.top).value, 1f)
+        assertEquals((panel.left + panel.right).value, (titleBounds.left + titleBounds.right).value, 1f)
+        assertTrue(titleBounds.left - start.right >= 3.dp)
+        assertTrue(end.left - titleBounds.right >= 3.dp)
     }
 
     /**

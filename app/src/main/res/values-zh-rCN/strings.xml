@@ -4056,6 +4056,12 @@
     <string name="page_anim_parallax">视差</string>
     <string name="bookmark_target_content_mismatch">正文已变化或无法验证原位置，仍要跳转吗？</string>
     <string name="search_content_changed">正文或处理设置已变化，请重新搜索。</string>
+    <string name="search_content_stop">停止搜索</string>
+    <string name="search_content_this_book">仅本书</string>
+    <string name="search_content_no_history">暂无搜索历史</string>
+    <string name="search_content_clear_history">清除搜索历史</string>
+    <string name="search_content_current_chapter">当前章节</string>
+    <string name="search_content_no_matches">没有找到相关内容</string>
     <string name="a11y_close_read_menu">关闭阅读菜单</string>
     <string name="a11y_open_playback">打开播放界面</string>
     <string name="a11y_open_playback_named">打开《%1$s》的播放界面</string>
