@@ -89,6 +89,7 @@ object BookHelp {
     private const val CACHED_CONTENT_PREFIX_LENGTH = 1_024
     private val localRubyCacheLock = Any()
     private val chapterContentFileLocks = Array(64) { Any() }
+    private val chapterEditLocks = Array(64) { Any() }
     private val downloadDir: File = appCtx.externalFiles
     private const val cacheFolderName = "book_cache"
     private const val beforeThemeCacheFolder = "before-theme-cache"
@@ -300,14 +301,17 @@ object BookHelp {
         content: String,
         theme: ChapterCacheTheme?,
     ) {
-        try {
-            if (saveText(book, bookChapter, content, fromSource = true, theme = theme)) {
-                postEvent(EventBus.SAVE_CONTENT, Pair(book, bookChapter))
+        val written = try {
+            synchronized(chapterEditLock(bookChapter)) {
+                refreshChapterTitle(bookChapter)
+                saveText(book, bookChapter, content, fromSource = true, theme = theme)
             }
         } catch (e: Exception) {
-            e.printStackTrace()
             AppLog.put("保存正文失败 ${book.name} ${bookChapter.title}", e)
+            if (theme != null) throw e
+            return
         }
+        if (written) postEvent(EventBus.SAVE_CONTENT, Pair(book, bookChapter))
     }
 
     fun saveText(
@@ -317,11 +321,10 @@ object BookHelp {
         saveToSource: Boolean = false,
         // Initial EPUB extraction only populates a cache; its semantic source is unchanged.
         notifyContentChange: Boolean = true,
-        userEdit: Boolean = false,
     ) {
         saveText(
             book, bookChapter, content, saveToSource, notifyContentChange,
-            fromSource = false, theme = null, userEdit = userEdit,
+            fromSource = false, theme = null,
         )
     }
 
@@ -395,15 +398,44 @@ object BookHelp {
         return true
     }
 
-    /**
-     * 保存章名。[BookChapter] 是 Room 实体，就地改名后 update，与 [saveText] 里
-     * `wordCount` 的写法一致。本地 TXT 的源文件标题由随后的 [saveText] →
-     * [saveToLocalTxt] 写入（它用 `bookChapter.title` 当段首标题）。
-     */
-    fun saveChapterTitle(bookChapter: BookChapter, title: String) {
-        bookChapter.title = title
-        appDb.bookChapterDao.update(bookChapter)
-        ContentProcessor.invalidateSemanticContent(bookChapter.bookUrl, bookChapter.index)
+    // 文件锁由章名派生。改名与保存还须以 Room 主键串行，且只在写入阶段持锁。
+    private fun chapterEditLock(chapter: BookChapter): Any =
+        chapterEditLocks[Math.floorMod(31 * chapter.bookUrl.hashCode() + chapter.url.hashCode(), chapterEditLocks.size)]
+
+    private fun refreshChapterTitle(chapter: BookChapter) {
+        val stored = appDb.bookChapterDao.getChapter(chapter.bookUrl, chapter.index) ?: return
+        if (stored.url == chapter.url && stored.title != chapter.title) {
+            chapter.title = stored.title
+            chapter.titleMD5 = null
+        }
+    }
+
+    internal fun applySourceChapterTitle(book: Book, chapter: BookChapter, title: String, reviewImg: String?) {
+        synchronized(chapterEditLock(chapter)) {
+            refreshChapterTitle(chapter)
+            val cached = cachedChapterContentFile(book, chapter)
+            if (cached.isFile && userEditStamp(cached).isFile) return
+            chapter.title = title
+            chapter.titleMD5 = null
+            if (reviewImg != null) chapter.reviewImg = reviewImg
+            appDb.bookChapterDao.update(chapter)
+        }
+    }
+
+    fun saveEditedText(book: Book, chapter: BookChapter, content: String, saveToSource: Boolean = false, title: String = "") {
+        synchronized(chapterEditLock(chapter)) {
+            refreshChapterTitle(chapter)
+            val rename = title.isNotEmpty() && title != chapter.title
+            if (rename) {
+                chapter.title = title
+                chapter.titleMD5 = null
+            }
+            saveText(book, chapter, content, saveToSource, fromSource = false, theme = null, userEdit = true)
+            if (rename) {
+                appDb.bookChapterDao.update(chapter)
+                ContentProcessor.invalidateSemanticContent(chapter.bookUrl, chapter.index)
+            }
+        }
     }
 
     private fun saveToLocalTxt(book: Book, bookChapter: BookChapter, content: String) {

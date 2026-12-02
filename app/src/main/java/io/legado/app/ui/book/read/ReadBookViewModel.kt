@@ -2364,7 +2364,7 @@ class ReadBookViewModel(
         execute {
             bookRepository.getChapter(book.bookUrl, chapterIndex)
                 ?.let { chapter ->
-                    BookHelp.saveText(book, chapter, content, userEdit = true)
+                    BookHelp.saveEditedText(book, chapter, content)
                     ReadBook.loadContent(chapterIndex, resetPageOffset = false)
                 }
         }
@@ -2379,7 +2379,7 @@ class ReadBookViewModel(
             content.toStringArray().forEach {
                 stringBuilder.insert(0, it)
             }
-            BookHelp.saveText(book, chapter, stringBuilder.toString(), userEdit = true)
+            BookHelp.saveEditedText(book, chapter, stringBuilder.toString())
             ReadBook.loadContent(ReadBook.durChapterIndex, resetPageOffset = false)
         }
     }

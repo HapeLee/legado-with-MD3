@@ -32,6 +32,7 @@ import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.rule.ContentRule
 import io.legado.app.model.CacheBook
+import io.legado.app.model.cache.CacheDownloadRepository
 import io.legado.app.model.ReadSessionState
 import io.legado.app.model.translation.TranslationChapterKey
 import io.legado.app.model.translation.TranslationChapterState
@@ -157,6 +158,49 @@ class ContentProcessorSemanticIntegrationTest {
             assertTrue(ReadBook.invalidateChapterThemeIfChanged())
             assertFalse(ReadBook.publishReaderChapterInput(translated, day))
             assertNull(ReadBook.readerChapterInputWindow.next)
+        } finally {
+            CacheBook.cacheBookMap.remove(book.bookUrl)?.stop()
+            ReadBook.bookSource = previousSource
+            ReadBook.invalidateChapterThemeIfChanged()
+            ReadSessionState.isDarkThemeOverride = null
+            BookHelp.delContent(book, next)
+        }
+    }
+
+    @Test fun lateDownloadUsesTheNewPresetBeforeReaderGenerationChanges() = runBlocking {
+        val source = BookSource(bookSourceUrl = book.origin, ruleContent = ContentRule(
+            themeAware = true, content = "@js:'day response'",
+        ))
+        val next = chapter.copy(index = 1, url = book.bookUrl)
+        book.tocHtml = "<p>fixture</p>"
+        fixture.database.bookChapterDao.insert(next)
+        val previousSource = ReadBook.bookSource
+        try {
+            ReadBook.bookSource = source
+            ReadSessionState.isDarkThemeOverride = false
+            ReadBook.invalidateChapterThemeIfChanged()
+            val generation = ReadBook.chapterThemeLoadGeneration
+            val day = CacheDownloadRepository().downloadContentAwait(source, book, next)
+            assertEquals(ChapterCacheTheme.current(source)!!.fingerprint, day.themeFingerprint)
+            ReadSessionState.isDarkThemeOverride = true
+            source.getContentRule().content = "@js:'night response'"
+            suspend fun deliverDayAndAwait(expected: String) {
+                ReadBook.contentLoadFinish(
+                    book, next, day.content, upContent = false, resetPageOffset = false,
+                    themeLoadGeneration = generation, themeFingerprint = day.themeFingerprint,
+                )
+                withTimeout(10_000) {
+                    while (ReadBook.readerChapterInputWindow.next?.source?.semanticContent?.contains(expected) != true) {
+                        assertFalse(ReadBook.readerChapterInputWindow.next?.source?.semanticContent?.contains("day response") == true)
+                        shadowOf(Looper.getMainLooper()).idle()
+                        delay(10)
+                    }
+                }
+            }
+            deliverDayAndAwait("night response")
+            BookHelp.saveContent(book, next, "night cached", ChapterCacheTheme.current(source))
+            deliverDayAndAwait("night cached")
+            assertEquals(generation, ReadBook.chapterThemeLoadGeneration)
         } finally {
             CacheBook.cacheBookMap.remove(book.bookUrl)?.stop()
             ReadBook.bookSource = previousSource

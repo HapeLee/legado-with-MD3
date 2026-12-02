@@ -20,11 +20,18 @@ import io.legado.app.domain.model.settings.ReadSettings
 import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.help.config.ReadStyleResolver.ReadStyleMode
 import io.legado.app.model.ReadSessionState
+import io.legado.app.model.CacheBookModel
+import io.legado.app.model.CacheBookModelResumeTest.FakeHost
+import io.legado.app.model.cache.CACHE_DOWNLOAD_RETRY_LIMIT
+import io.legado.app.model.cache.CacheDownloadRequest
+import io.legado.app.model.cache.ChapterSelection
 import io.legado.app.model.webBook.WebBook
 import io.legado.app.support.InMemoryAppDatabaseFixture
 import io.legado.app.ui.book.read.isChapterFullyCachedForTheme
 import io.legado.app.utils.GSON
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -164,7 +171,7 @@ class ChapterCacheThemeTest {
         assertEquals(original, BookHelp.getContent(book, chapter, day.fingerprint))
 
         val edited = "My manually edited chapter"
-        BookHelp.saveText(book, chapter, edited, userEdit = true)
+        BookHelp.saveEditedText(book, chapter, edited)
         assertEquals(edited, BookHelp.getContent(book, chapter, day.fingerprint))
         assertTrue(isChapterFullyCachedForTheme(book, chapter, day.fingerprint))
 
@@ -183,6 +190,49 @@ class ChapterCacheThemeTest {
         assertFalse(File(BookHelp.getChapterContentFile(book, chapter).path + ".user-edit-v1").exists())
         WebBook.getContentAwait(source, book, chapter, nextChapterUrl = "next")
         assertEquals(fetched, BookHelp.getContent(book, chapter, night.fingerprint))
+    }
+
+    @Test
+    fun `late title rule cannot detach the edited chapter from the catalog`() = runBlocking {
+        val dao = database.database.bookChapterDao
+        database.database.bookDao.insert(book)
+        dao.insert(chapter)
+        val inFlight = checkNotNull(dao.getChapter(book.bookUrl, chapter.index))
+        val source = source("""{"themeAware":true,"title":"@js:'Source title'","content":"@js:'Source body'"}""")
+        chapter.getFileName() // 编辑器打开时已按旧章名读取过缓存。
+        BookHelp.saveEditedText(book, chapter, "My body", title = "My title")
+        WebBook.getContentAwait(source, book, inFlight, nextChapterUrl = "next")
+        val reopened = checkNotNull(dao.getChapter(book.bookUrl, chapter.index))
+        assertEquals("My title", reopened.title)
+        for (dark in listOf(false, true)) {
+            ReadSessionState.isDarkThemeOverride = dark
+            assertEquals("My body", BookHelp.getContent(book, reopened, ChapterCacheTheme.current(source)!!.fingerprint))
+        }
+    }
+
+    @Test
+    fun `themed chapter persistence errors exhaust the download queue retry budget`() = runBlocking {
+        val source = source("""{"themeAware":true,"content":"@js:'Source body'"}""")
+        val file = BookHelp.getChapterContentFile(book, chapter)
+        file.mkdirs() // 目标文件被目录占用，原子替换必定失败。
+        File(file, "occupied").writeText("fixture")
+        assertThrows(java.io.IOException::class.java) {
+            runBlocking { WebBook.getContentAwait(source, book, chapter, nextChapterUrl = "next") }
+        }
+        database.database.bookDao.insert(book)
+        database.database.bookChapterDao.insert(chapter)
+        val host = FakeHost()
+        val model = CacheBookModel(source, book, host)
+        model.addRequest(CacheDownloadRequest(book.bookUrl, ChapterSelection.Single(chapter.index)))
+        repeat(CACHE_DOWNLOAD_RETRY_LIMIT) {
+            assertTrue(model.isWaiting(chapter.index))
+            coroutineScope { model.download(this, Dispatchers.IO) }
+        }
+        assertFalse(model.isWaiting(chapter.index))
+        assertFalse(model.isDownloading(chapter.index))
+        val state = host.stateStore.state.books.getValue(book.bookUrl)
+        assertEquals(setOf(chapter.index), state.failedIndices)
+        assertEquals(0, state.successCount)
     }
 
     @Test

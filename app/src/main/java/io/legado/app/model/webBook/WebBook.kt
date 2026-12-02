@@ -29,6 +29,8 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
 
+internal data class ChapterContentResult(val content: String, val themeFingerprint: String?)
+
 @Suppress("MemberVisibilityCanBePrivate")
 object WebBook {
 
@@ -406,10 +408,20 @@ object WebBook {
         bookChapter: BookChapter,
         nextChapterUrl: String? = null,
         needSave: Boolean = true,
-    ): String = trackContentRequest(book.bookUrl) {
+    ): String = getChapterContentResult(bookSource, book, bookChapter, nextChapterUrl, needSave).content
+
+    internal suspend fun getChapterContentResult(
+        bookSource: BookSource,
+        book: Book,
+        bookChapter: BookChapter,
+        nextChapterUrl: String? = null,
+        needSave: Boolean = true,
+    ): ChapterContentResult = trackContentRequest(book.bookUrl) {
         // Even needSave=false may update a chapter title in BookContent.
         var theme = ChapterCacheTheme.current(bookSource)
-            ?: return@trackContentRequest fetchContent(bookSource, book, bookChapter, nextChapterUrl, needSave)
+            ?: return@trackContentRequest ChapterContentResult(
+                fetchContent(bookSource, book, bookChapter, nextChapterUrl, needSave), null,
+            )
         var content: String
         while (true) {
             content = withContext(theme) {
@@ -419,7 +431,7 @@ object WebBook {
             if (currentTheme == null || currentTheme.fingerprint == theme.fingerprint) break
             theme = currentTheme
         }
-        content
+        ChapterContentResult(content, theme.fingerprint)
     }
 
     internal suspend fun <T> trackContentRequest(bookUrl: String, request: suspend () -> T): T {
