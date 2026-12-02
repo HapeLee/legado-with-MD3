@@ -14,6 +14,7 @@ import io.legado.app.help.config.ReadStyleResolver.ReadStyleMode
 import io.legado.app.model.ReadSessionState
 import io.legado.app.model.webBook.WebBook
 import io.legado.app.support.InMemoryAppDatabaseFixture
+import io.legado.app.ui.book.read.isChapterFullyCachedForTheme
 import io.legado.app.utils.GSON
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -105,6 +106,8 @@ class ChapterCacheThemeTest {
             embeddedSvg(dayContent),
         )
         assertEquals(dayContent, BookHelp.getContent(book, chapter, day.fingerprint))
+        val inFlightDayRead = BookHelp.resolveCurrentThemeContent(book, chapter, dayContent, day.fingerprint)
+        assertEquals(dayContent, inFlightDayRead)
         val adjacent = chapter.copy(index = 1, title = "Two")
         val adjacentDayContent = WebBook.getContentAwait(source, book, adjacent, nextChapterUrl = "next")
         assertEquals(adjacentDayContent, BookHelp.getContent(book, adjacent, day.fingerprint))
@@ -113,6 +116,7 @@ class ChapterCacheThemeTest {
         val night = checkNotNull(ChapterCacheTheme.current(source))
         assertFalse(BookHelp.hasContent(book, chapter, night.fingerprint))
         assertFalse(BookHelp.hasContent(book, adjacent, night.fingerprint))
+        assertFalse(isChapterFullyCachedForTheme(book, chapter, night.fingerprint))
         assertTrue(file.isFile)
         val nightContent = WebBook.getContentAwait(source, book, chapter, nextChapterUrl = "next")
         assertEquals(
@@ -120,6 +124,11 @@ class ChapterCacheThemeTest {
             embeddedSvg(nightContent),
         )
         assertEquals(nightContent, BookHelp.getContent(book, chapter, night.fingerprint))
+        assertEquals(
+            nightContent,
+            BookHelp.resolveCurrentThemeContent(book, chapter, inFlightDayRead.orEmpty(), night.fingerprint),
+        )
+        assertNull(BookHelp.resolveCurrentThemeContent(book, chapter, inFlightDayRead.orEmpty(), day.fingerprint))
         assertNull(BookHelp.getContent(book, chapter, day.fingerprint))
         assertEquals(adjacentDayContent, BookHelp.getContent(book, adjacent, day.fingerprint))
 
@@ -129,6 +138,70 @@ class ChapterCacheThemeTest {
         BookHelp.delContent(book, chapter)
         assertFalse(File(file.path + ".theme-fp").exists())
         assertFalse(BookHelp.hasContent(book, chapter, night.fingerprint))
+    }
+
+    @Test
+    fun `manual edits remain authoritative across theme changes and source downloads`() = runBlocking {
+        val source = source("""{"themeAware":true}""").apply {
+            getContentRule().content = """@js:
+                var config = JSON.parse(java.getReadBookConfig());
+                config.bgStr + '/' + config.textColor;
+            """.trimIndent()
+        }
+        val day = checkNotNull(ChapterCacheTheme.current(source))
+        val original = WebBook.getContentAwait(source, book, chapter, nextChapterUrl = "next")
+        assertEquals(original, BookHelp.getContent(book, chapter, day.fingerprint))
+
+        val edited = "My manually edited chapter"
+        BookHelp.saveText(book, chapter, edited, userEdit = true)
+        assertEquals(edited, BookHelp.getContent(book, chapter, day.fingerprint))
+        assertTrue(isChapterFullyCachedForTheme(book, chapter, day.fingerprint))
+
+        ReadSessionState.isDarkThemeOverride = true
+        val night = checkNotNull(ChapterCacheTheme.current(source))
+        assertEquals(edited, BookHelp.getContent(book, chapter, night.fingerprint))
+        assertTrue(BookHelp.hasContent(book, chapter, night.fingerprint))
+
+        val fetched = WebBook.getContentAwait(source, book, chapter, nextChapterUrl = "next")
+        assertNotEquals(edited, fetched)
+        assertEquals(edited, BookHelp.getContent(book, chapter, night.fingerprint))
+        assertTrue(isChapterFullyCachedForTheme(book, chapter, night.fingerprint))
+
+        BookHelp.delContent(book, chapter)
+        assertFalse(BookHelp.hasContent(book, chapter, night.fingerprint))
+        assertFalse(File(BookHelp.getChapterContentFile(book, chapter).path + ".user-edit-v1").exists())
+        WebBook.getContentAwait(source, book, chapter, nextChapterUrl = "next")
+        assertEquals(fetched, BookHelp.getContent(book, chapter, night.fingerprint))
+    }
+
+    @Test
+    fun `offline range repeats only while the current theme is missing and rejects stale reads`() = runBlocking {
+        val source = source("""{"themeAware":true}""").apply {
+            getContentRule().content = """@js:
+                var config = JSON.parse(java.getReadBookConfig());
+                'chapter ' + config.bgStr;
+            """.trimIndent()
+        }
+        val day = checkNotNull(ChapterCacheTheme.current(source))
+        fun pendingRange(fingerprint: String) = listOf(chapter)
+            .filterNot { isChapterFullyCachedForTheme(book, it, fingerprint) }
+            .map(BookChapter::index)
+
+        assertEquals(listOf(chapter.index), pendingRange(day.fingerprint))
+        val dayContent = WebBook.getContentAwait(source, book, chapter, nextChapterUrl = "next")
+        assertTrue(BookHelp.hasExplicitImageContent(book, chapter, day.fingerprint))
+        assertTrue(pendingRange(day.fingerprint).isEmpty())
+        assertTrue(pendingRange(day.fingerprint).isEmpty())
+
+        ReadSessionState.isDarkThemeOverride = true
+        val night = checkNotNull(ChapterCacheTheme.current(source))
+        assertNull(BookHelp.resolveCurrentThemeContent(book, chapter, dayContent, night.fingerprint))
+        assertEquals(listOf(chapter.index), pendingRange(night.fingerprint))
+        val inFlightDayContent = dayContent
+        val nightContent = WebBook.getContentAwait(source, book, chapter, nextChapterUrl = "next")
+        assertNotEquals(inFlightDayContent, nightContent)
+        assertEquals(nightContent, BookHelp.getContent(book, chapter, night.fingerprint))
+        assertTrue(pendingRange(night.fingerprint).isEmpty())
     }
 
     @Test

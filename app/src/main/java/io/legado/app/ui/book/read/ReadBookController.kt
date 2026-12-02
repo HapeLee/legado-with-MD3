@@ -317,7 +317,10 @@ class ReadBookController(
      * geometry replace the old ones. [replaceReaderImages] publishes the replacement bitmaps
      * before the affected pages are invalidated, so no placeholder frame is shown.
      */
-    private fun refreshInlineImagesThenReload() {
+    private fun refreshInlineImagesThenReload(
+        reloadContent: Boolean = true,
+        afterRefresh: (() -> Unit)? = null,
+    ) {
         val sources = _readerPageWindow.value
             .let { window ->
                 listOfNotNull(
@@ -336,7 +339,11 @@ class ReadBookController(
             if (sources.isNotEmpty()) {
                 replaceReaderImages(viewModel.refreshImageFiles(sources))
             }
-            if (viewModel.isInitFinish) ReadBook.loadContent(resetPageOffset = false)
+            if (afterRefresh != null) {
+                afterRefresh()
+            } else if (reloadContent && viewModel.isInitFinish) {
+                ReadBook.loadContent(resetPageOffset = false)
+            }
         }
     }
 
@@ -536,6 +543,7 @@ class ReadBookController(
     private val popupAction by lazy { PopupAction(activity) }
     private var screenTimeOut: Long = 0
     private var appliedDarkTheme: Boolean? = null
+    private var appliedReadTheme: ReadStyleResolver.ReadStyleMode? = null
     private val originalRequestedOrientation = activity.requestedOrientation
     private val originalScreenBrightness = activity.window.attributes.screenBrightness
     private val originalKeepScreenOn =
@@ -1876,9 +1884,11 @@ class ReadBookController(
     }
 
     fun onAppThemeChanged(isDarkTheme: Boolean) {
+        val currentReadTheme = ReadStyleResolver.currentMode()
         if (
             appliedDarkTheme == isDarkTheme &&
-            ReadSessionState.isDarkThemeOverride == isDarkTheme
+            ReadSessionState.isDarkThemeOverride == isDarkTheme &&
+            appliedReadTheme == currentReadTheme
         ) {
             reloadThemeAwareChapterWindow()
             return
@@ -1890,13 +1900,14 @@ class ReadBookController(
         // colors. Restore the last applied mode briefly to obtain the source colors for
         // any already-rendered pages, then apply the target mode atomically.
         val sourceMode = appliedDarkTheme ?: previous
-        val modeChanged = appliedDarkTheme != null && appliedDarkTheme != isDarkTheme
+        val modeChanged = appliedReadTheme != null && appliedReadTheme != currentReadTheme
         if (sourceMode != null) ReadSessionState.isDarkThemeOverride = sourceMode
         val oldTextColor = ReadBookConfig.textColor
         val oldTitleColor = ReadBookConfig.resolvedTitleColor.takeIf { it != 0 } ?: oldTextColor
         val oldShadowColor = ReadBookConfig.textShadowColor
         val oldPageUnderlineColor = ReadBookConfig.underlineColor
         appliedDarkTheme = isDarkTheme
+        appliedReadTheme = currentReadTheme
         ReadSessionState.isDarkThemeOverride = isDarkTheme
         val newTextColor = ReadBookConfig.textColor
         val newTitleColor = ReadBookConfig.resolvedTitleColor.takeIf { it != 0 } ?: newTextColor
@@ -1930,9 +1941,23 @@ class ReadBookController(
         // java.getThemeConfig() 产出与主题相关的图片），而不是因为清了解码缓存。
         // Compose 不重建 Activity，这里走与样式方案切换相同的路径：
         // 重下当前窗口图片 → 替换位图 → loadContent(false) 重新处理正文并重排。
-        val chapterWindowReloaded = reloadThemeAwareChapterWindow()
-        if (modeChanged && !chapterWindowReloaded && ReadBook.bookSource?.ruleContent?.themeAware != true) {
+        val themeAware = ReadBook.bookSource?.ruleContent?.themeAware == true
+        val themeChanged = themeAware && ReadBook.invalidateChapterThemeIfChanged()
+        if (modeChanged && themeAware) {
+            refreshInlineImagesThenReload(
+                reloadContent = false,
+                afterRefresh = {
+                    if (themeChanged) rebuildDirectReaderPages()
+                    if (viewModel.isInitFinish) {
+                        ReadBook.loadContent(resetPageOffset = false, preserveReadAloudPosition = true)
+                    }
+                },
+            )
+        } else if (modeChanged) {
             refreshInlineImagesThenReload()
+        } else if (themeChanged) {
+            rebuildDirectReaderPages()
+            ReadBook.loadContent(resetPageOffset = false, preserveReadAloudPosition = true)
         }
         upSystemUiVisibility()
         LogUtils.d(
@@ -1944,6 +1969,7 @@ class ReadBookController(
 
     fun clearAppThemeOverride() {
         appliedDarkTheme = null
+        appliedReadTheme = null
         ReadSessionState.isDarkThemeOverride = null
     }
 
@@ -2535,7 +2561,21 @@ class ReadBookController(
                         contentPaddingBottomPx = viewport.contentPadding.bottom,
                     )
                 }
-                val chapterWindowReloaded = reloadThemeAwareChapterWindow()
+                val themeAware = ReadBook.bookSource?.ruleContent?.themeAware == true
+                var chapterWindowReloaded = false
+                if (refreshInlineImages && themeAware) {
+                    chapterWindowReloaded = true
+                    refreshInlineImagesThenReload(
+                        reloadContent = false,
+                        afterRefresh = {
+                            val themeChanged = ReadBook.invalidateChapterThemeIfChanged()
+                            if (themeChanged) rebuildDirectReaderPages()
+                            if (viewModel.isInitFinish) ReadBook.loadContent(resetPageOffset = false)
+                        },
+                    )
+                } else {
+                    chapterWindowReloaded = reloadThemeAwareChapterWindow()
+                }
                 effect.actions.forEach { action ->
                     when (action) {
                         ConfigUpdateAction.UpdateSystemUi -> upSystemUiVisibility()

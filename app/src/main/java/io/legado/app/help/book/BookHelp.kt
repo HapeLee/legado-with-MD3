@@ -313,8 +313,12 @@ object BookHelp {
         saveToSource: Boolean = false,
         // Initial EPUB extraction only populates a cache; its semantic source is unchanged.
         notifyContentChange: Boolean = true,
+        userEdit: Boolean = false,
     ) {
-        saveText(book, bookChapter, content, saveToSource, notifyContentChange, fromSource = false, theme = null)
+        saveText(
+            book, bookChapter, content, saveToSource, notifyContentChange,
+            fromSource = false, theme = null, userEdit = userEdit,
+        )
     }
 
     private fun saveText(
@@ -325,6 +329,7 @@ object BookHelp {
         notifyContentChange: Boolean = true,
         fromSource: Boolean,
         theme: ChapterCacheTheme?,
+        userEdit: Boolean = false,
     ): Boolean {
         if (content.isEmpty()) return true
         if (book.isLocalTxt && saveToSource) {
@@ -340,21 +345,25 @@ object BookHelp {
         if (book.isEpub || book.isMobi) {
             synchronized(localRubyCacheLock) {
                 writeCheckedRubyCache(file, content)
+                if (userEdit) writeUserEditStamp(file)
             }
         } else {
             val written = withChapterContentFileLock(file) {
                 if (theme != null && !theme.isCurrent()) return@withChapterContentFileLock false
                 val stamp = themeCacheStamp(file)
+                if (fromSource && userEditStamp(file).isFile) return@withChapterContentFileLock false
                 // 先取消旧指纹，防止正文写入中断后仍命中旧主题。
                 if (fromSource && stamp.exists() && !stamp.delete()) {
                     throw IOException("无法删除章节主题指纹: $stamp")
                 }
+                if (userEdit) stamp.delete()
                 if (theme == null) {
                     file.apply { parentFile?.mkdirs() }.writeText(content)
                 } else {
                     FileUtils.writeTextAtomic(file.path, content)
                     FileUtils.writeTextAtomic(stamp.path, theme.fingerprint)
                 }
+                if (userEdit) writeUserEditStamp(file)
                 true
             }
             if (!written) return false
@@ -480,10 +489,14 @@ object BookHelp {
     }
 
     /** 显式下载还需要当前章节的保留引用，不能仅凭在线文件命中跳过升级。 */
-    fun hasExplicitImageContent(book: Book, chapter: BookChapter): Boolean {
-        if (!hasContent(book, chapter)) return false
+    fun hasExplicitImageContent(
+        book: Book,
+        chapter: BookChapter,
+        themeFingerprint: String? = null,
+    ): Boolean {
+        if (!hasContent(book, chapter, themeFingerprint)) return false
         var complete = true
-        forEachImageSrc(book, chapter) { src ->
+        forEachImageSrc(book, chapter, themeFingerprint) { src ->
             val image = getImage(book, chapter, src)
             if (!imageFiles.hasDownloadChapter(image, "${chapter.index}.${MD5Utils.md5Encode16(chapter.url)}") ||
                 !imageFiles.isValid(image)) complete = false
@@ -856,6 +869,12 @@ object BookHelp {
 
     private fun themeCacheStamp(file: File) = File(file.path + ".theme-fp")
 
+    private fun userEditStamp(file: File) = File(file.path + ".user-edit-v1")
+
+    private fun writeUserEditStamp(file: File) {
+        FileUtils.writeTextAtomic(userEditStamp(file).path, "v1")
+    }
+
     private fun <T> withThemedChapterCache(
         book: Book,
         chapter: BookChapter,
@@ -865,6 +884,7 @@ object BookHelp {
         val file = getChapterContentFile(book, chapter)
         return withChapterContentFileLock(file) {
             val stamp = themeCacheStamp(file)
+            if (userEditStamp(file).isFile && file.isFile) return@withChapterContentFileLock action(file)
             val matches = stamp.isFile && try {
                 stamp.readText() == themeFingerprint
             } catch (_: IOException) {
@@ -1059,12 +1079,16 @@ object BookHelp {
     /**
      * 检测图片是否下载（含 bitmap 解码校验，用于实际下载决策）
      */
-    fun hasImageContent(book: Book, bookChapter: BookChapter): Boolean {
-        if (!hasContent(book, bookChapter)) {
+    fun hasImageContent(
+        book: Book,
+        bookChapter: BookChapter,
+        themeFingerprint: String? = null,
+    ): Boolean {
+        if (!hasContent(book, bookChapter, themeFingerprint)) {
             return false
         }
         var ret = true
-        forEachImageSrc(book, bookChapter) { src ->
+        forEachImageSrc(book, bookChapter, themeFingerprint) { src ->
             if (!imageFiles.isValid(getImage(book, bookChapter, src))) ret = false
         }
         return ret
@@ -1073,16 +1097,25 @@ object BookHelp {
     private inline fun forEachImageSrc(
         book: Book,
         bookChapter: BookChapter,
+        themeFingerprint: String? = null,
         action: (String) -> Unit
     ) {
-        val file = cachedChapterContentFile(book, bookChapter)
+        val file = if (themeFingerprint == null) {
+            cachedChapterContentFile(book, bookChapter)
+        } else {
+            getChapterContentFile(book, bookChapter).takeIf {
+                userEditStamp(it).isFile || themeCacheStamp(it).isFile && runCatching {
+                    themeCacheStamp(it).readText() == themeFingerprint
+                }.getOrDefault(false)
+            } ?: return
+        }
         if (file.exists()) {
             forEachImageSrc(file) { src ->
                 if (!src.isBubbleImageSrc()) action(NetworkUtils.getAbsoluteURL(bookChapter.url, src))
             }
             return
         }
-        getContent(book, bookChapter)?.let { content ->
+        getContent(book, bookChapter, themeFingerprint)?.let { content ->
             for (m in AppPattern.imgPattern.findAll(content)) {
                 val src = m.groupValues[1].takeIf { it.isNotEmpty() } ?: continue
                 if (src.isBubbleImageSrc()) continue
@@ -1152,6 +1185,17 @@ object BookHelp {
         return getContent(book, bookChapter) { cached -> LocalBook.upgradeCachedRubyText(book, bookChapter, cached) }
     }
 
+    internal fun resolveCurrentThemeContent(
+        book: Book,
+        chapter: BookChapter,
+        incomingContent: String,
+        themeFingerprint: String?,
+    ): String? = if (themeFingerprint == null) {
+        incomingContent
+    } else {
+        getContent(book, chapter, themeFingerprint)
+    }
+
     internal fun getContent(
         book: Book,
         bookChapter: BookChapter,
@@ -1161,6 +1205,7 @@ object BookHelp {
         val localRubyBook = book.isEpub || book.isMobi
         val file = cachedChapterContentFile(book, bookChapter)
         if (file.exists()) {
+            if (userEditStamp(file).isFile) return file.readText()
             if (localRubyBook && rubyCacheStamp(file).isFile) return file.readText()
             val string = file.readText()
             if (string.isNotEmpty()) {
@@ -1270,6 +1315,8 @@ object BookHelp {
                 rubyCacheStamp(file).delete()
                 rubyCacheStamp(legacyFile).delete()
                 themeCacheStamp(file).delete()
+                userEditStamp(file).delete()
+                userEditStamp(legacyFile).delete()
                 file.delete()
                 legacyFile.delete()
                 // 章节目录里可能还有图片，非空时 delete 会失败，不会误删。

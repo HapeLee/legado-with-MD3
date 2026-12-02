@@ -156,7 +156,7 @@ class ReadContentEditDelegate(
                 // 章名先写：本地 TXT 的写回（saveText → saveToLocalTxt）用 chapter.title 当段首标题
                 BookHelp.saveChapterTitle(chapter, title)
             }
-            BookHelp.saveText(book, chapter, text, saveToSource)
+            BookHelp.saveText(book, chapter, text, saveToSource, userEdit = true)
             ReadBook.loadContent(ReadBook.durChapterIndex, resetPageOffset = false)
         }
     }

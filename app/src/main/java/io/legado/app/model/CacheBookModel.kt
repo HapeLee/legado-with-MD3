@@ -536,7 +536,13 @@ class CacheBookModel(
             }
             val fingerprint = ChapterCacheTheme.current(bookSource)?.fingerprint
             val hasContent = repository.hasContent(book, chapter, fingerprint)
-            if (hasContent && repository.hasImageContent(book, chapter, queue.isExplicitDownload(chapter.index))) {
+            if (hasContent && repository.hasImageContent(
+                    book,
+                    chapter,
+                    queue.isExplicitDownload(chapter.index),
+                    fingerprint,
+                )
+            ) {
                 onSkipped(chapterIndex)
                 return
             }
@@ -550,6 +556,7 @@ class CacheBookModel(
                     book = book,
                     chapter = chapter,
                     explicitDownload = queue.isExplicitDownload(chapter.index),
+                    themeFingerprint = fingerprint,
                     start = CoroutineStart.LAZY,
                     onProgress = { completed, total ->
                         reportImageDownloadProgress(chapter, completed, total)
@@ -655,11 +662,20 @@ class CacheBookModel(
             synchronized(this@CacheBookModel) {
                 // 与 addRequest 共用锁：用途复核和完成提交之间不能插入新的显式请求。
                 val explicitDownload = queue.isExplicitDownload(chapterIndex)
+                val themeFingerprint = ChapterCacheTheme.current(bookSource)?.fingerprint
                 if ((chainImagesAfterContent || explicitDownload) &&
-                    !repository.hasImageContent(book, chapter, explicitDownload)) {
+                    !repository.hasImageContent(book, chapter, explicitDownload, themeFingerprint)) {
+                    val downloadedContent = (it as? String) ?: content ?: BookHelp.getContent(book, chapter).orEmpty()
+                    val currentThemeContent = themeFingerprint?.let {
+                        BookHelp.getContent(book, chapter, it)
+                    }
+                    if (themeFingerprint != null && currentThemeContent == null) {
+                        onCancel(chapterIndex, requeue = true)
+                        return@onSuccess
+                    }
                     startImageCacheTask(
                         scope, context, chapter, chapterIndex,
-                        (it as? String) ?: content ?: BookHelp.getContent(book, chapter).orEmpty(),
+                        currentThemeContent ?: downloadedContent,
                     )
                     return@onSuccess
                 }
@@ -762,18 +778,21 @@ class CacheBookModel(
     }
 
     private fun imageCountInChapter(chapter: BookChapter): Int {
-        val content = BookHelp.getContent(book, chapter) ?: return 0
+        val fingerprint = ChapterCacheTheme.current(bookSource)?.fingerprint
+        val content = BookHelp.getContent(book, chapter, fingerprint) ?: return 0
         return BookHelp.countImagesInContent(chapter, content)
     }
 
     private suspend fun ensureChapterImagesCached(chapter: BookChapter) {
-        if (repository.hasImageContent(book, chapter, queue.isExplicitDownload(chapter.index))) return
+        val themeFingerprint = ChapterCacheTheme.current(bookSource)?.fingerprint
+        if (repository.hasImageContent(book, chapter, queue.isExplicitDownload(chapter.index), themeFingerprint)) return
         reportImageDownloadProgress(chapter, completed = 0)
         repository.saveCachedImagesAwait(
             bookSource = bookSource,
             book = book,
             chapter = chapter,
             explicitDownload = queue.isExplicitDownload(chapter.index),
+            themeFingerprint = themeFingerprint,
             onProgress = { completed, total ->
                 reportImageDownloadProgress(chapter, completed, total)
             },

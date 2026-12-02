@@ -19,8 +19,17 @@ class CacheDownloadRepository {
         return appDb.bookChapterDao.getChapter(bookUrl, index)
     }
 
-    fun hasImageContent(book: Book, chapter: BookChapter, explicitDownload: Boolean = false): Boolean {
-        return if (explicitDownload) BookHelp.hasExplicitImageContent(book, chapter) else BookHelp.hasImageContent(book, chapter)
+    fun hasImageContent(
+        book: Book,
+        chapter: BookChapter,
+        explicitDownload: Boolean = false,
+        themeFingerprint: String? = null,
+    ): Boolean {
+        return if (explicitDownload) {
+            BookHelp.hasExplicitImageContent(book, chapter, themeFingerprint)
+        } else {
+            BookHelp.hasImageContent(book, chapter, themeFingerprint)
+        }
     }
 
     fun hasContent(book: Book, chapter: BookChapter, themeFingerprint: String?): Boolean {
@@ -36,9 +45,10 @@ class CacheDownloadRepository {
         start: CoroutineStart = CoroutineStart.LAZY,
         onProgress: (suspend (completed: Int, total: Int) -> Unit)? = null,
         explicitDownload: Boolean = false,
+        themeFingerprint: String? = null,
     ): Coroutine<Unit> {
         return Coroutine.async(scope, context, start = start, executeContext = context) {
-            saveCachedImagesAwait(bookSource, book, chapter, onProgress, explicitDownload)
+            saveCachedImagesAwait(bookSource, book, chapter, onProgress, explicitDownload, themeFingerprint)
         }
     }
 
@@ -48,8 +58,9 @@ class CacheDownloadRepository {
         chapter: BookChapter,
         onProgress: (suspend (completed: Int, total: Int) -> Unit)? = null,
         explicitDownload: Boolean = false,
+        themeFingerprint: String? = null,
     ) {
-        val content = BookHelp.getContent(book, chapter)
+        val content = BookHelp.getContent(book, chapter, themeFingerprint)
             ?: throw NoStackTraceException("${book.name} ${chapter.title} 图片缓存未完成：缺少正文")
         val failures = BookHelp.saveImages(bookSource, book, chapter, content, 1, onProgress, explicitDownload)
         if (!BookHelp.isChapterImageCacheComplete(book, chapter, failures)) {
