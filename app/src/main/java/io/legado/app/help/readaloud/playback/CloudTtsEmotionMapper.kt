@@ -16,7 +16,8 @@ object CloudTtsEmotionMapper {
             )
             CloudTtsProviderType.Mimo -> CloudTtsEmotionControl(style = emotion.toMimo())
             CloudTtsProviderType.AzureSpeech -> CloudTtsEmotionControl(style = emotion.toAzure())
-            CloudTtsProviderType.AlibabaCloud -> CloudTtsEmotionControl(
+            CloudTtsProviderType.AlibabaCloud,
+            CloudTtsProviderType.BreezeTts -> CloudTtsEmotionControl(
                 instruction = emotion.toAlibabaInstruction(),
             )
             CloudTtsProviderType.AwsPolly -> CloudTtsEmotionControl()

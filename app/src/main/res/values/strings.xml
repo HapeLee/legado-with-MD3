@@ -3473,6 +3473,15 @@
     <string name="cloud_tts_custom_region">Custom region</string>
     <string name="cloud_tts_model_value">Synthesis engine: %1$s</string>
     <string name="cloud_tts_options_json">Advanced JSON parameters (cluster, uid)</string>
+    <string name="cloud_tts_breeze_custom_voices">Preset voc voices (optional, one per line)</string>
+    <string name="cloud_tts_breeze_custom_voices_hint">Supports voc_xxx or Name=voc_xxx (newline or comma separated). Saving the engine automatically syncs them to the Voices list.</string>
+    <string name="cloud_tts_breeze_options_json">Advanced JSON parameters (guidance_scale, use_speaker_boost, language_code)</string>
+    <string name="cloud_tts_engine_saved_with_voices">Cloud TTS engine saved and synced %1$d voice(s)</string>
+    <string name="cloud_tts_voices_saved_count">Saved %1$d voice presets</string>
+    <string name="cloud_tts_search_remote_voices">Search online for “%1$s”</string>
+    <string name="cloud_tts_batch_select_voice_a11y">Toggle batch selection for %1$s</string>
+    <string name="cloud_tts_batch_selected_hint">Selected %1$d voices; saving will create presets for all of them with the parameters below.</string>
+    <string name="cloud_tts_manual_multi_voice_hint">Supports multiple entries (newline or comma separated, e.g. voc_xxx or Name=voc_xxx) for batch saving.</string>
     <string name="cloud_tts_testing">Testing…</string>
     <string name="cloud_tts_connection_test">Connection test</string>
     <string name="cloud_tts_edit_voice">Edit voice preset</string>

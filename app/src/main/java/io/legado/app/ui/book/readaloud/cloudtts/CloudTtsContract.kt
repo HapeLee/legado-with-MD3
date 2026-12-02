@@ -115,6 +115,7 @@ data class CloudTtsEngineEditorUi(
     val appId: String = "",
     val model: String = "",
     val optionsJson: String = "{}",
+    val customVoicesText: String = "",
 )
 
 @Stable
@@ -125,6 +126,7 @@ data class TtsVoicePresetEditorUi(
     val engineName: String = "",
     val voiceId: String = "",
     val voiceName: String = "",
+    val selectedVoiceIds: ImmutableSet<String> = persistentSetOf(),
     val locale: String = "",
     val style: String = "",
     val role: String = "",
@@ -190,7 +192,9 @@ sealed interface CloudTtsIntent {
     data object DismissVoiceEnginePicker : CloudTtsIntent
     data class SelectEngine(val engineType: String, val engineId: String) : CloudTtsIntent
     data object DiscoverVoices : CloudTtsIntent
+    data class SearchVoices(val query: String) : CloudTtsIntent
     data class SelectVoice(val id: String) : CloudTtsIntent
+    data class ToggleDiscoveredVoiceSelection(val id: String) : CloudTtsIntent
     data object TestEngine : CloudTtsIntent
     data object Preview : CloudTtsIntent
     /**

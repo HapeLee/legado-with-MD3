@@ -1,8 +1,9 @@
 package io.legado.app.help.readaloud.playback
 
 import io.legado.app.domain.gateway.CloudTtsEngineGateway
-import io.legado.app.domain.model.readaloud.CloudTtsSynthesisRequest
 import io.legado.app.domain.model.readaloud.CloudTtsEngine
+import io.legado.app.domain.model.readaloud.CloudTtsProviderType
+import io.legado.app.domain.model.readaloud.CloudTtsSynthesisRequest
 import io.legado.app.domain.model.readaloud.CloudTtsVoiceConfig
 import io.legado.app.domain.model.readaloud.CloudTtsVoiceDescriptor
 import io.legado.app.domain.model.readaloud.CharacterPerformanceProfile
@@ -28,6 +29,23 @@ class CloudTtsAudioSynthesizer(
     suspend fun fetchVoices(engine: CloudTtsEngine): List<CloudTtsVoiceDescriptor> =
         withContext(Dispatchers.IO) {
             registry.get(engine.provider).fetchVoices(engine)
+        }
+
+    suspend fun searchVoices(
+        engine: CloudTtsEngine,
+        query: String,
+    ): List<CloudTtsVoiceDescriptor> =
+        withContext(Dispatchers.IO) {
+            registry.get(engine.provider).searchVoices(engine, query)
+        }
+
+    internal suspend fun resolveBreezeCustomVoices(
+        engine: CloudTtsEngine,
+        entries: List<BreezeCustomVoiceEntry>,
+    ): List<CloudTtsVoiceDescriptor> =
+        withContext(Dispatchers.IO) {
+            (registry.get(CloudTtsProviderType.BreezeTts) as BreezeCloudTtsProvider)
+                .resolveCustomVoices(engine, entries)
         }
 
     suspend fun synthesize(

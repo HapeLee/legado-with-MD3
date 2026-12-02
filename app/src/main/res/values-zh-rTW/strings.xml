@@ -2900,6 +2900,15 @@
     <string name="cloud_tts_custom_region">自訂區域</string>
     <string name="cloud_tts_model_value">合成引擎：%1$s</string>
     <string name="cloud_tts_options_json">擴充參數 JSON（cluster、uid）</string>
+    <string name="cloud_tts_breeze_custom_voices">預設 voc 音色清單（可選，每行一個）</string>
+    <string name="cloud_tts_breeze_custom_voices_hint">支援 voc_xxx 或 名稱=voc_xxx（換行或逗號分隔），儲存引擎後自動同步至「音色」清單。</string>
+    <string name="cloud_tts_breeze_options_json">擴充參數 JSON（guidance_scale、use_speaker_boost、language_code）</string>
+    <string name="cloud_tts_engine_saved_with_voices">雲端 TTS 引擎已儲存，並同步 %1$d 個音色</string>
+    <string name="cloud_tts_voices_saved_count">已儲存 %1$d 個音色預設</string>
+    <string name="cloud_tts_search_remote_voices">線上搜尋「%1$s」</string>
+    <string name="cloud_tts_batch_select_voice_a11y">勾選音色 %1$s 加入批次儲存</string>
+    <string name="cloud_tts_batch_selected_hint">已勾選 %1$d 個音色，儲存時將按下方參數批次建立音色預設。</string>
+    <string name="cloud_tts_manual_multi_voice_hint">支援填寫多個（換行或逗號分隔，如 voc_xxx 或 名稱=voc_xxx）一次批次儲存。</string>
     <string name="cloud_tts_testing">測試中…</string>
     <string name="cloud_tts_connection_test">連線測試</string>
     <string name="cloud_tts_edit_voice">編輯音色預設</string>
