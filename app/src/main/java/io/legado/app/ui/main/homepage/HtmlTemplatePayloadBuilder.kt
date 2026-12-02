@@ -1,19 +1,38 @@
 package io.legado.app.ui.main.homepage
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.util.Base64
+import com.google.gson.JsonParser
 import io.legado.app.data.repository.BookmarkRepository
 import io.legado.app.data.repository.ReadRecordRepository
 import io.legado.app.domain.gateway.HomeDashboardGateway
+import io.legado.app.domain.model.DEFAULT_DAILY_READING_GOAL_MINUTES
+import io.legado.app.domain.model.MAX_DAILY_READING_GOAL_MINUTES
 import io.legado.app.help.coil.CoverFileCache
 import io.legado.app.utils.GSON
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
+
+internal const val HTML_READING_DATA_KEY = "allowReadingData"
+
+internal fun htmlReadingDataAllowed(layoutConfig: String?): Boolean {
+    if (layoutConfig.isNullOrBlank()) return false
+    return runCatching {
+        val value = JsonParser.parseString(layoutConfig).asJsonObject
+            .getAsJsonPrimitive(HTML_READING_DATA_KEY)
+        value != null && value.isBoolean && value.asBoolean
+    }.getOrDefault(false)
+}
 
 /**
  * 为首页自定义 HTML 模块构建 Reeden 分享模板契约的真实 payload。
@@ -35,12 +54,15 @@ class HtmlTemplatePayloadBuilder(
     suspend fun build(): String = withContext(Dispatchers.IO) {
         val recentBooks = homeDashboardGateway.observeRecentBooks(RECENT_BOOK_LIMIT)
             .first()
-            .filterNot { it.isPrivate }
+            .filter { !it.isPrivate && !it.bookUrl.isNullOrBlank() }
         val totalReadMillis = readRecordRepository.getTotalReadTime().first()
         val details = readRecordRepository.getAllRecordDetails().first()
-        val bookmarks = runCatching { bookmarkRepository.getAll() }.getOrDefault(emptyList())
-        val generatedAt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
-        val today = generatedAt.take(10)
+        val bookmarks = bookmarkRepository.getForHomepageTemplate()
+        val dailyGoal = homeDashboardGateway.observeDailyGoal(DEFAULT_DAILY_READING_GOAL_MINUTES)
+            .first().coerceIn(1, MAX_DAILY_READING_GOAL_MINUTES)
+        val now = LocalDateTime.now()
+        val generatedAt = now.format(TIMESTAMP_FORMAT)
+        val today = now.toLocalDate().toString()
 
         val items = recentBooks.mapIndexed { index, book ->
             val progress = book.chapterProgress
@@ -77,7 +99,10 @@ class HtmlTemplatePayloadBuilder(
 
         val firstBook = items.firstOrNull() ?: emptyMap()
         val totalWords = details.sumOf { it.readWords }
-        val totalDays = details.map { it.date }.distinct().count { it.isNotBlank() }
+        val readTimeByDay = details.filter { it.date.isNotBlank() }
+            .groupingBy { it.date }
+            .fold(0L) { total, detail -> total + detail.readTime }
+        val totalDays = readTimeByDay.size
         val totalMinutes = (totalReadMillis / 60_000L)
 
         // 按月统计阅读时长（statistics.monthlyRecords）
@@ -92,8 +117,8 @@ class HtmlTemplatePayloadBuilder(
                     "readMinutes" to (records.sumOf { it.readTime } / 60_000L),
                 )
             }
-        val maxDay = details.maxByOrNull { it.readTime }
-        val todayMs = details.filter { it.date == today }.sumOf { it.readTime }
+        val maxDay = readTimeByDay.maxByOrNull { it.value }
+        val todayMs = readTimeByDay[today] ?: 0L
         val todayWords = details.filter { it.date == today }.sumOf { it.readWords }
         val wordsPerMinute = if (totalMinutes > 0) (totalWords / totalMinutes.toFloat()).roundToInt() else 0
         val finishedCount = items.count {
@@ -106,29 +131,29 @@ class HtmlTemplatePayloadBuilder(
         val noteDescription = latestBookmark?.content
             ?.takeIf { it.isNotBlank() }
             ?: latestBookmark?.bookText?.takeIf { it.isNotBlank() }
-            ?: ""
+        val noteText = noteDescription.orEmpty().take(MAX_NOTE_LENGTH)
         val noteComment = ""
-        val noteSections = if (noteDescription.isNotBlank()) {
-            listOf(mapOf("type" to "text", "text" to noteDescription))
+        val noteSections = if (noteText.isNotBlank()) {
+            listOf(mapOf("type" to "text", "text" to noteText))
         } else {
             emptyList<Any>()
         }
         val noteMap = mapOf(
-            "description" to noteDescription,
-            "content" to noteDescription,
+            "description" to noteText,
+            "content" to noteText,
             "comment" to noteComment,
             "commentSegments" to noteSections,
             "sections" to noteSections,
             "sectionName" to (latestBookmark?.chapterName ?: ""),
             "createAt" to (latestBookmark?.time?.let {
-                SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(it))
+                Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(NOTE_TIMESTAMP_FORMAT)
             } ?: generatedAt),
             "createdAt" to generatedAt,
             "author" to "Legado",
         )
         val reviewMap = mapOf(
-            "content" to noteDescription,
-            "text" to noteDescription,
+            "content" to noteText,
+            "text" to noteText,
             "createdAt" to generatedAt,
             "author" to "Legado",
             "rating" to 5.0,
@@ -205,8 +230,8 @@ class HtmlTemplatePayloadBuilder(
                     "noteCount" to bookmarks.size,
                     "review" to "",
                     "wordsPerMinute" to wordsPerMinute,
-                    "maxDayReadMinutes" to ((maxDay?.readTime ?: 0L) / 60_000L),
-                    "maxDayReadSecondsDate" to (maxDay?.date ?: ""),
+                    "maxDayReadMinutes" to ((maxDay?.value ?: 0L) / 60_000L),
+                    "maxDayReadSecondsDate" to (maxDay?.key ?: ""),
                     "monthlyRecords" to monthlyRecords,
                     "readMinutes" to totalMinutes,
                     "allTimeMinutes" to totalMinutes,
@@ -218,7 +243,7 @@ class HtmlTemplatePayloadBuilder(
                     "todayWords" to todayWords,
                     "todayMinutes" to (todayMs / 60_000L),
                     "goalWords" to 10000,
-                    "goalMinutes" to 30,
+                    "goalMinutes" to dailyGoal,
                     "isPrivateMode" to false,
                     "goalBooks" to goalBooks,
                     "yearlyBooks" to items.filter { (it["readStatus"] as? String) == "finished" },
@@ -301,20 +326,57 @@ class HtmlTemplatePayloadBuilder(
             if (!file.isFile || file.length() == 0L || file.length() > MAX_COVER_BYTES) {
                 return@runCatching null
             }
-            val mime = when (file.extension.lowercase(Locale.getDefault())) {
-                "png" -> "image/png"
-                "webp" -> "image/webp"
-                "gif" -> "image/gif"
-                else -> "image/jpeg"
+            val bitmap = decodeCoverThumbnail(file) ?: return@runCatching null
+            try {
+                val output = ByteArrayOutputStream()
+                for (quality in listOf(78, 58, 38)) {
+                    output.reset()
+                    if (bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output) &&
+                        output.size() <= MAX_THUMBNAIL_BYTES
+                    ) {
+                        val base64 = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+                        return@runCatching "data:image/jpeg;base64,$base64"
+                    }
+                }
+                null
+            } finally {
+                bitmap.recycle()
             }
-            val base64 = Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
-            "data:$mime;base64,$base64"
         }.getOrNull()
     }
 
+    private fun decodeCoverThumbnail(file: File): Bitmap? {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, options)
+        if (options.outWidth <= 0 || options.outHeight <= 0) return null
+        val longestSide = maxOf(options.outWidth, options.outHeight)
+        options.inSampleSize = Integer.highestOneBit((longestSide / THUMBNAIL_SIZE).coerceAtLeast(1))
+        options.inJustDecodeBounds = false
+        return BitmapFactory.decodeFile(file.path, options)?.let { bitmap ->
+            val size = maxOf(bitmap.width, bitmap.height)
+            if (size <= THUMBNAIL_SIZE) return@let bitmap
+            try {
+                val scale = THUMBNAIL_SIZE.toFloat() / size
+                Bitmap.createScaledBitmap(
+                    bitmap,
+                    (bitmap.width * scale).roundToInt().coerceAtLeast(1),
+                    (bitmap.height * scale).roundToInt().coerceAtLeast(1),
+                    true,
+                )
+            } finally {
+                bitmap.recycle()
+            }
+        }
+    }
+
     private companion object {
+        val TIMESTAMP_FORMAT = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss", Locale.ROOT)
+        val NOTE_TIMESTAMP_FORMAT = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm", Locale.ROOT)
         const val RECENT_BOOK_LIMIT = 12
         const val MAX_COVER_BYTES = 512L * 1024L
+        const val THUMBNAIL_SIZE = 256
+        const val MAX_THUMBNAIL_BYTES = 12 * 1024
+        const val MAX_NOTE_LENGTH = 4096
         const val PAPER_BACKGROUND = "#f4efe6"
         const val PAPER_TEXT = "#2f2a24"
         const val PAPER_ACCENT = "#a85d3d"

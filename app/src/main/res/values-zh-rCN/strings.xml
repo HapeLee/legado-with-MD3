@@ -2258,6 +2258,8 @@
     <string name="homepage_custom_html_label">HTML 模板</string>
     <string name="homepage_custom_html_hint">粘贴单文件 HTML，支持 Reeden 分享模板契约</string>
     <string name="homepage_custom_html_height_hint">布局配置可用 {"height": 320} 设置卡片高度（dp）</string>
+    <string name="homepage_html_allow_reading_data">允许读取阅读数据</string>
+    <string name="homepage_html_allow_reading_data_description">此模板可读取最近阅读、阅读统计和公开书籍的书签。请仅为信任的模板开启。</string>
     <string name="homepage_html_template_empty">HTML 模板内容为空</string>
     <string name="homepage_custom_html_load_sample">载入示例模板</string>
     <string name="homepage_add_custom_html">添加自定义 HTML 模块</string>

@@ -20,6 +20,8 @@ class BookmarkRepository(
         dao.all
     }
 
+    suspend fun getForHomepageTemplate(): List<Bookmark> = dao.getForHomepageTemplate()
+
     suspend fun getByBook(bookName: String, bookAuthor: String): List<Bookmark> =
         withContext(Dispatchers.IO) {
             dao.getByBook(bookName, bookAuthor)

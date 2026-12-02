@@ -35,7 +35,9 @@ import io.legado.app.utils.fromJsonArray
 import io.legado.app.utils.stackTraceStr
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -54,6 +56,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import splitties.init.appCtx
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 class HomepageViewModel(
@@ -96,6 +99,7 @@ class HomepageViewModel(
 
         private fun parseModuleDefs(source: BookSource, json: String): List<ModuleDef> =
             GSON.fromJsonArray<ModuleDef>(json).getOrDefault(emptyList())
+                .filterNot { it.type == HomepageModuleType.CustomHtml.key }
                 .map { it.copy(sourceUrl = source.bookSourceUrl) }
 
         private fun jsonHash(json: String): String {
@@ -477,14 +481,22 @@ class HomepageViewModel(
 
     private fun loadModule(module: ModuleItem) {
         loadJobs[module.id]?.cancel()
-        // 自定义 HTML 模板不依赖书源，但会注入本地阅读数据作为真实 payload
         if (module.type == HomepageModuleType.CustomHtml.key) {
             loadJobs[module.id] = viewModelScope.launch {
-                val payloadJson = runCatching { htmlTemplatePayloadBuilder.build() }
-                    .getOrDefault("{}")
-                _moduleContentStates.update {
-                    it + (module.id to ModuleLoadState.Html(module.args.orEmpty(), payloadJson))
+                val html = module.args.orEmpty().takeIf { module.isUserCreated }.orEmpty()
+                val payloadJson = if (html.isNotBlank() && htmlReadingDataAllowed(module.layoutConfig)) {
+                    try {
+                        htmlTemplatePayloadBuilder.build()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        "{}"
+                    }
+                } else {
+                    "{}"
                 }
+                ensureActive()
+                _moduleContentStates.update { it + (module.id to ModuleLoadState.Html(html, payloadJson)) }
             }
             return
         }
@@ -732,7 +744,8 @@ class HomepageViewModel(
     }
 
     fun addCustomModule(sourceUrl: String, targetSetId: String?, def: ModuleDef) {
-        val key = def.key.ifBlank { def.title };
+        val key = if (def.type == HomepageModuleType.CustomHtml.key) UUID.randomUUID().toString()
+        else def.key.ifBlank { def.title }
         val setId = targetSetId ?: "src_$sourceUrl"
         if (isInfinite(def.type, def.layoutConfig)) {
             if (allModulesCache.value.any {
@@ -773,7 +786,7 @@ class HomepageViewModel(
      * 未指定分组时自动创建/复用一个本地分组，不依赖任何书源。
      */
     fun addHtmlModule(targetSetId: String?, def: ModuleDef) {
-        val key = def.key.ifBlank { def.title }
+        val key = UUID.randomUUID().toString()
         val sourceUrl = "local_html"
         viewModelScope.launch {
             val setId = targetSetId?.takeIf { it.isNotBlank() } ?: run {
@@ -835,6 +848,14 @@ class HomepageViewModel(
                     )
                 )
             )
+            val htmlType = HomepageModuleType.CustomHtml.key
+            if ((existing.type == htmlType || def.type == htmlType) &&
+                (!existing.isUserCreated || existing.type != def.type || existing.args != def.args ||
+                    htmlReadingDataAllowed(existing.layoutConfig) != htmlReadingDataAllowed(def.layoutConfig))
+            ) {
+                loadJobs.remove(globalId)?.cancel()
+                _moduleContentStates.update { it - globalId }
+            }
             notifyConfigChanged()
         }
     }

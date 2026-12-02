@@ -18,11 +18,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import io.legado.app.R
 import io.legado.app.domain.model.HomepageModuleType
 import io.legado.app.domain.model.ModuleDef
+import io.legado.app.ui.main.homepage.HTML_READING_DATA_KEY
 import io.legado.app.ui.main.homepage.HomepageViewModel
+import io.legado.app.ui.main.homepage.htmlReadingDataAllowed
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.AppTextField
 import io.legado.app.ui.widget.components.JsonConfigEditor
@@ -32,6 +35,7 @@ import io.legado.app.ui.widget.components.card.GlassCard
 import io.legado.app.ui.widget.components.divider.PillHeaderDivider
 import io.legado.app.ui.widget.components.settingItem.CompactClickableSettingItem
 import io.legado.app.ui.widget.components.settingItem.CompactDropdownSettingItem
+import io.legado.app.ui.widget.components.settingItem.CompactSwitchSettingItem
 import io.legado.app.ui.widget.components.text.AppText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -54,6 +58,7 @@ fun <T> AddCustomModuleDialog(
     prefillArgs: String = "",
     prefillLayoutConfig: String = "",
     canSelectInfinite: Boolean = true,
+    htmlOnly: Boolean = false,
     onDismissRequest: () -> Unit,
     onConfirm: (ModuleDef) -> Unit,
 ) {
@@ -63,6 +68,7 @@ fun <T> AddCustomModuleDialog(
     var args by remember(data) { mutableStateOf(prefillArgs) }
     var layoutConfig by remember(data) { mutableStateOf(prefillLayoutConfig) }
     var showRawLayoutConfig by remember(data) { mutableStateOf(false) }
+    var allowReadingData by remember(data) { mutableStateOf(htmlReadingDataAllowed(prefillLayoutConfig)) }
     val isHtmlTemplate = type == HomepageModuleType.CustomHtml.key
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -116,16 +122,21 @@ fun <T> AddCustomModuleDialog(
                     }
                 }
 
-                GlassCard(
-                    containerColor = LegadoTheme.colorScheme.onSheetContent
-                ) {
-                    CompactDropdownSettingItem(
-                        title = stringResource(R.string.homepage_type_label),
-                        selectedValue = type,
-                        displayEntries = typeList.map { it.title }.toTypedArray(),
-                        entryValues = typeList.map { it.key }.toTypedArray(),
-                        onValueChange = { type = it }
-                    )
+                if (!htmlOnly) {
+                    GlassCard(
+                        containerColor = LegadoTheme.colorScheme.onSheetContent
+                    ) {
+                        CompactDropdownSettingItem(
+                            title = stringResource(R.string.homepage_type_label),
+                            selectedValue = type,
+                            displayEntries = typeList.map { it.title }.toTypedArray(),
+                            entryValues = typeList.map { it.key }.toTypedArray(),
+                            onValueChange = {
+                                type = it
+                                allowReadingData = false
+                            }
+                        )
+                    }
                 }
 
                 if (HomepageViewModel.isInfinite(type, null) && !canSelectInfinite) {
@@ -139,7 +150,10 @@ fun <T> AddCustomModuleDialog(
 
                 AppTextField(
                     value = args,
-                    onValueChange = { args = it },
+                    onValueChange = {
+                        if (args != it) allowReadingData = false
+                        args = it
+                    },
                     backgroundColor = LegadoTheme.colorScheme.onSheetContent,
                     label = if (isHtmlTemplate) {
                         stringResource(R.string.homepage_custom_html_label)
@@ -156,11 +170,13 @@ fun <T> AddCustomModuleDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                PillHeaderDivider(
-                    title = stringResource(R.string.homepage_layout_config_label)
-                )
-
                 if (isHtmlTemplate) {
+                    CompactSwitchSettingItem(
+                        title = stringResource(R.string.homepage_html_allow_reading_data),
+                        description = stringResource(R.string.homepage_html_allow_reading_data_description),
+                        checked = allowReadingData,
+                        onCheckedChange = { allowReadingData = it },
+                    )
                     AppText(
                         text = stringResource(R.string.homepage_custom_html_height_hint),
                         color = LegadoTheme.colorScheme.onSurfaceVariant,
@@ -175,12 +191,19 @@ fun <T> AddCustomModuleDialog(
                                         it.readBytes().toString(Charsets.UTF_8)
                                     }
                                 }.getOrNull()?.let { sample ->
-                                    withContext(Dispatchers.Main) { args = sample }
+                                    withContext(Dispatchers.Main) {
+                                        if (args != sample) allowReadingData = false
+                                        args = sample
+                                    }
                                 }
                             }
                         },
                     )
                 }
+
+                PillHeaderDivider(
+                    title = stringResource(R.string.homepage_layout_config_label)
+                )
 
                 if (hasVisualizableKeys) {
                     JsonConfigEditor(
@@ -214,10 +237,18 @@ fun <T> AddCustomModuleDialog(
             onConfirm(
                 ModuleDef(
                     title = title,
-                    url = url,
+                    url = url.takeUnless { isHtmlTemplate },
                     type = type,
                     args = args,
-                    layoutConfig = layoutConfig
+                    layoutConfig = if (isHtmlTemplate) {
+                        val config = runCatching { JsonParser.parseString(layoutConfig).asJsonObject }
+                            .getOrElse { JsonObject() }
+                        config.remove(HTML_READING_DATA_KEY)
+                        if (allowReadingData) config.addProperty(HTML_READING_DATA_KEY, true)
+                        config.toString()
+                    } else {
+                        layoutConfig
+                    }
                 )
             )
         },

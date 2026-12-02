@@ -492,7 +492,7 @@ fun <T> HomepageModuleManageSheet(
             prefillTitle = "",
             prefillUrl = "",
             prefillType = HomepageModuleType.CustomHtml.key,
-            canSelectInfinite = true,
+            htmlOnly = true,
             onDismissRequest = { htmlAddDialog = null },
             onConfirm = { def ->
                 actions.onAddHtmlModule(htmlAddDialog?.targetSetId, def)

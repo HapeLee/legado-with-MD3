@@ -15,6 +15,20 @@ interface BookmarkDao {
     )
     val all: List<Bookmark>
 
+    @Query(
+        """
+        SELECT bookmarks.* FROM bookmarks
+        WHERE (
+            SELECT MAX(CASE WHEN book.isPrivate = 1 OR (book.`group` & $PRIVATE_GROUP_MASK) <> 0
+                THEN 1 ELSE 0 END)
+            FROM books AS book
+            WHERE (book.name = bookmarks.bookName AND book.author = bookmarks.bookAuthor)
+                OR (bookmarks.bookUrl <> '' AND book.bookUrl = bookmarks.bookUrl)
+        ) = 0
+        """
+    )
+    suspend fun getForHomepageTemplate(): List<Bookmark>
+
     @Query("select * from bookmarks order by bookName collate localized, bookAuthor collate localized, chapterIndex, chapterPos")
     fun flowAll(): Flow<List<Bookmark>>
 

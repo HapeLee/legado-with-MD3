@@ -1580,6 +1580,8 @@
     <string name="homepage_custom_html_label">HTML 模板</string>
     <string name="homepage_custom_html_hint">貼上單檔 HTML，支援 Reeden 分享模板契約</string>
     <string name="homepage_custom_html_height_hint">佈局配置可用 {"height": 320} 設定卡片高度（dp）</string>
+    <string name="homepage_html_allow_reading_data">允許讀取閱讀資料</string>
+    <string name="homepage_html_allow_reading_data_description">此模板可讀取最近閱讀、閱讀統計與公開書籍的書籤。請僅為信任的模板開啟。</string>
     <string name="homepage_html_template_empty">HTML 模板內容為空</string>
     <string name="homepage_custom_html_load_sample">載入範例模板</string>
     <string name="homepage_add_custom_html">加入自訂 HTML 模組</string>
