@@ -78,6 +78,52 @@ class BreezeCloudTtsProviderTest {
     }
 
     @Test
+    fun `normalizes Fish share URLs before aliases and preserves bare identity`() {
+        val id = "abc123"
+        assertEquals(
+            BreezeCustomVoiceEntry(id, ""),
+            BreezeCloudTtsOptions.parseVoiceEntriesText("https://fish.audio/m/$id?ref=share").single(),
+        )
+        assertEquals(
+            BreezeCustomVoiceEntry(id, "旁白"),
+            BreezeCloudTtsOptions.parseVoiceEntriesText("旁白=https://fish.audio/m/$id?ref=share").single(),
+        )
+        assertEquals(id, BreezeCloudTtsOptions.normalizeVoiceIdToken("https://fish.audio/m/$id?ref=share"))
+        assertEquals(id, BreezeCloudTtsOptions.normalizeVoiceIdToken(id))
+    }
+
+    @Test
+    fun `rejects overlong opus and flac before HTTP`() {
+        server.createContext("/v1/text-to-speech/") { exchange ->
+            record(exchange)
+            exchange.sendResponseHeaders(500, -1)
+            exchange.close()
+        }
+        server.start()
+        val engine = CloudTtsEngine(
+            id = "breeze-limit",
+            name = "Breeze",
+            provider = CloudTtsProviderType.BreezeTts,
+            baseUrl = "$baseUrl/v1",
+            apiKey = "brz_test",
+            model = "breeze-tts-2",
+        )
+        listOf("opus", "flac").forEach { format ->
+            val error = runCatching {
+                provider.synthesize(
+                    engine,
+                    CloudTtsSynthesisRequest(
+                        text = "x".repeat(1_001),
+                        voiceId = "voc_limit",
+                        format = format,
+                    ),
+                )
+            }.exceptionOrNull()
+            assertTrue(error?.message.orEmpty().contains("1,000"))
+        }
+        assertTrue(recordedRequests.isEmpty())
+    }
+    @Test
     fun `fetchVoices merges custom vocs personal favorites and trend catalog without duplicates`() {
         server.createContext("/v1/voices") { exchange ->
             record(exchange)

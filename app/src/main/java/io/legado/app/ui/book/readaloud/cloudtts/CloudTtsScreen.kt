@@ -871,6 +871,7 @@ private fun CloudTtsEngineEditorSheet(
         endSheetAction = SheetAction(
             onClick = { onIntent(CloudTtsIntent.Save) },
             icon = Icons.Default.Check,
+            enabled = !state.savingEngine,
             contentDescription = stringResource(R.string.save),
         ),
     ) { currentEditor ->
@@ -1029,11 +1030,16 @@ private fun CloudTtsEngineEditorContent(
                     val modelTitle = stringResource(
                         R.string.cloud_tts_model_value,
                         editor.model.ifBlank { profile.defaultModel.ifBlank { "neural" } })
-                    val modelChoices = remember(profile) {
-                        profile.modelOptions
-                            .map { AppChoiceOption(it, it) }
-                            .toImmutableList()
-                    }
+                    val modelChoices = profile.modelOptions
+                        .map { model ->
+                            AppChoiceOption(
+                                model,
+                                if (provider == CloudTtsProviderType.FishAudio && model == "s2.1-pro") {
+                                    stringResource(R.string.cloud_tts_fish_paid_model, model)
+                                } else model,
+                            )
+                        }
+                        .toImmutableList()
                     AppChoiceDropdown(
                         options = modelChoices,
                         selectedId = editor.model,
@@ -1047,6 +1053,12 @@ private fun CloudTtsEngineEditorContent(
                             onClick = null,
                             text = modelTitle,
                             modifier = this.modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (provider == CloudTtsProviderType.FishAudio && editor.model == "s2.1-pro-free") {
+                        AppText(
+                            text = stringResource(R.string.cloud_tts_fish_retired_model_warning),
+                            modifier = Modifier.padding(horizontal = 12.dp),
                         )
                     }
                 } else {
@@ -1127,8 +1139,10 @@ private fun TtsVoicePresetEditorSheet(
         endSheetAction = SheetAction(
             onClick = { onIntent(CloudTtsIntent.Save) },
             icon = Icons.Default.Check,
-            enabled = editor?.voiceId?.isNotBlank() == true ||
-                editor?.selectedVoiceIds?.isNotEmpty() == true,
+            enabled = !state.savingVoice && (
+                editor?.voiceId?.isNotBlank() == true ||
+                    editor?.selectedVoiceIds?.isNotEmpty() == true
+            ),
             contentDescription = stringResource(R.string.save),
         ),
     ) { currentEditor ->
@@ -1148,9 +1162,12 @@ private fun TtsVoicePresetEditorContent(
     val selectedEngine = state.availableEngines.firstOrNull {
         it.engineType == editor.engineType && it.engineId == editor.engineId
     }
-    val filteredVoices = state.discoveredVoices.filter { voice ->
-        voiceQuery.isBlank() || voice.label.contains(voiceQuery, ignoreCase = true) ||
-            voice.id.contains(voiceQuery, ignoreCase = true)
+    val remoteSearchMatches = state.remoteSearchQuery == voiceQuery.trim() && voiceQuery.isNotBlank()
+    val filteredVoices = if (remoteSearchMatches) state.discoveredVoices else {
+        state.discoveredVoices.filter { voice ->
+            voiceQuery.isBlank() || voice.label.contains(voiceQuery, ignoreCase = true) ||
+                voice.id.contains(voiceQuery, ignoreCase = true)
+        }
     }
     fun update(value: TtsVoicePresetEditorUi) = onIntent(CloudTtsIntent.UpdateVoiceEditor(value))
 

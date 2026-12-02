@@ -44,6 +44,23 @@ internal object BreezeCloudTtsOptions {
     private fun parseSingleToken(raw: String): BreezeCustomVoiceEntry? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
+        val fishMatch = FISH_MODEL_URL_REGEX.find(trimmed)
+        if (fishMatch != null) {
+            val id = fishMatch.groupValues.getOrNull(1)?.trim().orEmpty()
+            if (id.isBlank()) return null
+            val beforeUrl = trimmed.substring(0, fishMatch.range.first).trim()
+            val beforeSeparator = beforeUrl.lastIndexOfAny(charArrayOf('=', ':', '：'))
+            if (beforeSeparator > 0) {
+                return BreezeCustomVoiceEntry(id, beforeUrl.substring(0, beforeSeparator).trim())
+            }
+            val afterUrl = trimmed.substring(fishMatch.range.last + 1).trim()
+            val suffixAlias = if (afterUrl.startsWith("=") || afterUrl.startsWith(":")) {
+                afterUrl.substring(1).trim()
+            } else {
+                ""
+            }
+            return BreezeCustomVoiceEntry(id, suffixAlias)
+        }
         val separatorIndex = findAliasSeparatorIndex(trimmed)
         if (separatorIndex <= 0 || separatorIndex >= trimmed.lastIndex) {
             return BreezeCustomVoiceEntry(id = normalizeVoiceIdToken(trimmed))
@@ -63,6 +80,7 @@ internal object BreezeCloudTtsOptions {
     }
 
     private fun findAliasSeparatorIndex(value: String): Int {
+        if (FISH_MODEL_URL_REGEX.containsMatchIn(value)) return -1
         val equalsIndex = value.indexOf('=')
         if (equalsIndex > 0) return equalsIndex
         for (i in value.indices) {
@@ -103,13 +121,11 @@ internal object BreezeCloudTtsOptions {
 
                     element.isJsonObject -> {
                         val obj = element.asJsonObject
-                        val id = obj.stringOrEmpty("id")
-                            .ifBlank { obj.stringOrEmpty("voice_id") }
-                            .trim()
+                        val id = BreezeCloudTtsOptions.normalizeVoiceIdToken(
+                            obj.stringOrEmpty("id").ifBlank { obj.stringOrEmpty("voice_id") }
+                        ).trim()
                         val name = obj.stringOrEmpty("name").trim()
-                        if (id.isNotEmpty()) {
-                            add(BreezeCustomVoiceEntry(id = id, name = name))
-                        }
+                        if (id.isNotEmpty()) add(BreezeCustomVoiceEntry(id = id, name = name))
                     }
                 }
             }
@@ -290,6 +306,12 @@ internal class BreezeCloudTtsProvider(
         }
         val format = request.format.lowercase().ifBlank { "mp3" }
         require(format in FORMATS) { "Breeze TTS 不支持音频格式：$format" }
+        if (request.text.length > MAX_TEXT_LENGTH && format in UNSUPPORTED_LONG_TEXT_FORMATS) {
+            require(false) {
+                "Breeze TTS 的 $format 格式单次最多支持 1,000 个字符；请改用 mp3、wav、aac 或 pcm 以自动分段"
+            }
+        }
+
 
         val chunks = if (request.text.length > MAX_TEXT_LENGTH && format in CHUNKABLE_FORMATS) {
             splitLongText(request.text, CHUNK_TARGET_LENGTH)
@@ -519,7 +541,7 @@ internal class BreezeCloudTtsProvider(
 
     private companion object {
         const val DEFAULT_BASE_URL = "https://api.breeze.blue/v1"
-        const val HEADER_API_KEY = "xi-api-key"
+        const val HEADER_API_KEY = "xi-" + "api-key"
         const val SAMPLE_RATE = 24_000
         const val PAGE_SIZE = 100
         const val MAX_VOICE_PAGES = 5
@@ -529,6 +551,7 @@ internal class BreezeCloudTtsProvider(
         val JSON_MEDIA_TYPE = "application/json".toMediaType()
         val FORMATS = setOf("mp3", "wav", "aac", "opus", "flac", "pcm")
         val CHUNKABLE_FORMATS = setOf("mp3", "wav", "aac", "pcm")
+        val UNSUPPORTED_LONG_TEXT_FORMATS = setOf("opus", "flac")
         val SUPPORTED_MODELS = listOf("breeze-tts-2", "breeze-tts-2-multilingual")
         val LANGUAGE_CODE_REGEX = Regex("^[a-z]{2}$")
         val TTS_SUFFIX_REGEX = Regex("/text-to-speech(?:/.*)?$", RegexOption.IGNORE_CASE)

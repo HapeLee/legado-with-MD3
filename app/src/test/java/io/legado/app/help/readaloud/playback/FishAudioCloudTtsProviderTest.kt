@@ -6,6 +6,7 @@ import com.sun.net.httpserver.HttpServer
 import io.legado.app.domain.model.readaloud.CloudTtsEngine
 import io.legado.app.domain.model.readaloud.CloudTtsProviderType
 import io.legado.app.domain.model.readaloud.CloudTtsSynthesisRequest
+import io.legado.app.domain.model.readaloud.profile
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -64,6 +65,43 @@ class FishAudioCloudTtsProviderTest {
         )
     }
 
+    @Test
+    fun `Fish profile defaults to paid model without retired option`() {
+        assertEquals("s2.1-pro", CloudTtsProviderType.FishAudio.profile.defaultModel)
+        assertFalse("s2.1-pro-free" in CloudTtsProviderType.FishAudio.profile.modelOptions)
+    }
+    @Test
+    fun `blank model sends paid default and retired model fails before HTTP`() {
+        server.createContext("/v1/tts") { exchange ->
+            record(exchange)
+            val bytes = "audio".toByteArray()
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        val baseEngine = CloudTtsEngine(
+            id = "fish-default",
+            name = "Fish Audio",
+            provider = CloudTtsProviderType.FishAudio,
+            baseUrl = "$baseUrl/v1",
+            apiKey = "fish_test",
+        )
+        provider.synthesize(
+            baseEngine,
+            CloudTtsSynthesisRequest(text = "测试", voiceId = FishAudioCloudTtsProvider.DEFAULT_VOICE_ID),
+        )
+        assertEquals("s2.1-pro", recordedRequests.single().modelHeader)
+
+        recordedRequests.clear()
+        val error = runCatching {
+            provider.synthesize(
+                baseEngine.copy(model = "s2.1-pro-free"),
+                CloudTtsSynthesisRequest(text = "测试", voiceId = FishAudioCloudTtsProvider.DEFAULT_VOICE_ID),
+            )
+        }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty().contains("s2.1-pro-free"))
+        assertTrue(recordedRequests.isEmpty())
+    }
     @Test
     fun `fetchVoices merges custom reference_ids self models popular models and default voice`() {
         server.createContext("/model") { exchange ->

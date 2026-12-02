@@ -26,6 +26,9 @@ data class CloudTtsUiState(
     val activeDialog: CloudTtsDialog? = null,
     val testing: Boolean = false,
     val discovering: Boolean = false,
+    val savingEngine: Boolean = false,
+    val savingVoice: Boolean = false,
+    val remoteSearchQuery: String? = null,
     val selectedTab: CloudTtsTab = CloudTtsTab.Voices,
     /** 试听文本（用户改过的或内置默认），试听悬浮窗打开时填它。 */
     val previewText: String = "",

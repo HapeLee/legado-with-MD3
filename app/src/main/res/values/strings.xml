@@ -3472,6 +3472,10 @@
     <string name="cloud_tts_custom_region_action">Custom region…</string>
     <string name="cloud_tts_custom_region">Custom region</string>
     <string name="cloud_tts_model_value">Synthesis engine: %1$s</string>
+    <string name="cloud_tts_fish_paid_model">%1$s (paid)</string>
+    <string name="cloud_tts_fish_retired_model_warning">This saved model is retired. Select and save s2.1-pro before using Fish Audio; the paid model will not be selected automatically.</string>
+    <string name="cloud_tts_fish_retired_model_error">Fish Audio no longer supports s2.1-pro-free. Edit the engine and select/save the paid s2.1-pro model.</string>
+    <string name="cloud_tts_breeze_long_text_format_error">Breeze TTS %1$s supports at most 1,000 characters per request. Use mp3, wav, aac, or pcm for automatic segmentation.</string>
     <string name="cloud_tts_options_json">Advanced JSON parameters (cluster, uid)</string>
     <string name="cloud_tts_breeze_custom_voices">Preset voc voices (optional, one per line)</string>
     <string name="cloud_tts_breeze_custom_voices_hint">Supports voc_xxx or Name=voc_xxx (newline or comma separated). Saving the engine automatically syncs them to the Voices list.</string>

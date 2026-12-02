@@ -2894,6 +2894,10 @@
     <string name="cloud_tts_custom_region_action">自訂區域…</string>
     <string name="cloud_tts_custom_region">自訂區域</string>
     <string name="cloud_tts_model_value">合成引擎：%1$s</string>
+    <string name="cloud_tts_fish_paid_model">%1$s（付費）</string>
+    <string name="cloud_tts_fish_retired_model_warning">已儲存的模型已停用。使用 Fish Audio 前請選擇並儲存 s2.1-pro；不會自動切換至付費模型。</string>
+    <string name="cloud_tts_fish_retired_model_error">Fish Audio 已不再支援 s2.1-pro-free。請編輯引擎並選擇、儲存付費模型 s2.1-pro。</string>
+    <string name="cloud_tts_breeze_long_text_format_error">Breeze TTS 的 %1$s 格式單次最多支援 1,000 個字元。請改用 mp3、wav、aac 或 pcm 以自動分段。</string>
     <string name="cloud_tts_options_json">擴充參數 JSON（cluster、uid）</string>
     <string name="cloud_tts_breeze_custom_voices">預設 voc 音色清單（可選，每行一個）</string>
     <string name="cloud_tts_breeze_custom_voices_hint">支援 voc_xxx 或 名稱=voc_xxx（換行或逗號分隔），儲存引擎後自動同步至「音色」清單。</string>
