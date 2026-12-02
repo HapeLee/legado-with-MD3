@@ -1884,7 +1884,7 @@ class ReadBookController(
     }
 
     fun onAppThemeChanged(isDarkTheme: Boolean) {
-        val currentReadTheme = ReadStyleResolver.currentMode()
+        val currentReadTheme = ReadStyleResolver.currentMode(isDarkTheme)
         if (
             appliedDarkTheme == isDarkTheme &&
             ReadSessionState.isDarkThemeOverride == isDarkTheme &&

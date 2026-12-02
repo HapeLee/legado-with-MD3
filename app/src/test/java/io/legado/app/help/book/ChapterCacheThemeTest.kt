@@ -4,9 +4,17 @@ import android.app.Application
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
+import io.legado.app.data.entities.rule.ContentRule
+import io.legado.app.data.repository.BookCacheCleanupRepository
+import io.legado.app.data.repository.BookCacheManageRepository
+import io.legado.app.data.repository.CacheBookDownloadRepository
+import io.legado.app.domain.usecase.CacheBookChaptersUseCase
+import io.legado.app.domain.usecase.ClearBookCacheUseCase
+import io.legado.app.ui.book.cache.manage.BookCacheManageViewModel
 import io.legado.app.data.repository.HighlightRuleRepository
 import io.legado.app.data.repository.ReadStyleConfigStore
 import io.legado.app.data.repository.ReadStyleRepository
+import io.legado.app.data.repository.manga.MangaChapterPageLoader
 import io.legado.app.domain.gateway.ReadSettingsGateway
 import io.legado.app.domain.model.settings.ReadSettings
 import io.legado.app.help.config.ReadBookConfig
@@ -101,6 +109,8 @@ class ChapterCacheThemeTest {
         assertEquals("unstamped", BookHelp.getContent(book, chapter))
 
         val dayContent = WebBook.getContentAwait(source, book, chapter, nextChapterUrl = "next")
+        val backup = File(file.parentFile!!.parentFile, "before-theme-cache/${file.name}")
+        assertEquals("unstamped", backup.readText())
         assertEquals(
             """<svg><rect fill="#fedcba"/><text fill="${style.getTextColor()}">card</text></svg>""",
             embeddedSvg(dayContent),
@@ -119,6 +129,7 @@ class ChapterCacheThemeTest {
         assertFalse(isChapterFullyCachedForTheme(book, chapter, night.fingerprint))
         assertTrue(file.isFile)
         val nightContent = WebBook.getContentAwait(source, book, chapter, nextChapterUrl = "next")
+        assertEquals("unstamped", backup.readText())
         assertEquals(
             """<svg><rect fill="#123456"/><text fill="#abcdef">card</text></svg>""",
             embeddedSvg(nightContent),
@@ -202,6 +213,48 @@ class ChapterCacheThemeTest {
         assertNotEquals(inFlightDayContent, nightContent)
         assertEquals(nightContent, BookHelp.getContent(book, chapter, night.fingerprint))
         assertTrue(pendingRange(night.fingerprint).isEmpty())
+    }
+
+    @Test
+    fun `cache manager queues the range again only after a palette change`() = runBlocking {
+        val db = database.database
+        val source = BookSource(bookSourceUrl = book.origin, ruleContent = ContentRule(themeAware = true))
+        db.bookSourceDao.insert(source)
+        db.bookDao.insert(book)
+        db.bookChapterDao.insert(chapter)
+        val vm = BookCacheManageViewModel(
+            RuntimeEnvironment.getApplication(),
+            BookCacheManageRepository(db.bookDao, db.bookChapterDao, db.bookGroupDao, db.bookSourceDao),
+            CacheBookChaptersUseCase(CacheBookDownloadRepository(db.bookDao)),
+            ClearBookCacheUseCase(BookCacheCleanupRepository(db.bookDao)),
+        )
+        suspend fun pending() = vm.downloadableChapterIndexBatches(book.bookUrl).flatten().toList()
+        BookHelp.saveContent(book, chapter, "day", ChapterCacheTheme.current(source))
+        assertTrue(pending().isEmpty())
+        ReadSessionState.isDarkThemeOverride = true
+        assertEquals(listOf(chapter.index), pending())
+        BookHelp.saveContent(book, chapter, "night", ChapterCacheTheme.current(source))
+        assertTrue(pending().isEmpty())
+    }
+
+    @Test
+    fun `manga pages refresh after a theme switch with and without retained pages`() = runBlocking {
+        val source = BookSource(bookSourceUrl = book.origin, bookSourceName = "theme").apply {
+            ruleContent = ContentRule(themeAware = true)
+            getContentRule().content = """@js:
+                var color = JSON.parse(java.getReadBookConfig()).bgStr.substring(1);
+                '<img src="https://theme.example/' + color + '.png"/>';
+            """.trimIndent()
+        }
+        database.database.bookSourceDao.insert(source)
+        MangaChapterPageLoader(RuntimeEnvironment.getApplication(), database.database).use { loader ->
+            assertEquals("https://theme.example/fedcba.png", loader.load(book, chapter).pages.single().imageUrl)
+            ReadSessionState.isDarkThemeOverride = true
+            assertEquals("https://theme.example/123456.png", loader.load(book, chapter).pages.single().imageUrl)
+            loader.close()
+            ReadSessionState.isDarkThemeOverride = false
+            assertEquals("https://theme.example/fedcba.png", loader.load(book, chapter).pages.single().imageUrl)
+        }
     }
 
     @Test

@@ -455,7 +455,7 @@ class BookCacheManageViewModel(
         val errorIndices = errorIndices(book.bookUrl)
         val totalCount = repository.getChapterCount(book.bookUrl)
         val cachedFileCount = cacheFiles.count { it.endsWith(".nb") }
-        val cachedCount = min(BookHelp.countCachedChapters(book), totalCount)
+        val cachedCount = min(BookHelp.countCachedChapters(book, repository.chapterThemeFingerprint(book)), totalCount)
         if (totalCount == 0 && cacheFiles.isEmpty() && waitingCount == 0 && downloadingCount == 0 && pausedCount == 0 && !book.isNotShelf) {
             return null
         }
@@ -482,6 +482,7 @@ class BookCacheManageViewModel(
 
     private suspend fun buildChapterItems(bookUrl: String): List<BookCacheChapterItem> {
         val book = repository.getBook(bookUrl) ?: return emptyList()
+        val fingerprint = repository.chapterThemeFingerprint(book)
         val chapters = repository.getChapterCacheInfo(bookUrl)
         val model = CacheBook.cacheBookMap[bookUrl]
         val bookState = CacheBook.downloadStateFlow.value.books[bookUrl]
@@ -500,7 +501,7 @@ class BookCacheManageViewModel(
             val isCached = when {
                 chapter.isVolume -> true
                 isDownloading -> false
-                else -> BookHelp.isChapterCacheComplete(book, bookChapter)
+                else -> BookHelp.isChapterCacheComplete(book, bookChapter, fingerprint)
             }
             val chapterProgress = bookState?.chapterProgress?.get(chapter.index)
             val (downloadProgress, progressLabel) = chapterProgressUi(
@@ -667,11 +668,12 @@ class BookCacheManageViewModel(
         }
     }
 
-    private suspend fun downloadableChapterIndexBatches(
+    internal suspend fun downloadableChapterIndexBatches(
         bookUrl: String,
         batchSize: Int = DOWNLOAD_BATCH_SIZE,
     ): Sequence<List<Int>> {
         val book = repository.getBook(bookUrl) ?: return emptySequence()
+        val fingerprint = repository.chapterThemeFingerprint(book)
         val chapters = repository.getChapterCacheInfo(bookUrl)
         return sequence {
             val model = CacheBook.cacheBookMap[bookUrl]
@@ -679,7 +681,7 @@ class BookCacheManageViewModel(
             for (chapter in chapters) {
                 if (
                     chapter.isVolume ||
-                        isChapterFullyCached(book, chapter) ||
+                        isChapterFullyCached(book, chapter, fingerprint) ||
                         model?.isPaused(chapter.index) == true ||
                         model?.isWaiting(chapter.index) == true ||
                         model?.isDownloading(chapter.index) == true
@@ -701,6 +703,7 @@ class BookCacheManageViewModel(
     private fun isChapterFullyCached(
         book: Book,
         chapter: BookChapterCacheInfo,
+        fingerprint: String?,
     ): Boolean {
         if (chapter.isVolume) return true
         val bookChapter = BookChapter(
@@ -710,7 +713,7 @@ class BookCacheManageViewModel(
             isVolume = chapter.isVolume,
             index = chapter.index,
         )
-        return BookHelp.isChapterCacheComplete(book, bookChapter)
+        return BookHelp.isChapterCacheComplete(book, bookChapter, fingerprint)
     }
 
     private fun updateRuntimeDownloadStatuses(

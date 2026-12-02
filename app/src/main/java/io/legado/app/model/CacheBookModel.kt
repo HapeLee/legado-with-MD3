@@ -799,7 +799,7 @@ class CacheBookModel(
         )
     }
 
-    suspend fun downloadAwait(chapter: BookChapter): String =
+    suspend fun downloadAwait(chapter: BookChapter): Result<String> =
         CacheRecoveryWork.observe(chapter.bookUrl, CacheDownloadActivity.Running) {
             synchronized(this) {
                 onDownloadSet.add(chapter.index)
@@ -812,16 +812,16 @@ class CacheBookModel(
                 onSuccess(chapter)
                 ReadBook.downloadedChapters.add(chapter.index)
                 ReadBook.downloadFailChapters.remove(chapter.index)
-                return@observe content
+                return@observe Result.success(content)
             } catch (e: Exception) {
                 if (e is CancellationException) {
                     onCancel(chapter.index, requeue = false)
-                    return@observe "download canceled"
+                    throw e
                 }
                 onError(chapter, e)
                 ReadBook.downloadFailChapters[chapter.index] =
                     (ReadBook.downloadFailChapters[chapter.index] ?: 0) + 1
-                return@observe "获取正文失败\n${e.localizedMessage}"
+                return@observe Result.failure(e)
             } finally {
                 host.onTaskQueuesChanged(book.bookUrl)
             }
@@ -831,6 +831,7 @@ class CacheBookModel(
         scope: CoroutineScope,
         chapter: BookChapter,
         semaphore: Semaphore?,
+        themeGeneration: Long,
         resetPageOffset: Boolean = false,
         preserveReadAloudPosition: Boolean = false,
     ): Boolean =
@@ -850,6 +851,7 @@ class CacheBookModel(
                     if (!markChapterDownloadStarted(chapter.index)) {
                         markPendingReadRequest(
                             chapter.index,
+                            themeGeneration,
                             resetPageOffset,
                             preserveReadAloudPosition,
                         )
@@ -858,6 +860,7 @@ class CacheBookModel(
                 } else {
                     markPendingReadRequest(
                         chapter.index,
+                        themeGeneration,
                         resetPageOffset,
                         preserveReadAloudPosition,
                     )
@@ -880,9 +883,9 @@ class CacheBookModel(
                     chapter,
                     content,
                     resetPageOffset,
+                    themeGeneration = themeGeneration,
                     preserveReadAloudPosition = preserveReadAloudPosition,
                 )
-                emitPendingReadContent(chapter, content)
                 try {
                     ensureChapterImagesCached(chapter)
                     onSuccess(chapter)
@@ -896,6 +899,7 @@ class CacheBookModel(
                         (ReadBook.downloadFailChapters[chapter.index] ?: 0) + 1
                     // 不覆盖已展示的正文
                 }
+                emitPendingReadContent(chapter, content, themeGeneration)
             }.onError {
                 onError(chapter, it)
                 ReadBook.downloadFailChapters[chapter.index] =
@@ -904,6 +908,8 @@ class CacheBookModel(
                     chapter,
                     "获取正文失败\n${it.localizedMessage}",
                     resetPageOffset,
+                    useSourceCache = false,
+                    themeGeneration = themeGeneration,
                     preserveReadAloudPosition = preserveReadAloudPosition,
                 )
                 emitPendingReadError(chapter, it)
@@ -913,6 +919,7 @@ class CacheBookModel(
                     chapter,
                     "download canceled",
                     resetPageOffset,
+                    themeGeneration = themeGeneration,
                     canceled = true,
                     preserveReadAloudPosition = preserveReadAloudPosition,
                 )
@@ -941,11 +948,13 @@ class CacheBookModel(
     @Synchronized
     private fun markPendingReadRequest(
         index: Int,
+        themeGeneration: Long,
         resetPageOffset: Boolean,
         preserveReadAloudPosition: Boolean,
     ) {
         pendingReadRequestMap[index] = mergePendingReadRequest(
             previous = pendingReadRequestMap[index],
+            themeGeneration = themeGeneration,
             resetPageOffset = resetPageOffset,
             preserveReadAloudPosition = preserveReadAloudPosition,
         )
@@ -956,12 +965,23 @@ class CacheBookModel(
         return pendingReadRequestMap.remove(index)
     }
 
-    private fun emitPendingReadContent(chapter: BookChapter, content: String) {
+    private fun emitPendingReadContent(chapter: BookChapter, content: String, downloadGeneration: Long? = null) {
         val request = consumePendingReadRequest(chapter.index) ?: return
+        if (request.themeGeneration != downloadGeneration && ReadBook.isCurrentBook(book.bookUrl)) {
+            val fingerprint = ChapterCacheTheme.current(bookSource)?.fingerprint
+            if (fingerprint != null && !BookHelp.hasContent(book, chapter, fingerprint)) {
+                // 加入的是前一配色或后台下载。任务已退出活动集合，可以按当前配色重新取章。
+                ReadBook.reloadCurrentThemeChapter(
+                    request.themeGeneration, chapter, true, request.resetPageOffset, request.preserveReadAloudPosition,
+                )
+                return
+            }
+        }
         downloadFinish(
             chapter,
             content,
             request.resetPageOffset,
+            themeGeneration = request.themeGeneration,
             preserveReadAloudPosition = request.preserveReadAloudPosition,
         )
     }
@@ -972,6 +992,8 @@ class CacheBookModel(
             chapter,
             "获取正文失败\n${error.localizedMessage}",
             request.resetPageOffset,
+            useSourceCache = false,
+            themeGeneration = request.themeGeneration,
             preserveReadAloudPosition = request.preserveReadAloudPosition,
         )
     }
@@ -982,6 +1004,8 @@ class CacheBookModel(
             chapter,
             "download canceled",
             request.resetPageOffset,
+            canceled = true,
+            themeGeneration = request.themeGeneration,
             preserveReadAloudPosition = request.preserveReadAloudPosition,
         )
     }
@@ -990,6 +1014,8 @@ class CacheBookModel(
         chapter: BookChapter,
         content: String,
         resetPageOffset: Boolean = false,
+        themeGeneration: Long,
+        useSourceCache: Boolean = true,
         canceled: Boolean = false,
         preserveReadAloudPosition: Boolean = false,
     ) {
@@ -1000,6 +1026,8 @@ class CacheBookModel(
                 content = content,
                 resetPageOffset = resetPageOffset,
                 canceled = canceled,
+                themeLoadGeneration = themeGeneration,
+                themeFingerprint = if (useSourceCache) ChapterCacheTheme.current(bookSource)?.fingerprint else null,
                 preserveReadAloudPosition = preserveReadAloudPosition,
             )
         }
@@ -1007,16 +1035,22 @@ class CacheBookModel(
 }
 
 internal data class PendingReadRequest(
+    val themeGeneration: Long = 0,
     val resetPageOffset: Boolean,
     val preserveReadAloudPosition: Boolean,
 )
 
 internal fun mergePendingReadRequest(
     previous: PendingReadRequest?,
+    themeGeneration: Long = 0,
     resetPageOffset: Boolean,
     preserveReadAloudPosition: Boolean,
-): PendingReadRequest = PendingReadRequest(
-    resetPageOffset = previous?.resetPageOffset == true || resetPageOffset,
-    preserveReadAloudPosition =
-        (previous?.preserveReadAloudPosition ?: true) && preserveReadAloudPosition,
-)
+): PendingReadRequest {
+    if (previous != null && previous.themeGeneration > themeGeneration) return previous
+    val sameGeneration = previous?.takeIf { it.themeGeneration == themeGeneration }
+    return PendingReadRequest(
+        themeGeneration = themeGeneration,
+        resetPageOffset = sameGeneration?.resetPageOffset == true || resetPageOffset,
+        preserveReadAloudPosition = sameGeneration?.preserveReadAloudPosition != false && preserveReadAloudPosition,
+    )
+}
