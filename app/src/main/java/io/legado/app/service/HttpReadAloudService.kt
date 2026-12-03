@@ -1626,6 +1626,9 @@ class HttpReadAloudService : BaseReadAloudService(),
         val default = ReadAloud.httpTTS ?: return false
         // play() 在主线程决定播放模式，只读取一次引擎 ID，避免每个 cue 都查整行源。
         val engineIds = appDb.httpTTSDao.getIds().mapTo(mutableSetOf()) { it.toString() }
+        if (playbackQueue.isEmpty) {
+            return coordinatorDefaultRoute(default, engineIds).engineType != ReadAloudVoice.ENGINE_HTTP
+        }
         return playbackQueue.cues.indices.any { index ->
             voiceForCue(playbackQueue, index, default, engineIds).engineType in setOf(
                 ReadAloudVoice.ENGINE_SYSTEM,
@@ -1781,13 +1784,6 @@ class HttpReadAloudService : BaseReadAloudService(),
         engineIds: Set<String>? = null,
     ): ReadAloudVoice {
         val cue = queue.cues.getOrNull(index)
-            ?: return ReadAloudVoice(
-                id = "runtime-http:${default.id}",
-                engineType = ReadAloudVoice.ENGINE_HTTP,
-                engineId = default.id.toString(),
-                speakerId = "",
-                displayName = default.name,
-            )
         return SpeechVoiceRouter.route(
             cue = cue,
             isExecutable = { voice ->

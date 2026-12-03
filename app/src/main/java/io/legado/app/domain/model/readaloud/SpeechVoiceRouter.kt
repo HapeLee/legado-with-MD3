@@ -15,14 +15,14 @@ data class RoutedSpeechVoice(
 object SpeechVoiceRouter {
 
     fun route(
-        cue: ReadAloudPlaybackCue,
+        cue: ReadAloudPlaybackCue?,
         supportedEngineTypes: Set<String>,
         defaultRoute: SpeechEngineRoute,
         isExecutable: (ReadAloudVoice) -> Boolean = { true },
     ): RoutedSpeechVoice {
         val candidates = buildList {
-            add(cue.voice)
-            addAll(cue.fallbackVoices)
+            add(cue?.voice)
+            addAll(cue?.fallbackVoices.orEmpty())
         }.filterNotNull()
             .filter {
                 it.enabled && it.available && !it.excluded &&
@@ -34,7 +34,7 @@ object SpeechVoiceRouter {
         if (selected != null) {
             return RoutedSpeechVoice(
                 voice = selected,
-                usedFallback = selected.id != cue.voice?.id,
+                usedFallback = selected.id != cue?.voice?.id,
             )
         }
         return RoutedSpeechVoice(
