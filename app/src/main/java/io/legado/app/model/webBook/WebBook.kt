@@ -36,6 +36,7 @@ internal data class ChapterContentResult(
     val themeFingerprint: String?,
     val cacheWriteError: Exception? = null,
 ) {
+    /** 渲染侧发布正文前核对配色；只取文本的入口（[WebBook.getContentAwait]）不调用它。 */
     fun requireCurrentTheme(source: BookSource?) {
         if (themeFingerprint != ChapterCacheTheme.current(source)?.fingerprint) {
             throw NoStackTraceException("阅读配色已变化，请重新加载章节")
@@ -414,6 +415,15 @@ object WebBook {
     internal fun isRequestingContent(bookUrl: String): Boolean =
         activeContentRequests.containsKey(bookUrl)
 
+    /**
+     * 取正文文本。
+     *
+     * 抓取期间配色变化只会让最后一次结果带上旧配色（且不会写盘），正文本身仍然有效，
+     * 所以这里照常返回文本：书源校验、换源搜索、视频/音频解析、Web API 等调用方只关心
+     * 正文，不应因为后台改了阅读配色而失败。需要「正文与当前配色一致」的渲染路径
+     * （漫画加载、阅读页）改用 [getChapterContentResult] 并自行校验
+     * [ChapterContentResult.requireCurrentTheme]。
+     */
     suspend fun getContentAwait(
         bookSource: BookSource,
         book: Book,
@@ -421,9 +431,7 @@ object WebBook {
         nextChapterUrl: String? = null,
         needSave: Boolean = true,
     ): String {
-        val result = getChapterContentResult(bookSource, book, bookChapter, nextChapterUrl, needSave)
-        result.requireCurrentTheme(bookSource)
-        return result.content
+        return getChapterContentResult(bookSource, book, bookChapter, nextChapterUrl, needSave).content
     }
 
     internal suspend fun getChapterContentResult(

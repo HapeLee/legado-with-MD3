@@ -455,6 +455,26 @@ class ChapterCacheThemeTest {
         assertNull(BookHelp.getContent(book, chapter, current))
     }
 
+    @Test
+    fun `content fetch still returns text when the palette changed during the last attempt`() = runBlocking {
+        val source = source("""{"themeAware":true}""").apply {
+            getContentRule().content = """@js:
+                var attempt = Number(chapter.getVariable('runs') || 0) + 1;
+                chapter.putVariable('runs', String(attempt));
+                Packages.io.legado.app.help.book.ChapterCacheThemeTest.changePalette(attempt);
+                JSON.parse(java.getReadBookConfig()).bgStr;
+            """.trimIndent()
+        }
+        // 非渲染调用方（书源校验/换源搜索/视频音频/Web API）只关心正文，
+        // 抓取期间改配色不应让它们失败。
+        val content = WebBook.getContentAwait(source, book, chapter, nextChapterUrl = "next")
+        assertEquals("3", chapter.getVariable("runs"))
+        assertTrue(content.contains(style.bgStr))
+        // 旧配色的正文依旧不会落盘。
+        val current = checkNotNull(ChapterCacheTheme.current(source)).fingerprint
+        assertNull(BookHelp.getContent(book, chapter, current))
+    }
+
     companion object {
         private val queueFetches = java.util.concurrent.atomic.AtomicInteger()
 
