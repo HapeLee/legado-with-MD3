@@ -2,8 +2,17 @@ package io.legado.app.ui.book.cache.manage
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import kotlinx.collections.immutable.toPersistentSet
 
 class BookCacheListSortTest {
+    @Test
+    fun `image completion and repeated success only count existing bodies once`() {
+        val initial = item("book", cachedCount = 1)
+        val imagesCompleted = initial.withCachedChapter(0)
+        assertEquals(1, imagesCompleted.cachedCount)
+        assertEquals(2, imagesCompleted.withCachedChapter(1).withCachedChapter(1).cachedCount)
+    }
+
 
     @Test
     fun keepsFifoOrderEvenWhenOnlyOneBookIsDownloading() {
@@ -58,7 +67,7 @@ class BookCacheListSortTest {
             name = bookUrl,
             author = "",
             totalCount = 10,
-            cachedCount = cachedCount,
+            cachedChapterIndices = (0 until cachedCount).toPersistentSet(),
             cachedFileCount = cachedCount,
             waitingCount = waitingCount,
             downloadingCount = downloadingCount,

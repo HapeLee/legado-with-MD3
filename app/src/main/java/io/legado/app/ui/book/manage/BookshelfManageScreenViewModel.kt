@@ -10,6 +10,7 @@ import io.legado.app.data.entities.BookGroup
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.data.repository.BookGroupRepository
+import io.legado.app.data.repository.BookCacheManageRepository
 import io.legado.app.data.repository.BookRepository
 import io.legado.app.data.repository.BookSourceRepository
 import io.legado.app.data.repository.BookshelfRepository
@@ -31,7 +32,6 @@ import io.legado.app.domain.usecase.ChangeSourceMigrationOptions
 import io.legado.app.domain.usecase.ClearBookCacheUseCase
 import io.legado.app.domain.usecase.DeleteBooksUseCase
 import io.legado.app.domain.usecase.UpdateBooksGroupUseCase
-import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.removeType
 import io.legado.app.help.config.LocalConfig
@@ -63,7 +63,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.koin.core.context.GlobalContext
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.min
 
 private val bookshelfSettingsGateway get() = GlobalContext.get().get<BookshelfSettingsGateway>()
 
@@ -183,6 +182,7 @@ sealed interface BookshelfManageScreenEffect {
 class BookshelfManageScreenViewModel(
     application: Application,
     private val bookRepository: BookRepository,
+    private val cacheRepository: BookCacheManageRepository,
     private val bookshelfRepository: BookshelfRepository,
     private val bookSourceRepository: BookSourceRepository,
     private val bookGroupRepository: BookGroupRepository,
@@ -415,6 +415,8 @@ class BookshelfManageScreenViewModel(
     }
 
     private fun initialize(groupId: Long) {
+        cacheLoadJob?.cancel()
+        cacheCounts.clear()
         _uiState.update { it.copy(groupId = groupId) }
         syncExportConfig(bookExportSettingsGateway.currentSettings)
         observeGroups()
@@ -652,13 +654,8 @@ class BookshelfManageScreenViewModel(
         emitBooksChanged(changedBookUrls)
     }
 
-    private suspend fun calculateCacheCount(book: Book): Int {
-        val cacheNames = BookHelp.getChapterFiles(book)
-        if (cacheNames.isEmpty()) return 0
-        val totalCount = bookRepository.getChapterCount(book.bookUrl)
-        val cachedFileCount = cacheNames.count { it.endsWith(".nb") }
-        return min(cachedFileCount + bookRepository.getVolumeCount(book.bookUrl), totalCount)
-    }
+    private suspend fun calculateCacheCount(book: Book): Int =
+        cacheRepository.chapterCacheInventory(book).cachedChapters().count()
 
     private fun Int?.orZero(): Int = this ?: 0
 

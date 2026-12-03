@@ -212,7 +212,7 @@ class CacheBookModelResumeTest {
         return model
     }
 
-    private class FakeHost : CacheBookModel.Host {
+    internal class FakeHost : CacheBookModel.Host {
         override val stateStore = CacheDownloadStateStore()
         override val cacheBookMap = ConcurrentHashMap<String, CacheBookModel>()
         override fun incrementSuccessCount(bookUrl: String, chapterIndex: Int): Int = 0

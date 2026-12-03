@@ -119,6 +119,16 @@
 | `nextContentUrl` | 正文下一页 URL 规则。支持单个 URL、URL 数组           |
 | `sourceRegex`    | 资源正则，用于嗅探媒体资源                          |
 | `webJs`          | WebView JS，用于模拟点击等操作。必须有返回值（不为空表示执行成功） |
+| `themeAware`     | 布尔值，默认 `false`。设为 `true` 时，按当前阅读配色复用正文缓存。 |
+
+### 阅读配色 (`themeAware`)
+
+正文规则如果用阅读配色生成内嵌 SVG 或图片，可在书源 JSON 的 `ruleContent` 中设置 `"themeAware": true`。
+解析这类正文时，`java.getReadBookConfig()` 的 `bgStr`、`bgType`、`textColor` 对应当前日间、夜间或墨水屏模式的生效值。
+切换配色后，阅读或下载时会按需重新请求指纹不符的章节，包括启用前缓存的章节。
+对于地址不变的 HTTP(S) 正文图片，当前阅读窗口会刷新；窗口外的图片在下一次读取时按配色重新验证。同一配色下仍可复用已验证的磁盘图片。
+首次替换没有配色标记的旧正文时，会在该书缓存目录的 `before-theme-cache/` 中保留原文件。
+文本书籍可从缓存管理的孤立缓存恢复功能找回升级前手动编辑的内容。恢复或重新编辑的正文优先于书源缓存，主动重置章节后恢复按配色取章。
 
 ### WebView JS (`webJs`)
 
