@@ -34,7 +34,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.min
+import kotlinx.collections.immutable.PersistentSet
+import kotlinx.collections.immutable.toPersistentSet
 
 data class BookCacheManageUiState(
     val isLoading: Boolean = true,
@@ -53,7 +54,7 @@ data class BookCacheBookItem(
     val name: String,
     val author: String,
     val totalCount: Int,
-    val cachedCount: Int,
+    val cachedChapterIndices: PersistentSet<Int>,
     val cachedFileCount: Int,
     val waitingCount: Int,
     val downloadingCount: Int,
@@ -63,6 +64,10 @@ data class BookCacheBookItem(
     val isVideo: Boolean = false,
     val group: Long,
 ) {
+    val cachedCount: Int get() = cachedChapterIndices.size
+
+    fun withCachedChapter(index: Int) = copy(cachedChapterIndices = cachedChapterIndices.adding(index))
+
     val progress: Float get() = if (totalCount == 0) 0f else cachedCount.toFloat() / totalCount
     val hasActiveDownload: Boolean get() = waitingCount > 0 || downloadingCount > 0
     val isPaused: Boolean get() = pausedCount > 0
@@ -349,7 +354,7 @@ class BookCacheManageViewModel(
                         val bookState = CacheBook.downloadStateFlow.value.books[bookUrl]
                             ?: CacheBookDownloadState(bookUrl)
                         applyDownloadStateToBookItem(
-                            item.copy(cachedCount = min(item.cachedCount + 1, item.totalCount)),
+                            item.withCachedChapter(chapterIndex),
                             bookState,
                             CacheBook.cacheBookMap[bookUrl],
                         )
@@ -445,7 +450,7 @@ class BookCacheManageViewModel(
         val errorIndices = errorIndices(book.bookUrl)
         val totalCount = inventory.chapters.size
         val cachedFileCount = inventory.cachedFileCount
-        val cachedCount = inventory.cachedChapterCount()
+        val cachedIndices = inventory.cachedChapters().map { it.index }.asIterable().toPersistentSet()
         if (totalCount == 0 && !inventory.hasFiles && waitingCount == 0 && downloadingCount == 0 && pausedCount == 0 && !book.isNotShelf) {
             return null
         }
@@ -454,7 +459,7 @@ class BookCacheManageViewModel(
             name = book.name,
             author = book.getRealAuthor(),
             totalCount = totalCount,
-            cachedCount = cachedCount,
+            cachedChapterIndices = cachedIndices,
             cachedFileCount = cachedFileCount,
             waitingCount = waitingCount,
             downloadingCount = downloadingCount,

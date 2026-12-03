@@ -251,6 +251,51 @@ class ChapterCacheThemeTest {
     }
 
     @Test
+    fun `late day response leaves the night catalog and cache readable offline`() = runBlocking {
+        val db = database.database
+        db.bookDao.insert(book)
+        db.bookChapterDao.insert(chapter)
+        val source = source("""{"themeAware":true,"content":"@js:'body'","title":"@js:'Night titlehttps://theme.example/night.png'"}""")
+        val day = checkNotNull(ChapterCacheTheme.current(source))
+        val late = chapter.copy()
+        ReadSessionState.isDarkThemeOverride = true
+        val night = checkNotNull(ChapterCacheTheme.current(source))
+        val body = WebBook.getContentAwait(source, book, chapter, nextChapterUrl = "next")
+        source.getContentRule().title = "@js:'Day title'"
+        kotlinx.coroutines.withContext(day) {
+            io.legado.app.model.webBook.BookContent.analyzeContent(
+                source, book, late, book.bookUrl, book.bookUrl, book.tocHtml, "next",
+            )
+        }
+        val reopened = checkNotNull(db.bookChapterDao.getChapter(book.bookUrl, chapter.index))
+        assertEquals("Night title", reopened.title)
+        assertEquals("https://theme.example/night.png", reopened.reviewImg)
+        assertEquals(body, BookHelp.getContent(book, reopened, night.fingerprint))
+    }
+
+    @Test
+    fun `offline queue shares one retry budget across palette changes`() = runBlocking {
+        val source = source("""{"themeAware":true}""")
+        source.getContentRule().content = """@js:
+            Packages.io.legado.app.help.book.ChapterCacheThemeTest.flipPalette();
+            'body';
+        """.trimIndent()
+        database.database.bookDao.insert(book)
+        database.database.bookChapterDao.insert(chapter)
+        val host = FakeHost()
+        val model = CacheBookModel(source, book, host)
+        queueFetches.set(0)
+        model.addRequest(CacheDownloadRequest(book.bookUrl, ChapterSelection.Single(chapter.index)))
+        repeat(CACHE_DOWNLOAD_RETRY_LIMIT) {
+            assertTrue(model.isWaiting(chapter.index))
+            coroutineScope { model.download(this, Dispatchers.IO) }
+        }
+        assertEquals(CACHE_DOWNLOAD_RETRY_LIMIT, queueFetches.get())
+        assertFalse(model.isWaiting(chapter.index))
+        assertEquals(setOf(chapter.index), host.stateStore.state.books.getValue(book.bookUrl).failedIndices)
+    }
+
+    @Test
     fun `themed chapter persistence errors exhaust the download queue retry budget`() = runBlocking {
         val source = source("""{"themeAware":true,"content":"@js:'Source body'"}""")
         val file = BookHelp.getChapterContentFile(book, chapter)
@@ -335,15 +380,15 @@ class ChapterCacheThemeTest {
         val inventory = repo.chapterCacheInventory(book)
         assertEquals(3000, inventory.chapters.size)
         assertEquals(5, inventory.cachedFileCount)
-        assertEquals(4, inventory.cachedChapterCount())
+        assertEquals(4, inventory.cachedChapters().count())
         val batches = vm.downloadableChapterIndexBatches(book.bookUrl, batchSize = 64).toList()
         assertTrue(batches.all { it.size in 1..64 })
         assertEquals(chapters.indices.filterNot { it in setOf(0, 1, 3) }, batches.flatten())
         ReadSessionState.isDarkThemeOverride = true
-        assertEquals(2, repo.chapterCacheInventory(book).cachedChapterCount())
+        assertEquals(2, repo.chapterCacheInventory(book).cachedChapters().count())
         source.getContentRule().themeAware = false
         db.bookSourceDao.update(source)
-        assertEquals(5, repo.chapterCacheInventory(book).cachedChapterCount())
+        assertEquals(5, repo.chapterCacheInventory(book).cachedChapters().count())
     }
 
     @Test
@@ -411,6 +456,14 @@ class ChapterCacheThemeTest {
     }
 
     companion object {
+        private val queueFetches = java.util.concurrent.atomic.AtomicInteger()
+
+        @JvmStatic
+        fun flipPalette() {
+            queueFetches.incrementAndGet()
+            ReadSessionState.isDarkThemeOverride = ReadSessionState.isDarkThemeOverride != true
+        }
+
         @JvmStatic
         fun changePalette(attempt: Int) {
             // Let an unbounded implementation finish too, so it fails the count assertion.

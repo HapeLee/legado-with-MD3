@@ -655,7 +655,7 @@ class BookshelfManageScreenViewModel(
     }
 
     private suspend fun calculateCacheCount(book: Book): Int =
-        cacheRepository.chapterCacheInventory(book).cachedChapterCount()
+        cacheRepository.chapterCacheInventory(book).cachedChapters().count()
 
     private fun Int?.orZero(): Int = this ?: 0
 

@@ -57,7 +57,7 @@ internal class ChapterCacheInventory(
     private val indices = fileNames.asSequence().filter { it.endsWith(".nb") }
         .mapNotNull { it.substringBefore('-').toIntOrNull() }.toHashSet()
 
-    fun cachedChapterCount() = chapters.count { isCached(it, includeImages = false) }
+    fun cachedChapters() = chapters.asSequence().filter { isCached(it, includeImages = false) }
 
     fun isCached(chapter: BookChapterCacheInfo, includeImages: Boolean): Boolean {
         if (chapter.isVolume || book.isLocalTxt) return true

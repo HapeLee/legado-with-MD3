@@ -8,6 +8,7 @@ import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.model.webBook.ChapterContentResult
+import io.legado.app.model.webBook.DEFAULT_CHAPTER_THEME_ATTEMPTS
 import io.legado.app.model.webBook.WebBook
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -79,6 +80,7 @@ class CacheDownloadRepository {
         start: CoroutineStart = CoroutineStart.LAZY,
         executeContext: CoroutineContext = context,
         semaphore: Semaphore? = null,
+        maxThemeAttempts: Int = DEFAULT_CHAPTER_THEME_ATTEMPTS,
     ): Coroutine<ChapterContentResult> {
         return Coroutine.async(
             scope = scope,
@@ -87,7 +89,7 @@ class CacheDownloadRepository {
             executeContext = executeContext,
             semaphore = semaphore,
         ) {
-            downloadContentAwait(bookSource, book, chapter)
+            WebBook.getChapterContentResult(bookSource, book, chapter, maxAttempts = maxThemeAttempts)
         }
     }
 

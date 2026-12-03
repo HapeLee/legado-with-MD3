@@ -11,8 +11,16 @@ import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.rule.ContentRule
 import io.legado.app.model.ImageProvider
+import io.legado.app.model.ReadSessionState
+import io.legado.app.data.repository.HighlightRuleRepository
+import io.legado.app.data.repository.ReadStyleConfigStore
+import io.legado.app.data.repository.ReadStyleRepository
+import io.legado.app.domain.gateway.ReadSettingsGateway
+import io.legado.app.domain.model.settings.ReadSettings
+import io.legado.app.utils.GSON
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.io.File
 import io.legado.app.help.config.ReadBookConfig
-import io.legado.app.help.config.ReadStyleResolver.ReadStyleMode
 import io.legado.app.ui.book.read.ReaderThemeRefresh
 import io.legado.app.support.InMemoryAppDatabaseFixture
 import com.sun.net.httpserver.HttpServer
@@ -155,7 +163,10 @@ class BookHelpImageFileTest {
         val requests = AtomicInteger()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/card.png") { exchange ->
-            val bytes = if (requests.incrementAndGet() == 1) oldBytes else newBytes
+            val bytes = when (requests.incrementAndGet()) {
+                1, 4 -> oldBytes
+                else -> newBytes
+            }
             exchange.responseHeaders.add("Cache-Control", "public, max-age=3600")
             exchange.sendResponseHeaders(200, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
@@ -165,15 +176,28 @@ class BookHelpImageFileTest {
         val chapter = BookChapter(bookUrl = book.bookUrl, title = "Card")
         val source = BookSource(bookSourceUrl = src, ruleContent = ContentRule(themeAware = true))
         val database = InMemoryAppDatabaseFixture(RuntimeEnvironment.getApplication())
+        val settings = object : ReadSettingsGateway {
+            override val settings = MutableStateFlow(ReadSettings())
+            override val currentSettings get() = settings.value
+            override suspend fun update(transform: (ReadSettings) -> ReadSettings) {
+                settings.value = transform(settings.value)
+            }
+        }
+        val repository = ReadStyleRepository(HighlightRuleRepository(database.database.highlightRuleDao, RuntimeEnvironment.getApplication()))
+        val config = ReadBookConfig.Config()
+        File(repository.configFilePath).writeText(GSON.toJson(List(6) { config }))
+        File(repository.shareConfigFilePath).writeText(GSON.toJson(config))
+        ReadBookConfig.initialize(ReadStyleConfigStore(repository), settings)
+        ReadSessionState.isDarkThemeOverride = false
         try {
             val saved = BookHelp.saveImage(source, book, src, chapter)
             assertTrue(AppLog.logs.firstOrNull()?.third?.stackTraceToString(), saved)
             val file = BookHelp.getImage(book, chapter, src)
             assertArrayEquals(oldBytes, file.readBytes())
             ImageProvider.bitmapLruCache.put(file.absolutePath, BitmapFactory.decodeByteArray(oldBytes, 0, oldBytes.size))
-            val config = ReadBookConfig.Config()
-            val before = ChapterCacheTheme(config, ReadStyleMode.Day).fingerprint
-            val after = ChapterCacheTheme(config.copy(textColor = "#0000ff"), ReadStyleMode.Day).fingerprint
+            val before = checkNotNull(ChapterCacheTheme.current(source)).fingerprint
+            ReadBookConfig.durConfig = ReadBookConfig.durConfig.copy(textColor = "#0000ff")
+            val after = checkNotNull(ChapterCacheTheme.current(source)).fingerprint
             kotlinx.coroutines.coroutineScope {
                 assertTrue(ReaderThemeRefresh(this).schedule(book.bookUrl, after, before, force = false) {
                     val refreshed = ImageProvider.refreshImage(book, src, source)
@@ -183,7 +207,24 @@ class BookHelpImageFileTest {
             assertArrayEquals(newBytes, file.readBytes())
             assertEquals(2, requests.get())
             assertEquals(null, ImageProvider.bitmapLruCache[file.absolutePath])
+
+            // 回到窗口外的章节：只有正常读取触发重验证，同配色再次读取命中内存/磁盘。
+            val far = "$src?chapter=20"
+            val farChapter = chapter.copy(index = 20, title = "Distant")
+            assertTrue(BookHelp.saveImage(source, book, far, farChapter))
+            val firstBitmap = ImageProvider.loadReaderBitmap(book, far, source, 4)
+            assertEquals(3, requests.get())
+            ReadBookConfig.durConfig = ReadBookConfig.durConfig.copy(textColor = "#ff4400")
+            val refreshed = ImageProvider.loadReaderBitmap(book, far, source, 4)
+            assertEquals(4, requests.get())
+            assertEquals(Color.BLUE, firstBitmap.getPixel(0, 0))
+            assertEquals(Color.RED, refreshed.getPixel(0, 0))
+            assertArrayEquals(oldBytes, BookHelp.getImage(book, farChapter, far).readBytes())
+            ImageProvider.cacheImage(book, far, source)
+            assertTrue(refreshed === ImageProvider.loadReaderBitmap(book, far, source, 4))
+            assertEquals(4, requests.get())
         } finally {
+            ReadSessionState.isDarkThemeOverride = null
             server.stop(0)
             database.close()
             ImageProvider.bitmapLruCache.evictAll()

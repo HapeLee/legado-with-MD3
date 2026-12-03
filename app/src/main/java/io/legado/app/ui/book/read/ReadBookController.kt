@@ -225,11 +225,11 @@ class ReadBookController(
     private fun readerImageCacheKey(
         element: ReaderElement.Image,
         generation: Long = readerImageGenerations[element.source] ?: 0L,
-    ): String =
-        ReaderImageCachePolicy.withGeneration(
-            ReaderImageCachePolicy.key(element),
-            generation,
-        )
+        fingerprint: String? = ReadBook.chapterThemeFingerprint,
+    ): String {
+        val key = ReaderImageCachePolicy.withGeneration(ReaderImageCachePolicy.key(element), generation)
+        return if (fingerprint != null && ChapterCacheTheme.isHttpImage(element.source)) "$key|theme=$fingerprint" else key
+    }
 
     fun cachedReaderImage(element: ReaderElement.Image): android.graphics.Bitmap? =
         readerImageCache.get(readerImageCacheKey(element))?.takeUnless(android.graphics.Bitmap::isRecycled)
@@ -272,17 +272,11 @@ class ReadBookController(
             val readySources = buildSet {
                 elementsBySource.forEach { (source, elements) ->
                     val allLoaded = elements.all { element ->
-                        loadReaderImage(element, readerImageCacheKey(element, generation))
+                        loadReaderImage(element, generation)
                             ?.takeUnless(ImageProvider::isErrorBitmap) != null
                     }
                     if (allLoaded) {
                         add(source)
-                    } else {
-                        // 目标 generation 还没发布：留着错误占位图，后续刷新会直接复用
-                        // 它而不再重试，所以整代撤掉
-                        elements.forEach { element ->
-                            readerImageCache.remove(readerImageCacheKey(element, generation))
-                        }
                     }
                 }
             }
@@ -366,25 +360,29 @@ class ReadBookController(
 
     /** Android image capability used by the Compose Canvas renderer. */
     suspend fun loadReaderImage(element: ReaderElement.Image): android.graphics.Bitmap? {
-        return loadReaderImage(element, readerImageCacheKey(element))
+        return loadReaderImage(element, readerImageGenerations[element.source] ?: 0L)
     }
 
     private suspend fun loadReaderImage(
         element: ReaderElement.Image,
-        key: String,
+        generation: Long,
     ): android.graphics.Bitmap? {
+        val book = ReadBook.book ?: return null
+        val source = ReadBook.bookSource
+        val theme = ChapterCacheTheme.forImage(source, element.source)
+        val key = readerImageCacheKey(element, generation, theme?.fingerprint)
         readerImageCache.get(key)?.takeUnless(android.graphics.Bitmap::isRecycled)
             ?.let { return it }
         val candidate = CoroutineScope(readerImageLoadJob + IO).async(start = CoroutineStart.LAZY) {
-            readerImageCache.get(key)?.takeUnless(android.graphics.Bitmap::isRecycled) ?: ReadBook.book?.let { book ->
-                ImageProvider.getImage(
-                    book = book,
-                    src = element.source,
-                    width = element.bounds.width.toInt().coerceAtLeast(1),
-                    height = element.bounds.height.toInt().coerceAtLeast(1),
-                ).takeUnless(android.graphics.Bitmap::isRecycled)?.also { bitmap ->
-                    readerImageCache.put(key, bitmap)
-                }
+            readerImageCache.get(key)?.takeUnless(android.graphics.Bitmap::isRecycled) ?: ImageProvider.loadReaderBitmap(
+                book = book,
+                bookSource = source,
+                src = element.source,
+                width = element.bounds.width.toInt().coerceAtLeast(1),
+                height = element.bounds.height.toInt().coerceAtLeast(1),
+                theme = theme,
+            ).takeUnless(android.graphics.Bitmap::isRecycled)?.also { bitmap ->
+                if (theme == null || !ImageProvider.isErrorBitmap(bitmap)) readerImageCache.put(key, bitmap)
             }
         }
         val shared = readerImageLoads.putIfAbsent(key, candidate) ?: candidate.also { created ->

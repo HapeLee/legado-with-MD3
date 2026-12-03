@@ -289,8 +289,9 @@ object BookHelp {
                     // 普通在线缓存由字节预算淘汰，不能被章节窗口清理绕过。
                     if (it.name == BookImageFileStore.ONLINE_MARKER_DIRECTORY ||
                         it.name == BookImageFileStore.DOWNLOAD_INDEX_DIRECTORY ||
+                        it.name == BookImageFileStore.THEME_DIRECTORY ||
                         imageFiles.isOnline(it) || imageFiles.isExplicitDownload(it)
-                    ) false else it.delete()
+                    ) false else imageFiles.deleteImage(it)
                 }
             }
         }
@@ -417,8 +418,11 @@ object BookHelp {
         }
     }
 
-    internal fun applySourceChapterTitle(book: Book, chapter: BookChapter, title: String, reviewImg: String?) {
+    internal fun applySourceChapterTitle(
+        book: Book, chapter: BookChapter, title: String, reviewImg: String?, theme: ChapterCacheTheme?,
+    ) {
         synchronized(chapterEditLock(chapter)) {
+            if (theme != null && !theme.isCurrent()) return
             refreshChapterTitle(chapter)
             val cached = cachedChapterContentFile(book, chapter)
             if (cached.isFile && userEditStamp(cached).isFile) return
@@ -552,7 +556,8 @@ object BookHelp {
         val reference = "${chapter.index}.${MD5Utils.md5Encode16(chapter.url)}"
         return allChapterImagesCached(book, chapter, themeFingerprint) { src ->
             val image = getImage(book, chapter, src)
-            imageFiles.hasDownloadChapter(image, reference) && imageFiles.isValid(image)
+            imageMatchesTheme(image, src, themeFingerprint) &&
+                imageFiles.hasDownloadChapter(image, reference) && imageFiles.isValid(image)
         }
     }
 
@@ -622,12 +627,14 @@ object BookHelp {
         onDownload: () -> Unit,
         explicitDownloadChapter: String? = null,
         forceRefresh: Boolean = false,
-    ): Boolean = withContext(IO) {
+        theme: ChapterCacheTheme? = ChapterCacheTheme.forImage(bookSource, src),
+    ): Boolean = withContext(if (theme == null) IO else IO + theme) {
         try {
             // 按实际书籍文件串行获取；等待者重新检查有效性，成功时不重复联网。
             imageFiles.withFileLock(image) {
                 explicitDownloadChapter?.let { imageFiles.retainDownload(image, it) }
-                if (!forceRefresh && imageFiles.isValid(image)) {
+                val needsRevalidation = theme != null && imageFiles.themeFingerprint(image) != theme.fingerprint
+                if (!forceRefresh && !needsRevalidation && imageFiles.isValid(image)) {
                     if (!onlineOnly) imageFiles.setOnline(image, false)
                     imageFiles.touch(image)
                     return@withFileLock true
@@ -640,7 +647,7 @@ object BookHelp {
                 val analyzeUrl = if (plainSource == null) {
                     AnalyzeUrl(src, source = bookSource, coroutineContext = context)
                 } else null
-                if (forceRefresh && analyzeUrl?.urlNoQuery?.startsWith("http", ignoreCase = true) == true) {
+                if ((forceRefresh || needsRevalidation) && analyzeUrl?.urlNoQuery?.startsWith("http", ignoreCase = true) == true) {
                     // A fixed URL may still be fresh in OkHttp after the chapter image is invalidated.
                     analyzeUrl.headerMap.merge("Cache-Control", "no-cache") { existing, refresh -> "$existing, $refresh" }
                 }
@@ -670,7 +677,7 @@ object BookHelp {
                 }
                 if (ImageUtils.skipDecode(bookSource, isCover = false)) {
                     openImageStream().use { input ->
-                        imageFiles.write(image, input) { context.ensureActive() }
+                        imageFiles.write(image, input, theme?.fingerprint) { context.ensureActive() }
                     }
                     true
                 } else {
@@ -683,7 +690,7 @@ object BookHelp {
                         false
                     } else {
                         decoded.inputStream().use { input ->
-                            imageFiles.write(image, input) { context.ensureActive() }
+                            imageFiles.write(image, input, theme?.fingerprint) { context.ensureActive() }
                         }
                         true
                     }
@@ -695,6 +702,24 @@ object BookHelp {
             AppLog.put(msg, e)
             false
         }
+    }
+
+    /** 在同一文件锁内核对配色并读取，防止并发替换让位图使用错误的缓存键。 */
+    internal suspend fun <T> readThemedImage(
+        book: Book, src: String, source: BookSource?, theme: ChapterCacheTheme, read: (File) -> T,
+    ): T? {
+        val file = getImage(book, src)
+        fun readIfCurrent(): T? {
+            if (!file.isFile || imageFiles.themeFingerprint(file) != theme.fingerprint) return null
+            return read(file)
+        }
+        imageFiles.withFileLock(file) { readIfCurrent() }?.let { return it }
+        val saved = saveImageFile(
+            source, book, src, file, chapterTitle = null, onlineOnly = false,
+            loadOnlyWifi = false, onDownload = {}, theme = theme,
+        )
+        if (!saved) return null
+        return imageFiles.withFileLock(file) { readIfCurrent() }
     }
 
     /** 强制重取同 URL 的原图，原子更新各章节副本并保留各自的用途索引。 */
@@ -716,11 +741,15 @@ object BookHelp {
             val context = currentCoroutineContext()
             for (copy in copies) {
                 try {
-                    imageFiles.withFileLock(copy) {
-                        target.inputStream().use { input ->
-                            imageFiles.write(copy, input) { context.ensureActive() }
+                    // 发布使用原子替换。一起取得指纹和打开的文件，复制期间可释放源锁。
+                    val (stream, fingerprint) = imageFiles.withFileLock(target) {
+                        target.inputStream() to imageFiles.themeFingerprint(target)
+                    }
+                    stream.use { input ->
+                        imageFiles.withFileLock(copy) {
+                            imageFiles.write(copy, input, fingerprint) { context.ensureActive() }
+                            imageFiles.touch(copy)
                         }
-                        imageFiles.touch(copy)
                     }
                     refreshed.add(copy)
                 } catch (error: Exception) {
@@ -1061,6 +1090,9 @@ object BookHelp {
         bytes.inputStream().use { imageFiles.write(getImage(book, bookChapter, src), it) }
     }
 
+    private fun imageMatchesTheme(file: File, src: String, fingerprint: String?): Boolean =
+        fingerprint == null || !ChapterCacheTheme.isHttpImage(src) || imageFiles.themeFingerprint(file) == fingerprint
+
     @Synchronized
     fun isImageExist(book: Book, src: String): Boolean = getImage(book, src).exists()
 
@@ -1156,7 +1188,8 @@ object BookHelp {
      */
     fun hasImageFilesCached(book: Book, bookChapter: BookChapter, themeFingerprint: String? = null): Boolean {
         return allChapterImagesCached(book, bookChapter, themeFingerprint) { src ->
-            isImageExist(book, bookChapter, src)
+            val image = getImage(book, bookChapter, src)
+            image.isFile && imageMatchesTheme(image, src, themeFingerprint)
         }
     }
 
@@ -1166,7 +1199,8 @@ object BookHelp {
         bookChapter: BookChapter,
         themeFingerprint: String? = null,
     ): Boolean = allChapterImagesCached(book, bookChapter, themeFingerprint) { src ->
-        imageFiles.isValid(getImage(book, bookChapter, src))
+        val image = getImage(book, bookChapter, src)
+        imageMatchesTheme(image, src, themeFingerprint) && imageFiles.isValid(image)
     }
 
     private fun allChapterImagesCached(

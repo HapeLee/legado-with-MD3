@@ -163,6 +163,7 @@ object BookContent {
             }
         }
         var contentStr = contentBuilder.toString()
+        val theme = coroutineContext[ChapterCacheTheme]
         val titleRule = contentRule.title //先正文再章节名称
         if (!titleRule.isNullOrBlank()) {
             val title = analyzeRule.runCatching {
@@ -173,7 +174,7 @@ object BookContent {
             if (!title.isNullOrBlank()) {
                 val image = AppPattern.imgRegex.find(title)
                 val chapterTitle = image?.groupValues?.get(1)?.ifEmpty { bookChapter.title } ?: title
-                BookHelp.applySourceChapterTitle(book, bookChapter, chapterTitle, image?.groupValues?.get(2))
+                BookHelp.applySourceChapterTitle(book, bookChapter, chapterTitle, image?.groupValues?.get(2), theme)
             }
         }
         //全文替换
@@ -194,7 +195,6 @@ object BookContent {
         if (!bookChapter.isVolume && contentStr.isBlank()) {
             throw ContentEmptyException("内容为空")
         }
-        val theme = coroutineContext[ChapterCacheTheme]
         val writeError = if (needSave) BookHelp.saveContent(book, bookChapter, contentStr, theme) else null
         return ChapterContentResult(contentStr, theme?.fingerprint, writeError)
     }

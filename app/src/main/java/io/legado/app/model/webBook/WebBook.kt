@@ -29,6 +29,8 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
 
+internal const val DEFAULT_CHAPTER_THEME_ATTEMPTS = 3
+
 internal data class ChapterContentResult(
     val content: String,
     val themeFingerprint: String?,
@@ -430,6 +432,7 @@ object WebBook {
         bookChapter: BookChapter,
         nextChapterUrl: String? = null,
         needSave: Boolean = true,
+        maxAttempts: Int = DEFAULT_CHAPTER_THEME_ATTEMPTS,
     ): ChapterContentResult = trackContentRequest(book.bookUrl) {
         // Even needSave=false may update a chapter title in BookContent.
         var theme = ChapterCacheTheme.current(bookSource)
@@ -444,7 +447,7 @@ object WebBook {
             }
             attempts++
             theme = ChapterCacheTheme.current(bookSource) ?: break
-        } while (attempts < 3 && theme.fingerprint != result.themeFingerprint)
+        } while (attempts < maxAttempts && theme.fingerprint != result.themeFingerprint)
         result
     }
 

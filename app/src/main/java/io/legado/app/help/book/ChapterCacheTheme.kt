@@ -40,6 +40,12 @@ internal class ChapterCacheTheme(
     )
 
     companion object Key : CoroutineContext.Key<ChapterCacheTheme> {
+        fun isHttpImage(src: String): Boolean =
+            src.startsWith("https://", ignoreCase = true) || src.startsWith("http://", ignoreCase = true)
+
+        fun forImage(source: BookSource?, src: String): ChapterCacheTheme? =
+            if (isHttpImage(src)) current(source) else null
+
         fun current(source: BookSource?): ChapterCacheTheme? =
             if (source?.ruleContent?.themeAware == true) {
                 capture()

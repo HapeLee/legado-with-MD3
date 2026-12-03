@@ -5,6 +5,7 @@ import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
 import io.legado.app.exception.ConcurrentException
+import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.ChapterCacheTheme
 import io.legado.app.help.coroutine.CompositeCoroutine
@@ -585,6 +586,8 @@ class CacheBookModel(
                 context = context,
                 start = CoroutineStart.LAZY,
                 executeContext = context,
+                // 队列已负责整次下载的退避与重试，每次调度只抓取一次。
+                maxThemeAttempts = 1,
             ).timeout(DOWNLOAD_TIMEOUT_MS)
             if (!attachTaskIfActive(task, chapter, chapterIndex, scope, context, chainImagesAfterContent = true)) {
                 task.cancel()
@@ -669,9 +672,8 @@ class CacheBookModel(
                 val explicitDownload = queue.isExplicitDownload(chapterIndex)
                 val themeFingerprint = result.themeFingerprint
                 if (themeFingerprint != ChapterCacheTheme.current(bookSource)?.fingerprint) {
-                    onCancel(chapterIndex, requeue = true)
                     emitPendingReadContent(chapter, result)
-                    return@onSuccess
+                    throw NoStackTraceException("阅读配色已变化，请重新加载章节")
                 }
                 result.cacheWriteError?.let { error ->
                     emitPendingReadContent(chapter, result)
