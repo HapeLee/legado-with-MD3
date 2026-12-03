@@ -22,6 +22,7 @@ import io.legado.app.help.http.postJson
 import io.legado.app.utils.GSON
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.net.URI
 
 class AnthropicHandler : AiProtocolHandler {
 
@@ -68,14 +69,17 @@ class AnthropicHandler : AiProtocolHandler {
         request.params.topP?.let { body["top_p"] = it }
 
         return retryWithBackoff(maxAttempts = 3, keyRotator = keyRotator) {
+            val activeKey = keyRotator.currentKey
+            val effectiveBaseUrl = resolveAnthropicCompatibleBaseUrl(provider.baseUrl, activeKey)
+            val messagesPath = normalizeEndpointPath(provider.messagesPath, "/v1/messages")
             val response = request.httpClient().newCallStrResponse {
-                url(provider.baseUrl + provider.messagesPath)
+                url(effectiveBaseUrl + messagesPath)
                 postJson(GSON.toJson(body))
                 addHeaders(
                     provider.aiRequestHeaders(
                         sessionId = request.sessionId,
                         protocolHeaders = mapOf(
-                            "x-api-key" to keyRotator.currentKey,
+                            "x-api-key" to activeKey,
                             "anthropic-version" to "2023-06-01",
                             "Content-Type" to "application/json"
                         )
@@ -125,14 +129,17 @@ class AnthropicHandler : AiProtocolHandler {
 
         val keyRotator = KeyRotator(provider.apiKey)
         val response = retryWithBackoff(maxAttempts = 3, keyRotator = keyRotator) {
+            val activeKey = keyRotator.currentKey
+            val effectiveBaseUrl = resolveAnthropicCompatibleBaseUrl(provider.baseUrl, activeKey)
+            val messagesPath = normalizeEndpointPath(provider.messagesPath, "/v1/messages")
             request.httpClient().newCallResponse {
-                url(provider.baseUrl + provider.messagesPath)
+                url(effectiveBaseUrl + messagesPath)
                 postJson(GSON.toJson(body))
                 addHeaders(
                     provider.aiRequestHeaders(
                         sessionId = request.sessionId,
                         protocolHeaders = mapOf(
-                            "x-api-key" to keyRotator.currentKey,
+                            "x-api-key" to activeKey,
                             "anthropic-version" to "2023-06-01",
                             "Content-Type" to "application/json"
                         )
@@ -234,17 +241,19 @@ class AnthropicHandler : AiProtocolHandler {
             "Anthropic configuration incomplete: baseUrl and apiKey are required"
         }
         val keyRotator = KeyRotator(provider.apiKey)
-        val modelsUrl = provider.modelsPath?.let { provider.baseUrl + it }
-            ?: provider.modelsUrl
-            ?: (provider.baseUrl + "/v1/models")
         return retryWithBackoff(maxAttempts = 2, keyRotator = keyRotator) {
+            val activeKey = keyRotator.currentKey
+            val effectiveBaseUrl = resolveAnthropicCompatibleBaseUrl(provider.baseUrl, activeKey)
+            val modelsUrl = provider.modelsPath?.let { effectiveBaseUrl + normalizeEndpointPath(it, "/v1/models") }
+                ?: provider.modelsUrl?.let { resolveOpenAiCompatibleModelsUrl(it, activeKey) }
+                ?: (effectiveBaseUrl + "/v1/models")
             val response = okHttpClient.newCallStrResponse {
                 url(modelsUrl)
                 addHeaders(
                     provider.aiRequestHeaders(
                         sessionId = null,
                         protocolHeaders = mapOf(
-                            "x-api-key" to keyRotator.currentKey,
+                            "x-api-key" to activeKey,
                             "anthropic-version" to "2023-06-01",
                             "Content-Type" to "application/json"
                         )
@@ -258,6 +267,32 @@ class AnthropicHandler : AiProtocolHandler {
             json?.data.toAvailableModels()
         }
     }
+}
+
+private const val MIMO_ANTHROPIC_PAYG_HOST = "api.xiaomimimo.com"
+private const val MIMO_ANTHROPIC_TOKEN_PLAN_HOST = "token-plan-cn.xiaomimimo.com"
+private const val MIMO_PAYG_ANTHROPIC_BASE_URL = "https://api.xiaomimimo.com/anthropic"
+private const val MIMO_TOKEN_PLAN_ANTHROPIC_BASE_URL = "https://token-plan-cn.xiaomimimo.com/anthropic"
+
+internal fun resolveAnthropicCompatibleBaseUrl(baseUrl: String, apiKey: String): String {
+    val normalized = baseUrl.trim().trimEnd('/').let { trimmed ->
+        if (trimmed.endsWith("/v1/messages", ignoreCase = true)) {
+            trimmed.dropLast("/v1/messages".length).trimEnd('/')
+        } else {
+            trimmed
+        }
+    }
+    val host = runCatching { URI(normalized).host }.getOrNull() ?: return normalized
+    val key = apiKey.trim()
+    val isTokenPlanKey = key.startsWith("tp-", ignoreCase = true) ||
+        key.startsWith("ttp-", ignoreCase = true)
+    if (isTokenPlanKey && host.equals(MIMO_ANTHROPIC_PAYG_HOST, ignoreCase = true)) {
+        return MIMO_TOKEN_PLAN_ANTHROPIC_BASE_URL
+    }
+    if (key.startsWith("sk-", ignoreCase = true) && host.equals(MIMO_ANTHROPIC_TOKEN_PLAN_HOST, ignoreCase = true)) {
+        return MIMO_PAYG_ANTHROPIC_BASE_URL
+    }
+    return normalized
 }
 
 // ---- Message & tool format converters ----
