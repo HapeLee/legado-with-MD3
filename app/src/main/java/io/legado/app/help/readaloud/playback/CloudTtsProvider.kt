@@ -29,6 +29,11 @@ internal interface CloudTtsProvider {
         CloudTtsVoiceDescriptor(id = entry.id, displayName = entry.name.ifBlank { entry.id })
     }
     fun synthesize(engine: CloudTtsEngine, request: CloudTtsSynthesisRequest): CloudTtsAudio
+
+    suspend fun synthesizeSuspend(
+        engine: CloudTtsEngine,
+        request: CloudTtsSynthesisRequest,
+    ): CloudTtsAudio = synthesize(engine, request)
 }
 
 internal class CloudTtsProviderRegistry(
@@ -56,9 +61,40 @@ internal val cloudTtsHttpClient: OkHttpClient by lazy {
         .build()
 }
 
+/**
+ * Sanitizes and truncates cloud TTS error text so Authorization Bearer tokens, api-key headers,
+ * and key prefixes (`sk-` / `tp-` / `ttp-`) are never leaked into logs or user-facing messages.
+ *
+ * All regexes avoid Android ICU4C character-class hazards (`[:`, `:]`, `--`, `&&`).
+ */
+internal object CloudTtsErrorSanitizer {
+    private val SENSITIVE_BEARER = Regex("""(?i)Bearer\s+[A-Za-z0-9:._\-+=/]+""")
+    private val SENSITIVE_HEADER_KEY = Regex("""(?i)(api[-_]?key["']?\s*(?:=|:)\s*["']?)[A-Za-z0-9:._\-+=/]+""")
+    private val SENSITIVE_PREFIX_KEY = Regex("""(?i)\b(?:sk|ttp|tp)-[A-Za-z0-9_\-]{4,}""")
+    private val WHITESPACE = Regex("""\s+""")
+
+    fun sanitize(raw: String?, maxLen: Int = 240): String {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return ""
+        val limit = maxLen.coerceAtLeast(1)
+        return runCatching {
+            text
+                .replace(SENSITIVE_BEARER, "Bearer ***")
+                .replace(SENSITIVE_HEADER_KEY, "$1***")
+                .replace(SENSITIVE_PREFIX_KEY, "***")
+                .replace(WHITESPACE, " ")
+                .trim()
+                .take(limit)
+        }.getOrElse {
+            text.take(limit)
+        }
+    }
+}
+
 internal fun Response.requireCloudTtsSuccessful(providerName: String): Response {
     if (isSuccessful) return this
-    val detail = body.string().trim().take(2_000)
+    val rawBody = runCatching { body.string() }.getOrDefault("")
+    val detail = CloudTtsErrorSanitizer.sanitize(rawBody)
     val suffix = detail.takeIf(String::isNotBlank)?.let { "：$it" }.orEmpty()
     error("$providerName 请求失败：HTTP $code$suffix")
 }

@@ -13,6 +13,7 @@ import io.legado.app.domain.model.AiProtocol
 import io.legado.app.domain.model.AiProviderConfig
 import io.legado.app.domain.model.AiToolCall
 import io.legado.app.domain.model.AiToolDefinition
+import io.legado.app.help.MimoEndpoints
 import io.legado.app.help.http.addHeaders
 import io.legado.app.help.http.await
 import io.legado.app.help.http.newCallResponse
@@ -68,14 +69,17 @@ class AnthropicHandler : AiProtocolHandler {
         request.params.topP?.let { body["top_p"] = it }
 
         return retryWithBackoff(maxAttempts = 3, keyRotator = keyRotator) {
+            val activeKey = keyRotator.currentKey
+            val effectiveBaseUrl = resolveAnthropicCompatibleBaseUrl(provider.baseUrl, activeKey)
+            val messagesUrl = resolveEndpointUrl(effectiveBaseUrl, provider.messagesPath, "/v1/messages", activeKey)
             val response = request.httpClient().newCallStrResponse {
-                url(provider.baseUrl + provider.messagesPath)
+                url(messagesUrl)
                 postJson(GSON.toJson(body))
                 addHeaders(
                     provider.aiRequestHeaders(
                         sessionId = request.sessionId,
                         protocolHeaders = mapOf(
-                            "x-api-key" to keyRotator.currentKey,
+                            "x-api-key" to activeKey,
                             "anthropic-version" to "2023-06-01",
                             "Content-Type" to "application/json"
                         )
@@ -125,14 +129,17 @@ class AnthropicHandler : AiProtocolHandler {
 
         val keyRotator = KeyRotator(provider.apiKey)
         val response = retryWithBackoff(maxAttempts = 3, keyRotator = keyRotator) {
+            val activeKey = keyRotator.currentKey
+            val effectiveBaseUrl = resolveAnthropicCompatibleBaseUrl(provider.baseUrl, activeKey)
+            val messagesUrl = resolveEndpointUrl(effectiveBaseUrl, provider.messagesPath, "/v1/messages", activeKey)
             request.httpClient().newCallResponse {
-                url(provider.baseUrl + provider.messagesPath)
+                url(messagesUrl)
                 postJson(GSON.toJson(body))
                 addHeaders(
                     provider.aiRequestHeaders(
                         sessionId = request.sessionId,
                         protocolHeaders = mapOf(
-                            "x-api-key" to keyRotator.currentKey,
+                            "x-api-key" to activeKey,
                             "anthropic-version" to "2023-06-01",
                             "Content-Type" to "application/json"
                         )
@@ -234,17 +241,20 @@ class AnthropicHandler : AiProtocolHandler {
             "Anthropic configuration incomplete: baseUrl and apiKey are required"
         }
         val keyRotator = KeyRotator(provider.apiKey)
-        val modelsUrl = provider.modelsPath?.let { provider.baseUrl + it }
-            ?: provider.modelsUrl
-            ?: (provider.baseUrl + "/v1/models")
         return retryWithBackoff(maxAttempts = 2, keyRotator = keyRotator) {
+            val activeKey = keyRotator.currentKey
+            val effectiveBaseUrl = resolveAnthropicCompatibleBaseUrl(provider.baseUrl, activeKey)
+            val modelsUrl = provider.modelsPath?.let {
+                resolveEndpointUrl(effectiveBaseUrl, it, "/v1/models", activeKey)
+            } ?: provider.modelsUrl?.let { resolveOpenAiCompatibleModelsUrl(it, activeKey) }
+                ?: (effectiveBaseUrl + "/v1/models")
             val response = okHttpClient.newCallStrResponse {
                 url(modelsUrl)
                 addHeaders(
                     provider.aiRequestHeaders(
                         sessionId = null,
                         protocolHeaders = mapOf(
-                            "x-api-key" to keyRotator.currentKey,
+                            "x-api-key" to activeKey,
                             "anthropic-version" to "2023-06-01",
                             "Content-Type" to "application/json"
                         )
@@ -258,6 +268,15 @@ class AnthropicHandler : AiProtocolHandler {
             json?.data.toAvailableModels()
         }
     }
+}
+
+internal fun resolveAnthropicCompatibleBaseUrl(baseUrl: String, apiKey: String): String {
+    val normalized = MimoEndpoints.normalizeBaseUrl(baseUrl, "/v1/messages")
+    return MimoEndpoints.rewriteOfficialUrlIfMismatched(
+        url = normalized,
+        apiKey = apiKey,
+        defaultPathIfMissing = "/anthropic",
+    )
 }
 
 // ---- Message & tool format converters ----

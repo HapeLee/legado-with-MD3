@@ -12,6 +12,7 @@ import io.legado.app.domain.model.AiProtocol
 import io.legado.app.domain.model.AiProviderConfig
 import io.legado.app.domain.model.AiReasoningLevel
 import io.legado.app.domain.model.AiToolDefinition
+import io.legado.app.help.MimoEndpoints
 import io.legado.app.help.http.addHeaders
 import io.legado.app.help.http.newCallResponse
 import io.legado.app.help.http.newCallStrResponse
@@ -60,14 +61,17 @@ class OpenAiChatHandler : AiProtocolHandler {
         body.applyChatReasoning(request)
 
         return retryWithBackoff(maxAttempts = 3, keyRotator = keyRotator) {
+            val activeKey = keyRotator.currentKey
+            val effectiveBaseUrl = resolveOpenAiCompatibleBaseUrl(provider.baseUrl, activeKey)
+            val chatUrl = resolveEndpointUrl(effectiveBaseUrl, provider.chatPath, "/chat/completions", activeKey)
             val response = request.httpClient().newCallStrResponse {
-                url(provider.baseUrl + provider.chatPath)
+                url(chatUrl)
                 postJson(GSON.toJson(body))
                 addHeaders(
                     provider.aiRequestHeaders(
                         sessionId = request.sessionId,
                         protocolHeaders = mapOf(
-                            "Authorization" to "Bearer ${keyRotator.currentKey}",
+                            "Authorization" to "Bearer $activeKey",
                             "Content-Type" to "application/json"
                         )
                     )
@@ -114,14 +118,17 @@ class OpenAiChatHandler : AiProtocolHandler {
         // For streaming, we retry before establishing the SSE connection.
         // Once streaming starts, errors are not retried (partial output would be confusing).
         val response = retryWithBackoff(maxAttempts = 3, keyRotator = keyRotator) {
+            val activeKey = keyRotator.currentKey
+            val effectiveBaseUrl = resolveOpenAiCompatibleBaseUrl(provider.baseUrl, activeKey)
+            val chatUrl = resolveEndpointUrl(effectiveBaseUrl, provider.chatPath, "/chat/completions", activeKey)
             request.httpClient().newCallResponse {
-                url(provider.baseUrl + provider.chatPath)
+                url(chatUrl)
                 postJson(GSON.toJson(body))
                 addHeaders(
                     provider.aiRequestHeaders(
                         sessionId = request.sessionId,
                         protocolHeaders = mapOf(
-                            "Authorization" to "Bearer ${keyRotator.currentKey}",
+                            "Authorization" to "Bearer $activeKey",
                             "Content-Type" to "application/json"
                         )
                     )
@@ -172,17 +179,20 @@ class OpenAiChatHandler : AiProtocolHandler {
             "AI provider configuration incomplete: baseUrl and apiKey are required"
         }
         val keyRotator = KeyRotator(provider.apiKey)
-        val modelsUrl = provider.modelsPath?.let { provider.baseUrl + it }
-            ?: provider.modelsUrl
-            ?: (provider.baseUrl + "/models")
         return retryWithBackoff(maxAttempts = 2, keyRotator = keyRotator) {
+            val activeKey = keyRotator.currentKey
+            val effectiveBaseUrl = resolveOpenAiCompatibleBaseUrl(provider.baseUrl, activeKey)
+            val modelsUrl = provider.modelsPath?.let {
+                resolveEndpointUrl(effectiveBaseUrl, it, "/models", activeKey)
+            } ?: provider.modelsUrl?.let { resolveOpenAiCompatibleModelsUrl(it, activeKey) }
+                ?: (effectiveBaseUrl + "/models")
             val response = okHttpClient.newCallStrResponse {
                 url(modelsUrl)
                 addHeaders(
                     provider.aiRequestHeaders(
                         sessionId = null,
                         protocolHeaders = mapOf(
-                            "Authorization" to "Bearer ${keyRotator.currentKey}",
+                            "Authorization" to "Bearer $activeKey",
                             "Content-Type" to "application/json"
                         )
                     )
@@ -195,6 +205,60 @@ class OpenAiChatHandler : AiProtocolHandler {
             json?.data.toAvailableModels()
         }
     }
+}
+
+internal fun normalizeEndpointPath(path: String, fallback: String): String {
+    val trimmed = path.trim()
+    if (trimmed.isEmpty()) return fallback
+    if (trimmed.startsWith("http://", ignoreCase = true) ||
+        trimmed.startsWith("https://", ignoreCase = true)
+    ) {
+        return trimmed
+    }
+    return if (trimmed.startsWith("/")) trimmed else "/$trimmed"
+}
+
+/**
+ * Joins [baseUrl] and [endpointPath], passing through absolute `http://`/`https://` endpoint URLs
+ * without mangling them into `/https://...` and preserving query parameters across MiMo rewrites.
+ */
+internal fun resolveEndpointUrl(
+    baseUrl: String,
+    endpointPath: String,
+    fallbackPath: String,
+    apiKey: String,
+): String {
+    val normalized = normalizeEndpointPath(endpointPath, fallbackPath)
+    if (normalized.startsWith("http://", ignoreCase = true) ||
+        normalized.startsWith("https://", ignoreCase = true)
+    ) {
+        val cleaned = if ('?' in normalized) normalized else normalized.trimEnd('/')
+        return MimoEndpoints.rewriteOfficialUrlIfMismatched(cleaned, apiKey)
+    }
+    return baseUrl + normalized
+}
+
+/**
+ * Normalizes trailing slashes / accidental `/chat/completions` suffix and automatically routes
+ * official MiMo endpoints by key prefix (`tp-`/`ttp-` -> Token Plan, `sk-` -> pay-as-you-go).
+ */
+internal fun resolveOpenAiCompatibleBaseUrl(baseUrl: String, apiKey: String): String {
+    val normalized = MimoEndpoints.normalizeBaseUrl(baseUrl, "/chat/completions")
+    return MimoEndpoints.rewriteOfficialUrlIfMismatched(
+        url = normalized,
+        apiKey = apiKey,
+        defaultPathIfMissing = "/v1",
+    )
+}
+
+internal fun resolveOpenAiCompatibleModelsUrl(modelsUrl: String, apiKey: String): String {
+    val trimmed = modelsUrl.trim()
+    val normalized = if ('?' in trimmed) trimmed else trimmed.trimEnd('/')
+    return MimoEndpoints.rewriteOfficialUrlIfMismatched(
+        url = normalized,
+        apiKey = apiKey,
+        defaultPathIfMissing = "/v1/models",
+    )
 }
 
 /**
