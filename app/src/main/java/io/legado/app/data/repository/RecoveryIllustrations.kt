@@ -75,10 +75,17 @@ internal object RecoveryIllustrations {
         val uri = Uri.parse(address).normalizeScheme()
         return when (uri.scheme) {
             "content" -> appCtx.contentResolver.openInputStream(uri)
-            "file" -> uri.path?.let { File(it).inputStream() }
+            "file" -> uri.path?.let { File(localPath(it)).inputStream() }
             else -> File(address).inputStream()
         }
     }
+
+    /**
+     * A standard `file:///C:/...` URI keeps the drive letter behind a leading slash.
+     * Android paths never match that shape, so stripping it only affects desktop hosts.
+     */
+    private fun localPath(path: String): String =
+        if (path.length > 2 && path[0] == '/' && path[2] == ':') path.substring(1) else path
 
     private fun isHttp(source: String) = source.startsWith("http://", true) || source.startsWith("https://", true)
 

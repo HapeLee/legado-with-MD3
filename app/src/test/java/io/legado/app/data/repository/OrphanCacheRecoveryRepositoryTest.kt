@@ -77,6 +77,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -95,7 +96,9 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.WRITE
+import java.nio.file.attribute.BasicFileAttributeView
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -192,6 +195,7 @@ class OrphanCacheRecoveryRepositoryTest {
     }
 
     @Test fun rejectsSymlinksAndPathsOutsideTheOneBook() = fixture { repo, _, _, app ->
+        assumeSymlinksSupported()
         val outside = write(File(app.filesDir, "outside.nb"), "should never be read")
         folder.mkdirs()
         val flatLink = Files.createSymbolicLink(File(folder, "link.nb").toPath(), outside.toPath())
@@ -449,6 +453,7 @@ class OrphanCacheRecoveryRepositoryTest {
 
     @Test fun scanWithoutDirectoryIsEmptyButDoesNotHideUnsafeCacheDirectory() =
         fixture { repo, _, _, app ->
+            assumeSymlinksSupported()
             assertTrue(repo.scanBook(book.bookUrl).texts.isEmpty())
             root.mkdirs()
             val outside = File(app.filesDir, "foreign-cache-dir").apply { mkdirs() }
@@ -1172,6 +1177,7 @@ class OrphanCacheRecoveryRepositoryTest {
     }
 
     @Test fun rawExportRejectsLinkedDirectoriesAndDirectoryReplacement() = fixture { _, _, _, _ ->
+        assumeSymlinksSupported()
         val primary = android.os.Environment.getExternalStorageDirectory().toPath()
         val root = Files.createTempDirectory(primary, "export-path-").toFile()
         val chosen = root.resolve("chosen").apply { mkdir() }
@@ -1272,6 +1278,15 @@ class OrphanCacheRecoveryRepositoryTest {
     private fun inlinePng(bytes: ByteArray): String =
         "data:image/png;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
 
+    /**
+     * `Uri.fromFile` on a Windows drive path yields the malformed `file://C%3A...`, so build
+     * the hierarchical form Android produces for an absolute path on any host.
+     */
+    private fun fileUri(file: File): String {
+        val segments = file.absolutePath.replace('\\', '/').split('/').filter(String::isNotEmpty)
+        return "file:///" + segments.joinToString("/") { Uri.encode(it) }
+    }
+
     @Test fun exportFormatUsesActualSelectedBodiesAndOnlyExcludesKnownCoverAddresses() = fixture { repo, db, _, _ ->
         val cover = "https://example.test/cover.png?size=200&v=1"
         val illustration = "https://example.test/cover.png?size=200&v=2"
@@ -1347,7 +1362,7 @@ class OrphanCacheRecoveryRepositoryTest {
             CoverFileCache.write("$base/precise", cover)
             val cases = listOf(
                 Triple("ordinary local file", book.copy(coverUrl = file.path), cover),
-                Triple("ordinary file URI", book.copy(coverUrl = Uri.fromFile(file).toString()), cover),
+                Triple("ordinary file URI", book.copy(coverUrl = fileUri(file)), cover),
                 Triple("custom local file", book.copy(coverUrl = file.path, customCoverUrl = custom.path), other),
                 Triple("content URI", book.copy(coverUrl = uri.toString()), cover),
                 Triple("precise cache", book.copy(coverUrl = "$base/precise"), cover),
@@ -1776,6 +1791,11 @@ class OrphanCacheRecoveryRepositoryTest {
                                 val issued = path.readBytes()
                                 Files.move(path.toPath(), path.resolveSibling("detached").toPath())
                                 path.writeBytes(issued)
+                                // Without inode numbers the creation time is the identity. Pin it so the
+                                // replacement cannot be confused with the original by clock granularity.
+                                Files.getFileAttributeView(
+                                    path.toPath(), BasicFileAttributeView::class.java, NOFOLLOW_LINKS,
+                                ).setTimes(null, null, FileTime.fromMillis(0))
                             } else {
                                 path.writeText("different".take(offset))
                             }
@@ -1836,15 +1856,22 @@ class OrphanCacheRecoveryRepositoryTest {
     // Exercise the real filesystem with NIO while using the production compensation logic.
     private class TestTitleHandle(private val path: File) : TitleCacheFile.Handle {
         private val channel = FileChannel.open(path.toPath(), WRITE, CREATE_NEW, NOFOLLOW_LINKS)
-        private val key = checkNotNull(attributes().fileKey())
+        private val initial = attributes()
+        private val key = initial.fileKey()
+        private val created = initial.creationTime()
 
         override fun write(bytes: ByteArray, offset: Int, length: Int): Int =
             channel.write(ByteBuffer.wrap(bytes, offset, length))
 
         override fun sync() = channel.force(true)
 
-        override fun stillNamed(): Boolean =
-            Files.exists(path.toPath(), NOFOLLOW_LINKS) && attributes().fileKey() == key
+        override fun stillNamed(): Boolean {
+            if (!Files.exists(path.toPath(), NOFOLLOW_LINKS)) return false
+            val current = attributes()
+            // NTFS through the JDK reports no fileKey. The creation time still survives a
+            // rename but starts over when another writer creates the same name.
+            return if (key != null) current.fileKey() == key else current.creationTime() == created
+        }
 
         private fun attributes() =
             Files.readAttributes(path.toPath(), BasicFileAttributes::class.java, NOFOLLOW_LINKS)
@@ -1907,6 +1934,23 @@ class OrphanCacheRecoveryRepositoryTest {
         assertEquals(100001 - total + 1, result.first().index)
         assertEquals(100001, result.last().index)
         assertTrue(result.all { it.originalTitle == null })
+    }
+
+    /**
+     * Windows only creates symbolic links with SeCreateSymbolicLinkPrivilege or Developer Mode.
+     * Skip rather than fail when the host cannot provide the primitive these cases exercise.
+     */
+    private fun assumeSymlinksSupported() {
+        val probe = Files.createTempFile("symlink-probe", ".tmp")
+        val link = probe.resolveSibling("symlink-probe.link")
+        try {
+            runCatching { Files.createSymbolicLink(link, probe) }.onFailure {
+                assumeTrue("Symbolic links are unavailable on this host: ${it.message}", false)
+            }
+            Files.deleteIfExists(link)
+        } finally {
+            Files.deleteIfExists(probe)
+        }
     }
 
     private suspend fun problem(block: suspend () -> Any?): RecoveryProblem =

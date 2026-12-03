@@ -16,6 +16,7 @@ import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.WRITE
 import java.nio.file.attribute.BasicFileAttributes
@@ -88,10 +89,10 @@ internal object RecoveryExportFiles {
         if (!insideSharedRoot() || !Files.isDirectory(canonical.toPath(), NOFOLLOW_LINKS)) {
             throw IOException("Export directory is unavailable")
         }
-        val parentKey = directoryAttributes().fileKey()
+        val parentIdentity = PathIdentity(directoryAttributes())
         fun requireOriginalDirectory() {
             if (!insideSharedRoot() || !Files.isDirectory(canonical.toPath(), NOFOLLOW_LINKS) ||
-                directoryAttributes().fileKey() != parentKey
+                !parentIdentity.matches(canonical.toPath())
             ) throw IOException("Export directory changed")
         }
         for (name in names.candidates()) {
@@ -109,23 +110,25 @@ internal object RecoveryExportFiles {
                 // A competing creator won after our check; we have not opened its file.
                 continue
             }
-            fun identity() = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS).fileKey()
-            var key: Any? = null
+            fun identity() = PathIdentity(
+                Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS),
+            )
+            var owned: PathIdentity? = null
             try {
                 output.use { out ->
-                    key = identity()
+                    owned = identity()
                     temporary.inputStream().use { input -> transfer(input, out, check) }
                 }
                 requireOriginalDirectory()
-                if (key != null && key != identity()) throw IOException("Exported file was replaced")
+                if (owned?.matches(path) == false) throw IOException("Exported file was replaced")
                 verify(temporary, Files.newInputStream(path, NOFOLLOW_LINKS), check)
                 requireOriginalDirectory()
-                if (key != null && key != identity()) throw IOException("Exported file was replaced")
+                if (owned?.matches(path) == false) throw IOException("Exported file was replaced")
                 return Published(name, uri, durableRead = true)
             } catch (error: Throwable) {
                 runCatching {
                     requireOriginalDirectory()
-                    if (key != null && key == identity()) Files.deleteIfExists(path)
+                    if (owned?.matches(path) == true) Files.deleteIfExists(path)
                 }
                 throw error
             }
@@ -275,5 +278,21 @@ internal object RecoveryExportFiles {
         val actual = digest(published)
         if (!actual.contentEquals(digest(temporary.inputStream()))) throw IOException("Exported file contents differ")
         check()
+    }
+
+    /**
+     * Path identity that also works where the filesystem exposes no `fileKey`:
+     * Robolectric's shadow reports zero inodes and NTFS through the JDK reports null.
+     * A rename keeps the creation time, while a competing writer of the same name
+     * starts from a new one, so cleanup never deletes bytes it does not own.
+     */
+    private class PathIdentity(attributes: BasicFileAttributes) {
+        private val key = attributes.fileKey()
+        private val created = attributes.creationTime()
+
+        fun matches(path: Path): Boolean {
+            val current = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+            return if (key != null) current.fileKey() == key else current.creationTime() == created
+        }
     }
 }
