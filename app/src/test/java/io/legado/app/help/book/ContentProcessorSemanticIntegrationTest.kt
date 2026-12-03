@@ -111,6 +111,12 @@ class ContentProcessorSemanticIntegrationTest {
         db.bookChapterDao.insert(chapter)
         previousBook = ReadBook.book
         bookField.set(null, book)
+        // 同一类的用例共享 ReadBook 单例：章节下标、正文窗口和下载状态必须每个用例重置，
+        // 否则用例执行顺序一变（例如新增用例落在中间）就会读到上一条的章节与缓存状态。
+        // 不能用 resetData：它会提前创建 ContentProcessor 并缓存空的替换规则，
+        // 导致本类后插入 replaceRuleDao 的用例读不到规则。
+        ReadBook.upData(book)
+        ReadBook.clearTextChapter()
     }
 
     @After fun teardown() {
