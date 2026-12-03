@@ -142,6 +142,8 @@ data class TtsVoicePresetEditorUi(
     val volume: String = "1.0",
     val format: String = "mp3",
     val formatOptions: ImmutableList<String> = persistentListOf(),
+    val supportsInstructions: Boolean = true,
+    val supportsMultiVoiceInput: Boolean = false,
 )
 
 sealed interface CloudTtsIntent {

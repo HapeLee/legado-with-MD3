@@ -3474,8 +3474,6 @@
     <string name="cloud_tts_model_value">Synthesis engine: %1$s</string>
     <string name="cloud_tts_fish_paid_model">%1$s (paid)</string>
     <string name="cloud_tts_fish_retired_model_warning">This saved model is retired. Select and save s2.1-pro before using Fish Audio; the paid model will not be selected automatically.</string>
-    <string name="cloud_tts_fish_retired_model_error">Fish Audio no longer supports s2.1-pro-free. Edit the engine and select/save the paid s2.1-pro model.</string>
-    <string name="cloud_tts_breeze_long_text_format_error">Breeze TTS %1$s supports at most 1,000 characters per request. Use mp3, wav, aac, or pcm for automatic segmentation.</string>
     <string name="cloud_tts_options_json">Advanced JSON parameters (cluster, uid)</string>
     <string name="cloud_tts_breeze_custom_voices">Preset voc voices (optional, one per line)</string>
     <string name="cloud_tts_breeze_custom_voices_hint">Supports voc_xxx or Name=voc_xxx (newline or comma separated). Saving the engine automatically syncs them to the Voices list.</string>
@@ -3485,6 +3483,8 @@
     <string name="cloud_tts_fish_options_json">Advanced JSON parameters (latency, temperature, top_p, mp3_bitrate)</string>
     <string name="cloud_tts_engine_saved_with_voices">Cloud TTS engine saved and synced %1$d voice(s)</string>
     <string name="cloud_tts_voices_saved_count">Saved %1$d voice presets</string>
+    <string name="cloud_tts_voices_saved_with_skipped">Saved %1$d new voice presets (skipped %2$d existing)</string>
+    <string name="cloud_tts_voices_all_existing_skipped">All %1$d selected voice presets already exist and were skipped. Edit existing presets directly.</string>
     <string name="cloud_tts_search_remote_voices">Search online for “%1$s”</string>
     <string name="cloud_tts_batch_select_voice_a11y">Toggle batch selection for %1$s</string>
     <string name="cloud_tts_batch_selected_hint">Selected %1$d voices; saving will create presets for all of them with the parameters below.</string>

@@ -262,6 +262,65 @@ class FishAudioCloudTtsProviderTest {
         assertEquals(48, result.bytes.size)
     }
 
+    @Test
+    fun `ignores natural language instructions and non-whitelisted tags while keeping whitelisted cues`() {
+        server.createContext("/v1/tts") { exchange ->
+            record(exchange)
+            val audio = "mp3-bytes".toByteArray()
+            exchange.responseHeaders.add("Content-Type", "audio/mpeg")
+            exchange.sendResponseHeaders(200, audio.size.toLong())
+            exchange.responseBody.use { it.write(audio) }
+        }
+        server.start()
+
+        val engine = CloudTtsEngine(
+            id = "fish-1",
+            name = "Fish Audio",
+            provider = CloudTtsProviderType.FishAudio,
+            baseUrl = "$baseUrl/v1",
+            apiKey = "fish_secret",
+            model = "s2.1-pro",
+        )
+
+        provider.synthesize(
+            engine,
+            CloudTtsSynthesisRequest(
+                text = "纯自然语言测试。",
+                voiceId = FishAudioCloudTtsProvider.DEFAULT_VOICE_ID,
+                style = "custom-style",
+                instructions = "用温柔的语气朗读",
+                format = "mp3",
+            ),
+        )
+        val firstJson = JsonParser.parseString(recordedRequests[0].body).asJsonObject
+        assertEquals("纯自然语言测试。", firstJson.get("text").asString)
+
+        provider.synthesize(
+            engine,
+            CloudTtsSynthesisRequest(
+                text = "混合标签测试。",
+                voiceId = FishAudioCloudTtsProvider.DEFAULT_VOICE_ID,
+                style = "calm",
+                instructions = "角色性格：沉稳。 [whisper] [未知标签] (sad)",
+                format = "mp3",
+            ),
+        )
+        val secondJson = JsonParser.parseString(recordedRequests[1].body).asJsonObject
+        assertEquals("[calm] [whisper] [sad] 混合标签测试。", secondJson.get("text").asString)
+
+        provider.synthesize(
+            engine.copy(model = "s1"),
+            CloudTtsSynthesisRequest(
+                text = "S1 白名单测试。",
+                voiceId = FishAudioCloudTtsProvider.DEFAULT_VOICE_ID,
+                instructions = "用轻声朗读 (whispering) [unknown]",
+                format = "mp3",
+            ),
+        )
+        val thirdJson = JsonParser.parseString(recordedRequests[2].body).asJsonObject
+        assertEquals("(whispering) S1 白名单测试。", thirdJson.get("text").asString)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun `rejects invalid speed`() {
         provider.synthesize(

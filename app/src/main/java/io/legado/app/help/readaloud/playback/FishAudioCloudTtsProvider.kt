@@ -263,26 +263,33 @@ internal class FishAudioCloudTtsProvider(
         model: String,
     ): String {
         val isLegacyS1 = model.equals("s1", ignoreCase = true)
-        val rawCues = buildList {
-            style.trim().takeIf(String::isNotEmpty)?.let(::add)
-            instructions.trim().takeIf(String::isNotEmpty)?.let(::add)
+        val styleTag = style.trim()
+            .removeSurrounding("[", "]")
+            .removeSurrounding("(", ")")
+            .let(::normalizeExpressionTag)
+        val instructionTags = TAG_EXTRACT_REGEX.findAll(instructions)
+            .mapNotNull { normalizeExpressionTag(it.groupValues[1]) }
+            .toList()
+        val formattedTags = buildList {
+            if (styleTag != null) add(styleTag)
+            addAll(instructionTags)
         }
-        if (rawCues.isEmpty()) return text
-        val formattedTags = rawCues.flatMap { cue ->
-            val extracted = TAG_EXTRACT_REGEX.findAll(cue).map { it.groupValues[1].trim() }.toList()
-            if (extracted.isNotEmpty()) extracted else listOf(cue)
-        }
-            .mapNotNull { tag -> tag.trim().takeIf(String::isNotEmpty) }
             .distinct()
             .joinToString(" ") { tag ->
                 if (isLegacyS1) {
-                    val s1Tag = if (tag.equals("whisper", ignoreCase = true)) "whispering" else tag
+                    val s1Tag = if (tag == "whisper") "whispering" else tag
                     "($s1Tag)"
                 } else {
                     "[$tag]"
                 }
             }
         return if (formattedTags.isEmpty()) text else "$formattedTags $text"
+    }
+
+    private fun normalizeExpressionTag(raw: String): String? {
+        val normalized = raw.trim().lowercase()
+        val canonical = if (normalized == "whispering") "whisper" else normalized
+        return canonical.takeIf { it in ALLOWED_EXPRESSION_TAGS }
     }
 
     private fun fetchModelPages(
@@ -404,6 +411,7 @@ internal class FishAudioCloudTtsProvider(
         private val COMMON_STYLES = listOf(
             "happy", "sad", "angry", "excited", "calm", "whisper", "surprised", "scared", "disgusted",
         )
+        private val ALLOWED_EXPRESSION_TAGS = COMMON_STYLES.mapTo(linkedSetOf()) { it.lowercase() }
         private val TTS_OR_V1_SUFFIX_REGEX = Regex("(?:/v1(?:/tts)?|/model(?:/.*)?)$", RegexOption.IGNORE_CASE)
         private val MODEL_ID_REGEX = Regex("^[a-fA-F0-9]{24,64}$")
         private val TAG_EXTRACT_REGEX = Regex("[\\[\\(]([^\\]\\)]+)[\\]\\)]")

@@ -2901,8 +2901,6 @@
     <string name="cloud_tts_model_value">合成引擎：%1$s</string>
     <string name="cloud_tts_fish_paid_model">%1$s（付費）</string>
     <string name="cloud_tts_fish_retired_model_warning">已儲存的模型已停用。使用 Fish Audio 前請選擇並儲存 s2.1-pro；不會自動切換至付費模型。</string>
-    <string name="cloud_tts_fish_retired_model_error">Fish Audio 已不再支援 s2.1-pro-free。請編輯引擎並選擇、儲存付費模型 s2.1-pro。</string>
-    <string name="cloud_tts_breeze_long_text_format_error">Breeze TTS 的 %1$s 格式單次最多支援 1,000 個字元。請改用 mp3、wav、aac 或 pcm 以自動分段。</string>
     <string name="cloud_tts_options_json">擴充參數 JSON（cluster、uid）</string>
     <string name="cloud_tts_breeze_custom_voices">預設 voc 音色清單（可選，每行一個）</string>
     <string name="cloud_tts_breeze_custom_voices_hint">支援 voc_xxx 或 名稱=voc_xxx（換行或逗號分隔），儲存引擎後自動同步至「音色」清單。</string>
@@ -2912,8 +2910,10 @@
     <string name="cloud_tts_fish_options_json">擴充參數 JSON（latency、temperature、top_p、mp3_bitrate）</string>
     <string name="cloud_tts_engine_saved_with_voices">雲端 TTS 引擎已儲存，並同步 %1$d 個音色</string>
     <string name="cloud_tts_voices_saved_count">已儲存 %1$d 個音色預設</string>
+    <string name="cloud_tts_voices_saved_with_skipped">已新增 %1$d 個音色預設，略過 %2$d 個已存在音色</string>
+    <string name="cloud_tts_voices_all_existing_skipped">所選 %1$d 個音色預設均已存在，已略過；如需修改參數請直接編輯已有音色</string>
     <string name="cloud_tts_search_remote_voices">線上搜尋「%1$s」</string>
-    <string name="cloud_tts_batch_select_voice_a11y">勾選音色 %1$s 加入批次儲存</string>
+    <string name="cloud_tts_batch_select_voice_a11y">切換音色 %1$s 的批次儲存勾選</string>
     <string name="cloud_tts_batch_selected_hint">已勾選 %1$d 個音色，儲存時將按下方參數批次建立音色預設。</string>
     <string name="cloud_tts_manual_multi_voice_hint">支援填寫多個（換行或逗號分隔，如 voc_xxx 或 名稱=voc_xxx）一次批次儲存。</string>
     <string name="cloud_tts_testing">測試中…</string>

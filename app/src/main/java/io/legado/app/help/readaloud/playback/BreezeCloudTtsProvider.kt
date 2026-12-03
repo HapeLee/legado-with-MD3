@@ -306,12 +306,9 @@ internal class BreezeCloudTtsProvider(
         }
         val format = request.format.lowercase().ifBlank { "mp3" }
         require(format in FORMATS) { "Breeze TTS 不支持音频格式：$format" }
-        if (request.text.length > MAX_TEXT_LENGTH && format in UNSUPPORTED_LONG_TEXT_FORMATS) {
-            require(false) {
-                "Breeze TTS 的 $format 格式单次最多支持 1,000 个字符；请改用 mp3、wav、aac 或 pcm 以自动分段"
-            }
+        require(request.text.length <= MAX_TEXT_LENGTH || format !in UNSUPPORTED_LONG_TEXT_FORMATS) {
+            "Breeze TTS 的 $format 格式单次最多支持 1,000 个字符；请改用 mp3、wav、aac 或 pcm 以自动分段"
         }
-
 
         val chunks = if (request.text.length > MAX_TEXT_LENGTH && format in CHUNKABLE_FORMATS) {
             splitLongText(request.text, CHUNK_TARGET_LENGTH)
@@ -541,7 +538,8 @@ internal class BreezeCloudTtsProvider(
 
     private companion object {
         const val DEFAULT_BASE_URL = "https://api.breeze.blue/v1"
-        const val HEADER_API_KEY = "xi-" + "api-key"
+        // Breeze API standard authentication header name (not a credential value).
+        const val HEADER_API_KEY = "xi-api-key"
         const val SAMPLE_RATE = 24_000
         const val PAGE_SIZE = 100
         const val MAX_VOICE_PAGES = 5

@@ -47,6 +47,8 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.legado.app.R
 import io.legado.app.data.entities.HttpTTS
@@ -1156,7 +1158,7 @@ private fun TtsVoicePresetEditorContent(
     editor: TtsVoicePresetEditorUi,
     onIntent: (CloudTtsIntent) -> Unit,
 ) {
-    var voiceQuery by remember { mutableStateOf("") }
+    var voiceQuery by remember(editor.engineType, editor.engineId) { mutableStateOf("") }
     var manualVoiceIdVisible by remember(editor.engineId) { mutableStateOf(false) }
     val selectedVoice = state.discoveredVoices.firstOrNull { it.id == editor.voiceId }
     val selectedEngine = state.availableEngines.firstOrNull {
@@ -1231,6 +1233,7 @@ private fun TtsVoicePresetEditorContent(
                                         onClick = {
                                             onIntent(CloudTtsIntent.ToggleDiscoveredVoiceSelection(voice.id))
                                         },
+                                        modifier = Modifier.semantics { selected = isBatchSelected },
                                         selected = isBatchSelected,
                                         icon = Icons.Default.Check,
                                         contentDescription = stringResource(
@@ -1274,11 +1277,16 @@ private fun TtsVoicePresetEditorContent(
                             value = editor.voiceId,
                             onValueChange = { update(editor.copy(voiceId = it)) },
                             label = stringResource(R.string.cloud_tts_native_voice_id),
-                            minLines = 2,
+                            singleLine = !editor.supportsMultiVoiceInput,
+                            minLines = if (editor.supportsMultiVoiceInput) 2 else 1,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         AppText(
-                            "${stringResource(R.string.cloud_tts_manual_voice_hint)}\n${stringResource(R.string.cloud_tts_manual_multi_voice_hint)}",
+                            if (editor.supportsMultiVoiceInput) {
+                                "${stringResource(R.string.cloud_tts_manual_voice_hint)}\n${stringResource(R.string.cloud_tts_manual_multi_voice_hint)}"
+                            } else {
+                                stringResource(R.string.cloud_tts_manual_voice_hint)
+                            },
                             Modifier.padding(horizontal = 24.dp),
                         )
                     }
@@ -1354,7 +1362,9 @@ private fun TtsVoicePresetEditorContent(
                                 )
                             }
                         }
-                        Field(editor.instructions, { update(editor.copy(instructions = it)) }, stringResource(R.string.cloud_tts_instructions))
+                        if (editor.supportsInstructions) {
+                            Field(editor.instructions, { update(editor.copy(instructions = it)) }, stringResource(R.string.cloud_tts_instructions))
+                        }
                         TinySwitchSettingItem(
                             title = stringResource(R.string.cloud_tts_automatic_emotion),
                             description = stringResource(R.string.cloud_tts_automatic_emotion_summary),
