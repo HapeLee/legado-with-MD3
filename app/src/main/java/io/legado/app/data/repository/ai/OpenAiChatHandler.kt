@@ -20,6 +20,7 @@ import io.legado.app.help.http.postJson
 import io.legado.app.utils.GSON
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.net.URI
 
 class OpenAiChatHandler : AiProtocolHandler {
 
@@ -60,14 +61,17 @@ class OpenAiChatHandler : AiProtocolHandler {
         body.applyChatReasoning(request)
 
         return retryWithBackoff(maxAttempts = 3, keyRotator = keyRotator) {
+            val activeKey = keyRotator.currentKey
+            val effectiveBaseUrl = resolveOpenAiCompatibleBaseUrl(provider.baseUrl, activeKey)
+            val chatPath = normalizeEndpointPath(provider.chatPath, "/chat/completions")
             val response = request.httpClient().newCallStrResponse {
-                url(provider.baseUrl + provider.chatPath)
+                url(effectiveBaseUrl + chatPath)
                 postJson(GSON.toJson(body))
                 addHeaders(
                     provider.aiRequestHeaders(
                         sessionId = request.sessionId,
                         protocolHeaders = mapOf(
-                            "Authorization" to "Bearer ${keyRotator.currentKey}",
+                            "Authorization" to "Bearer $activeKey",
                             "Content-Type" to "application/json"
                         )
                     )
@@ -114,14 +118,17 @@ class OpenAiChatHandler : AiProtocolHandler {
         // For streaming, we retry before establishing the SSE connection.
         // Once streaming starts, errors are not retried (partial output would be confusing).
         val response = retryWithBackoff(maxAttempts = 3, keyRotator = keyRotator) {
+            val activeKey = keyRotator.currentKey
+            val effectiveBaseUrl = resolveOpenAiCompatibleBaseUrl(provider.baseUrl, activeKey)
+            val chatPath = normalizeEndpointPath(provider.chatPath, "/chat/completions")
             request.httpClient().newCallResponse {
-                url(provider.baseUrl + provider.chatPath)
+                url(effectiveBaseUrl + chatPath)
                 postJson(GSON.toJson(body))
                 addHeaders(
                     provider.aiRequestHeaders(
                         sessionId = request.sessionId,
                         protocolHeaders = mapOf(
-                            "Authorization" to "Bearer ${keyRotator.currentKey}",
+                            "Authorization" to "Bearer $activeKey",
                             "Content-Type" to "application/json"
                         )
                     )
@@ -172,17 +179,19 @@ class OpenAiChatHandler : AiProtocolHandler {
             "AI provider configuration incomplete: baseUrl and apiKey are required"
         }
         val keyRotator = KeyRotator(provider.apiKey)
-        val modelsUrl = provider.modelsPath?.let { provider.baseUrl + it }
-            ?: provider.modelsUrl
-            ?: (provider.baseUrl + "/models")
         return retryWithBackoff(maxAttempts = 2, keyRotator = keyRotator) {
+            val activeKey = keyRotator.currentKey
+            val effectiveBaseUrl = resolveOpenAiCompatibleBaseUrl(provider.baseUrl, activeKey)
+            val modelsUrl = provider.modelsPath?.let { effectiveBaseUrl + normalizeEndpointPath(it, "/models") }
+                ?: provider.modelsUrl?.let { resolveOpenAiCompatibleModelsUrl(it, activeKey) }
+                ?: (effectiveBaseUrl + "/models")
             val response = okHttpClient.newCallStrResponse {
                 url(modelsUrl)
                 addHeaders(
                     provider.aiRequestHeaders(
                         sessionId = null,
                         protocolHeaders = mapOf(
-                            "Authorization" to "Bearer ${keyRotator.currentKey}",
+                            "Authorization" to "Bearer $activeKey",
                             "Content-Type" to "application/json"
                         )
                     )
@@ -195,6 +204,57 @@ class OpenAiChatHandler : AiProtocolHandler {
             json?.data.toAvailableModels()
         }
     }
+}
+
+private const val MIMO_PAYG_HOST = "api.xiaomimimo.com"
+private const val MIMO_TOKEN_PLAN_HOST = "token-plan-cn.xiaomimimo.com"
+private const val MIMO_PAYG_BASE_URL = "https://api.xiaomimimo.com/v1"
+private const val MIMO_TOKEN_PLAN_BASE_URL = "https://token-plan-cn.xiaomimimo.com/v1"
+
+internal fun normalizeEndpointPath(path: String, fallback: String): String {
+    val trimmed = path.trim()
+    if (trimmed.isEmpty()) return fallback
+    return if (trimmed.startsWith("/")) trimmed else "/$trimmed"
+}
+
+/**
+ * Normalizes trailing slashes / accidental `/chat/completions` suffix and automatically routes
+ * official MiMo endpoints by key prefix (`tp-`/`ttp-` -> Token Plan, `sk-` -> pay-as-you-go).
+ */
+internal fun resolveOpenAiCompatibleBaseUrl(baseUrl: String, apiKey: String): String {
+    val normalized = baseUrl.trim().trimEnd('/').let { trimmed ->
+        if (trimmed.endsWith("/chat/completions", ignoreCase = true)) {
+            trimmed.dropLast("/chat/completions".length).trimEnd('/')
+        } else {
+            trimmed
+        }
+    }
+    val host = runCatching { URI(normalized).host }.getOrNull() ?: return normalized
+    val key = apiKey.trim()
+    val isTokenPlanKey = key.startsWith("tp-", ignoreCase = true) ||
+        key.startsWith("ttp-", ignoreCase = true)
+    if (isTokenPlanKey && host.equals(MIMO_PAYG_HOST, ignoreCase = true)) {
+        return MIMO_TOKEN_PLAN_BASE_URL
+    }
+    if (key.startsWith("sk-", ignoreCase = true) && host.equals(MIMO_TOKEN_PLAN_HOST, ignoreCase = true)) {
+        return MIMO_PAYG_BASE_URL
+    }
+    return normalized
+}
+
+internal fun resolveOpenAiCompatibleModelsUrl(modelsUrl: String, apiKey: String): String {
+    val normalized = modelsUrl.trim().trimEnd('/')
+    val host = runCatching { URI(normalized).host }.getOrNull() ?: return normalized
+    val key = apiKey.trim()
+    val isTokenPlanKey = key.startsWith("tp-", ignoreCase = true) ||
+        key.startsWith("ttp-", ignoreCase = true)
+    if (isTokenPlanKey && host.equals(MIMO_PAYG_HOST, ignoreCase = true)) {
+        return "$MIMO_TOKEN_PLAN_BASE_URL/models"
+    }
+    if (key.startsWith("sk-", ignoreCase = true) && host.equals(MIMO_TOKEN_PLAN_HOST, ignoreCase = true)) {
+        return "$MIMO_PAYG_BASE_URL/models"
+    }
+    return normalized
 }
 
 /**

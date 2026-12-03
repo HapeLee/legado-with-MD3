@@ -1,6 +1,7 @@
 package io.legado.app.help.readaloud.playback
 
 import io.legado.app.domain.gateway.CloudTtsEngineGateway
+import io.legado.app.domain.model.readaloud.CloudTtsAudio
 import io.legado.app.domain.model.readaloud.CloudTtsSynthesisRequest
 import io.legado.app.domain.model.readaloud.CloudTtsEngine
 import io.legado.app.domain.model.readaloud.CloudTtsVoiceConfig
@@ -10,13 +11,19 @@ import io.legado.app.domain.model.readaloud.ReadAloudVoice
 import io.legado.app.domain.model.readaloud.SpeechRoleType
 import io.legado.app.utils.GSON
 import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-class CloudTtsAudioSynthesizer(
+class CloudTtsAudioSynthesizer internal constructor(
     private val engineGateway: CloudTtsEngineGateway,
+    private val registry: CloudTtsProviderRegistry,
 ) {
-    private val registry = CloudTtsProviderRegistry()
+    constructor(engineGateway: CloudTtsEngineGateway) : this(
+        engineGateway = engineGateway,
+        registry = CloudTtsProviderRegistry(),
+    )
 
     suspend fun fetchVoices(engineId: String): List<CloudTtsVoiceDescriptor> =
         withContext(Dispatchers.IO) {
@@ -35,7 +42,7 @@ class CloudTtsAudioSynthesizer(
         request: CloudTtsSynthesisRequest,
         output: File,
     ): Boolean = withContext(Dispatchers.IO) {
-        val audio = registry.get(engine.provider).synthesize(engine, request)
+        val audio = synthesizeWithProvider(engine, request)
         output.parentFile?.mkdirs()
         output.writeBytes(audio.bytes)
         output.length() > 0
@@ -75,7 +82,7 @@ class CloudTtsAudioSynthesizer(
             roleInstruction.takeIf(String::isNotBlank),
             emotionControl.instruction.takeIf(String::isNotBlank),
         ).joinToString(" ")
-        val audio = registry.get(engine.provider).synthesize(
+        val audio = synthesizeWithProvider(
             engine = engine,
             request = CloudTtsSynthesisRequest(
                 text = text,
@@ -94,5 +101,21 @@ class CloudTtsAudioSynthesizer(
         output.parentFile?.mkdirs()
         output.writeBytes(audio.bytes)
         output.length() > 0
+    }
+
+    private suspend fun synthesizeWithProvider(
+        engine: CloudTtsEngine,
+        request: CloudTtsSynthesisRequest,
+    ): CloudTtsAudio {
+        return try {
+            registry.get(engine.provider).synthesizeSuspend(engine, request)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            val raw = t.message ?: t.javaClass.simpleName
+            val sanitized = CloudTtsErrorSanitizer.sanitize(raw).ifBlank { t.javaClass.simpleName }
+            if (t is IOException && sanitized == t.message) throw t
+            throw IOException(sanitized, t)
+        }
     }
 }

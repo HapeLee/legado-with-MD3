@@ -62,6 +62,14 @@ object AiMessageRole {
 }
 
 object AiProviderPresets {
+    const val DEFAULT_MIMO_FAST_MODEL = "mimo-v2.6-flash"
+    const val DEFAULT_MIMO_PRO_MODEL = "mimo-v2.6-pro"
+
+    val XIAOMI_MIMO_PRESET_MODELS = listOf(
+        AiAvailableModel(id = DEFAULT_MIMO_FAST_MODEL, name = "MiMo V2.6 Flash"),
+        AiAvailableModel(id = DEFAULT_MIMO_PRO_MODEL, name = "MiMo V2.6 Pro"),
+    )
+
     val items = listOf(
         AiProviderPreset("openai_images", "OpenAI Images", AiProtocol.OPENAI_IMAGES,
             "https://api.openai.com/v1", "https://api.openai.com/v1/models", "GPT Image", "gpt-image-2.5-sunburst"),
@@ -119,8 +127,9 @@ object AiProviderPresets {
             protocol = AiProtocol.OPENAI_CHAT_COMPLETIONS,
             baseUrl = "https://api.xiaomimimo.com/v1",
             modelsUrl = "https://api.xiaomimimo.com/v1/models",
-            modelName = "MiMo V2.5 Pro",
-            modelId = "mimo-v2.5-pro"
+            modelName = "MiMo V2.6 Flash",
+            modelId = DEFAULT_MIMO_FAST_MODEL,
+            presetModels = XIAOMI_MIMO_PRESET_MODELS,
         ),
         AiProviderPreset(
             id = "xiaomi_mimo_anthropic",
@@ -128,8 +137,9 @@ object AiProviderPresets {
             protocol = AiProtocol.ANTHROPIC_MESSAGES,
             baseUrl = "https://api.xiaomimimo.com/anthropic",
             modelsUrl = "https://api.xiaomimimo.com/v1/models",
-            modelName = "MiMo V2.5 Pro",
-            modelId = "mimo-v2.5-pro"
+            modelName = "MiMo V2.6 Pro",
+            modelId = DEFAULT_MIMO_PRO_MODEL,
+            presetModels = XIAOMI_MIMO_PRESET_MODELS,
         ),
         AiProviderPreset(
             id = "anthropic",
@@ -160,7 +170,8 @@ data class AiProviderPreset(
     val baseUrl: String,
     val modelsUrl: String,
     val modelName: String,
-    val modelId: String
+    val modelId: String,
+    val presetModels: List<AiAvailableModel> = emptyList(),
 )
 
 @Keep
