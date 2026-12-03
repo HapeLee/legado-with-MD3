@@ -10,6 +10,7 @@ import io.legado.app.domain.model.manga.MangaChapterContent
 import io.legado.app.domain.model.manga.MangaPageContent
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.book.BookHelp
+import io.legado.app.model.webBook.ChapterContentResult
 import io.legado.app.model.webBook.WebBook
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.toList
@@ -30,16 +31,14 @@ internal class MangaChapterPageLoader(
     ): MangaChapterContent {
         val key = ChapterKey(book.bookUrl, chapter.index)
         val source = database.bookSourceDao.getBookSource(book.origin)
-        while (true) {
-            val fingerprint = ChapterCacheTheme.current(source)?.fingerprint
-            retainedChapters[key]?.takeIf { it.fingerprint == fingerprint }?.let { return it.content }
-            val content = BookHelp.getContent(book, chapter, fingerprint) ?: fetchContent(book, chapter, source)
-            val pages = chapterPages(chapter, content)
-            if (ChapterCacheTheme.current(source)?.fingerprint == fingerprint) {
-                if (retain) retainedChapters[key] = LoadedChapter(pages, fingerprint)
-                return pages
-            }
-        }
+        val fingerprint = ChapterCacheTheme.current(source)?.fingerprint
+        retainedChapters[key]?.takeIf { it.fingerprint == fingerprint }?.let { return it.content }
+        val result = BookHelp.getContent(book, chapter, fingerprint)?.let { ChapterContentResult(it, fingerprint) }
+            ?: fetchContent(book, chapter, source)
+        val pages = chapterPages(chapter, result.content)
+        result.requireCurrentTheme(source)
+        if (retain) retainedChapters[key] = LoadedChapter(pages, result.themeFingerprint)
+        return pages
     }
 
     private suspend fun chapterPages(chapter: BookChapter, content: String): MangaChapterContent {
@@ -61,10 +60,10 @@ internal class MangaChapterPageLoader(
         )
     }
 
-    private suspend fun fetchContent(book: Book, chapter: BookChapter, source: BookSource?): String {
+    private suspend fun fetchContent(book: Book, chapter: BookChapter, source: BookSource?): ChapterContentResult {
         if (source == null) throw NoStackTraceException(application.getString(io.legado.app.R.string.manga_reader_details_failed))
         val nextUrl = database.bookChapterDao.getChapter(book.bookUrl, chapter.index + 1)?.url
-        return WebBook.getContentAwait(source, book, chapter, nextUrl)
+        return WebBook.getChapterContentResult(source, book, chapter, nextUrl)
     }
 
     fun retain(bookUrl: String, chapterIndexes: Set<Int>) {

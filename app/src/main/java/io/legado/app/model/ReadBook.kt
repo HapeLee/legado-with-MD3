@@ -183,7 +183,9 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     val isCurrentBookReadAloud: Boolean
         get() = BaseReadAloudService.isRun && ReadAloud.bookSession.owns(book?.bookUrl)
     var bookSource: BookSource? = null
-    private var chapterThemeFingerprint: String? = null
+    @Volatile
+    internal var chapterThemeFingerprint: String? = null
+        private set
     var msg: String? = null
     private val readRecordRepository: ReadRecordRepository by inject()
     private val readAloudSessionStore: ReadAloudSessionStore by inject()

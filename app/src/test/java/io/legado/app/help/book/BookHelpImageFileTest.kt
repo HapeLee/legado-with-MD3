@@ -8,7 +8,16 @@ import android.util.Base64
 import io.legado.app.constant.AppLog
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
+import io.legado.app.data.entities.BookSource
+import io.legado.app.data.entities.rule.ContentRule
 import io.legado.app.model.ImageProvider
+import io.legado.app.help.config.ReadBookConfig
+import io.legado.app.help.config.ReadStyleResolver.ReadStyleMode
+import io.legado.app.ui.book.read.ReaderThemeRefresh
+import io.legado.app.support.InMemoryAppDatabaseFixture
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.util.concurrent.atomic.AtomicInteger
 import io.legado.app.domain.gateway.DownloadCacheSettingsGateway
 import io.legado.app.domain.gateway.OtherSettingsGateway
 import io.legado.app.domain.model.settings.DownloadCacheSettings
@@ -134,6 +143,49 @@ class BookHelpImageFileTest {
                 assertEquals(null, ImageProvider.bitmapLruCache[copy.absolutePath])
             }
         } finally {
+            ImageProvider.bitmapLruCache.evictAll()
+            BookHelp.clearCache(book)
+        }
+    }
+
+    @Test
+    fun `same mode palette change refreshes a fixed HTTP image`() = runBlocking {
+        val oldBytes = png(Color.RED)
+        val newBytes = png(Color.BLUE)
+        val requests = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/card.png") { exchange ->
+            val bytes = if (requests.incrementAndGet() == 1) oldBytes else newBytes
+            exchange.responseHeaders.add("Cache-Control", "public, max-age=3600")
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        val src = "http://127.0.0.1:${server.address.port}/card.png"
+        val chapter = BookChapter(bookUrl = book.bookUrl, title = "Card")
+        val source = BookSource(bookSourceUrl = src, ruleContent = ContentRule(themeAware = true))
+        val database = InMemoryAppDatabaseFixture(RuntimeEnvironment.getApplication())
+        try {
+            val saved = BookHelp.saveImage(source, book, src, chapter)
+            assertTrue(AppLog.logs.firstOrNull()?.third?.stackTraceToString(), saved)
+            val file = BookHelp.getImage(book, chapter, src)
+            assertArrayEquals(oldBytes, file.readBytes())
+            ImageProvider.bitmapLruCache.put(file.absolutePath, BitmapFactory.decodeByteArray(oldBytes, 0, oldBytes.size))
+            val config = ReadBookConfig.Config()
+            val before = ChapterCacheTheme(config, ReadStyleMode.Day).fingerprint
+            val after = ChapterCacheTheme(config.copy(textColor = "#0000ff"), ReadStyleMode.Day).fingerprint
+            kotlinx.coroutines.coroutineScope {
+                assertTrue(ReaderThemeRefresh(this).schedule(book.bookUrl, after, before, force = false) {
+                    val refreshed = ImageProvider.refreshImage(book, src, source)
+                    assertTrue(AppLog.logs.firstOrNull()?.third?.stackTraceToString(), refreshed)
+                })
+            }
+            assertArrayEquals(newBytes, file.readBytes())
+            assertEquals(2, requests.get())
+            assertEquals(null, ImageProvider.bitmapLruCache[file.absolutePath])
+        } finally {
+            server.stop(0)
+            database.close()
             ImageProvider.bitmapLruCache.evictAll()
             BookHelp.clearCache(book)
         }

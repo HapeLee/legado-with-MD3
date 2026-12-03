@@ -29,7 +29,13 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
 
-internal data class ChapterContentResult(val content: String, val themeFingerprint: String?)
+internal data class ChapterContentResult(val content: String, val themeFingerprint: String?) {
+    fun requireCurrentTheme(source: BookSource?) {
+        if (themeFingerprint != ChapterCacheTheme.current(source)?.fingerprint) {
+            throw NoStackTraceException("阅读配色已变化，请重新加载章节")
+        }
+    }
+}
 
 @Suppress("MemberVisibilityCanBePrivate")
 object WebBook {
@@ -408,7 +414,11 @@ object WebBook {
         bookChapter: BookChapter,
         nextChapterUrl: String? = null,
         needSave: Boolean = true,
-    ): String = getChapterContentResult(bookSource, book, bookChapter, nextChapterUrl, needSave).content
+    ): String {
+        val result = getChapterContentResult(bookSource, book, bookChapter, nextChapterUrl, needSave)
+        result.requireCurrentTheme(bookSource)
+        return result.content
+    }
 
     internal suspend fun getChapterContentResult(
         bookSource: BookSource,
@@ -422,16 +432,19 @@ object WebBook {
             ?: return@trackContentRequest ChapterContentResult(
                 fetchContent(bookSource, book, bookChapter, nextChapterUrl, needSave), null,
             )
-        var content: String
-        while (true) {
-            content = withContext(theme) {
+        // Allow two retries when a preset changes during a fetch. The reader checks
+        // the actual fingerprint again before publishing even the last attempt.
+        var attempts = 0
+        var result: ChapterContentResult
+        do {
+            val content = withContext(theme) {
                 fetchContent(bookSource, book, bookChapter, nextChapterUrl, needSave)
             }
-            val currentTheme = ChapterCacheTheme.current(bookSource)
-            if (currentTheme == null || currentTheme.fingerprint == theme.fingerprint) break
-            theme = currentTheme
-        }
-        ChapterContentResult(content, theme.fingerprint)
+            result = ChapterContentResult(content, theme.fingerprint)
+            attempts++
+            theme = ChapterCacheTheme.current(bookSource) ?: break
+        } while (attempts < 3 && theme.fingerprint != result.themeFingerprint)
+        result
     }
 
     internal suspend fun <T> trackContentRequest(bookUrl: String, request: suspend () -> T): T {

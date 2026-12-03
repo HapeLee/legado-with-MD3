@@ -634,6 +634,10 @@ object BookHelp {
                 val analyzeUrl = if (plainSource == null) {
                     AnalyzeUrl(src, source = bookSource, coroutineContext = context)
                 } else null
+                if (forceRefresh && analyzeUrl?.urlNoQuery?.startsWith("http", ignoreCase = true) == true) {
+                    // A fixed URL may still be fresh in OkHttp after the chapter image is invalidated.
+                    analyzeUrl.headerMap.merge("Cache-Control", "no-cache") { existing, refresh -> "$existing, $refresh" }
+                }
                 val isDataUri = plainSource is MarkdownImageSource.DataUri ||
                         (analyzeUrl?.urlNoQuery?.startsWith("data:", true) == true)
                 if (onlineOnly && loadOnlyWifi && !appCtx.isWifiConnect && !isDataUri

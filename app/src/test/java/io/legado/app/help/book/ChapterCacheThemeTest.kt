@@ -18,6 +18,7 @@ import io.legado.app.data.repository.manga.MangaChapterPageLoader
 import io.legado.app.domain.gateway.ReadSettingsGateway
 import io.legado.app.domain.model.settings.ReadSettings
 import io.legado.app.help.config.ReadBookConfig
+import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.config.ReadStyleResolver.ReadStyleMode
 import io.legado.app.model.ReadSessionState
 import io.legado.app.model.CacheBookModel
@@ -304,6 +305,36 @@ class ChapterCacheThemeTest {
             loader.close()
             ReadSessionState.isDarkThemeOverride = false
             assertEquals("https://theme.example/fedcba.png", loader.load(book, chapter).pages.single().imageUrl)
+        }
+    }
+
+    @Test
+    fun `palette changes during every rule evaluation stop after two retries`() = runBlocking {
+        val source = source("""{"themeAware":true}""").apply {
+            getContentRule().content = """@js:
+                var color = JSON.parse(java.getReadBookConfig()).bgStr;
+                var attempt = Number(chapter.getVariable('runs') || 0) + 1;
+                chapter.putVariable('runs', String(attempt));
+                Packages.io.legado.app.help.book.ChapterCacheThemeTest.changePalette(attempt);
+                color;
+            """.trimIndent()
+        }
+        val day = checkNotNull(ChapterCacheTheme.current(source)).fingerprint
+        val result = WebBook.getChapterContentResult(source, book, chapter, nextChapterUrl = "next")
+        assertEquals("3", chapter.getVariable("runs"))
+        assertEquals(day, result.themeFingerprint)
+        assertTrue(result.content.contains(style.bgStr))
+        val current = checkNotNull(ChapterCacheTheme.current(source)).fingerprint
+        assertNotEquals(current, result.themeFingerprint)
+        assertThrows(NoStackTraceException::class.java) { result.requireCurrentTheme(source) }
+        assertNull(BookHelp.getContent(book, chapter, current))
+    }
+
+    companion object {
+        @JvmStatic
+        fun changePalette(attempt: Int) {
+            // Let an unbounded implementation finish too, so it fails the count assertion.
+            if (attempt <= 4) ReadSessionState.isDarkThemeOverride = attempt % 2 == 1
         }
     }
 

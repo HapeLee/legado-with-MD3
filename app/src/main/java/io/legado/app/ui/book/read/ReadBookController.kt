@@ -60,6 +60,7 @@ import io.legado.app.feature.reader.legacy.paginateLegacyReaderChapterSafely
 import io.legado.app.feature.reader.platform.ReaderAndroidPaginationStyle
 import io.legado.app.feature.reader.platform.ReaderPerfTrace
 import io.legado.app.help.TTS
+import io.legado.app.help.book.ChapterCacheTheme
 import io.legado.app.help.book.isOnLineTxt
 import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.help.config.ReadStyleResolver
@@ -167,9 +168,11 @@ class ReadBookController(
     }
     private val readerImageLoads = ConcurrentHashMap<String, Deferred<android.graphics.Bitmap?>>()
     private val readerImageGenerations = ConcurrentHashMap<String, Long>()
+    private var lastImageRefreshGeneration = 0L
     private var readerImageLoadJob = SupervisorJob()
     private val readerImageRefreshMutex = Mutex()
     private var readerChapterInputPublishJob: Job? = null
+    private val themeRefresh = ReaderThemeRefresh(activity.lifecycleScope)
 
     /**
      * 图片缓存容量上限，取堆上限的四分之一（并夹在固定上限内）。
@@ -254,22 +257,20 @@ class ReadBookController(
     private suspend fun replaceReaderImages(sources: Set<String>) =
         readerImageRefreshMutex.withLock {
             if (sources.isEmpty()) return@withLock
-            val targetGenerations = sources.associateWith { source ->
-                (readerImageGenerations[source] ?: 0L) + 1L
-        }
+            // A superseded refresh may have decoded a bitmap without publishing its generation.
+            val generation = ++lastImageRefreshGeneration
             val elementsBySource = directReaderPages
                 .asSequence()
                 .flatMap { page ->
                     page.elements.asSequence().filterIsInstance<ReaderElement.Image>()
                 }
-                .filter { it.source in targetGenerations }
+                .filter { it.source in sources }
                 .distinctBy { element ->
                     "${element.source}|${element.bounds.width.toInt()}|${element.bounds.height.toInt()}"
                 }
                 .groupBy(ReaderElement.Image::source)
             val readySources = buildSet {
                 elementsBySource.forEach { (source, elements) ->
-                    val generation = targetGenerations.getValue(source)
                     val allLoaded = elements.all { element ->
                         loadReaderImage(element, readerImageCacheKey(element, generation))
                             ?.takeUnless(ImageProvider::isErrorBitmap) != null
@@ -287,7 +288,7 @@ class ReadBookController(
             }
             if (readySources.isEmpty()) return@withLock
             readySources.forEach { source ->
-                readerImageGenerations[source] = targetGenerations.getValue(source)
+                readerImageGenerations[source] = generation
             }
         val revisionSalt = System.nanoTime()
         var changed = false
@@ -311,16 +312,8 @@ class ReadBookController(
     private fun highlightColorMode(): Boolean =
         ReadStyleResolver.currentMode() == ReadStyleResolver.ReadStyleMode.Night
 
-    /**
-     * Theme-style selection path, mirroring the legacy View's `[1, 2, 5]`: re-fetch the inline
-     * images of the current window, then reload the chapter so the new style's colors and page
-     * geometry replace the old ones. [replaceReaderImages] publishes the replacement bitmaps
-     * before the affected pages are invalidated, so no placeholder frame is shown.
-     */
-    private fun refreshInlineImagesThenReload(
-        reloadContent: Boolean = true,
-        afterRefresh: (() -> Unit)? = null,
-    ) {
+    /** Capture image URLs before invalidating the window, including URLs shared by several pages. */
+    private suspend fun refreshVisibleInlineImages(isCurrent: () -> Boolean = { true }) {
         val sources = _readerPageWindow.value
             .let { window ->
                 listOfNotNull(
@@ -335,23 +328,40 @@ class ReadBookController(
             .filterIsInstance<ReaderElement.Image>()
             .map(ReaderElement.Image::source)
             .toSet()
-        activity.lifecycleScope.launch {
-            if (sources.isNotEmpty()) {
-                replaceReaderImages(viewModel.refreshImageFiles(sources))
-            }
-            if (afterRefresh != null) {
-                afterRefresh()
-            } else if (reloadContent && viewModel.isInitFinish) {
-                ReadBook.loadContent(resetPageOffset = false)
-            }
+        if (sources.isNotEmpty()) {
+            val refreshed = viewModel.refreshImageFiles(sources)
+            if (isCurrent()) replaceReaderImages(refreshed)
         }
     }
 
-    private fun reloadThemeAwareChapterWindow(): Boolean {
-        if (!viewModel.isInitFinish || !ReadBook.invalidateChapterThemeIfChanged()) return false
-        rebuildDirectReaderPages()
-        ReadBook.loadContent(resetPageOffset = false, preserveReadAloudPosition = true)
-        return true
+    private fun refreshInlineImagesThenReload() {
+        activity.lifecycleScope.launch {
+            refreshVisibleInlineImages()
+            if (viewModel.isInitFinish) ReadBook.loadContent(resetPageOffset = false)
+        }
+    }
+
+    private fun scheduleThemeRefresh(forceImages: Boolean = false): Boolean {
+        val book = ReadBook.book ?: return false
+        val source = ReadBook.bookSource
+        val fingerprint = ChapterCacheTheme.current(source)?.fingerprint
+        if (fingerprint == null) {
+            themeRefresh.cancel()
+            return false
+        }
+        fun isCurrent() = ReadBook.book?.bookUrl == book.bookUrl &&
+            ReadBook.bookSource?.bookSourceUrl == source?.bookSourceUrl &&
+            ChapterCacheTheme.current(ReadBook.bookSource)?.fingerprint == fingerprint
+
+        return themeRefresh.schedule(book.bookUrl, fingerprint, ReadBook.chapterThemeFingerprint, forceImages) {
+            if (!isCurrent()) return@schedule
+            refreshVisibleInlineImages(::isCurrent)
+            if (!isCurrent()) return@schedule
+            if (ReadBook.invalidateChapterThemeIfChanged()) rebuildDirectReaderPages()
+            if (viewModel.isInitFinish) {
+                ReadBook.loadContent(resetPageOffset = false, preserveReadAloudPosition = true)
+            }
+        }
     }
 
     /** Android image capability used by the Compose Canvas renderer. */
@@ -636,6 +646,7 @@ class ReadBookController(
     }
 
     fun onComposeRendererDetached() {
+        themeRefresh.cancel()
         ReadBook.unregisterRender(this)
         readerChapterInputPublishJob?.cancel()
         readerChapterInputPublishJob = null
@@ -1890,7 +1901,7 @@ class ReadBookController(
             ReadSessionState.isDarkThemeOverride == isDarkTheme &&
             appliedReadTheme == currentReadTheme
         ) {
-            reloadThemeAwareChapterWindow()
+            scheduleThemeRefresh()
             return
         }
         val startedAt = System.nanoTime()
@@ -1941,23 +1952,8 @@ class ReadBookController(
         // java.getThemeConfig() 产出与主题相关的图片），而不是因为清了解码缓存。
         // Compose 不重建 Activity，这里走与样式方案切换相同的路径：
         // 重下当前窗口图片 → 替换位图 → loadContent(false) 重新处理正文并重排。
-        val themeAware = ReadBook.bookSource?.ruleContent?.themeAware == true
-        val themeChanged = themeAware && ReadBook.invalidateChapterThemeIfChanged()
-        if (modeChanged && themeAware) {
-            refreshInlineImagesThenReload(
-                reloadContent = false,
-                afterRefresh = {
-                    if (themeChanged) rebuildDirectReaderPages()
-                    if (viewModel.isInitFinish) {
-                        ReadBook.loadContent(resetPageOffset = false, preserveReadAloudPosition = true)
-                    }
-                },
-            )
-        } else if (modeChanged) {
+        if (!scheduleThemeRefresh(forceImages = modeChanged) && modeChanged) {
             refreshInlineImagesThenReload()
-        } else if (themeChanged) {
-            rebuildDirectReaderPages()
-            ReadBook.loadContent(resetPageOffset = false, preserveReadAloudPosition = true)
         }
         upSystemUiVisibility()
         LogUtils.d(
@@ -2561,21 +2557,7 @@ class ReadBookController(
                         contentPaddingBottomPx = viewport.contentPadding.bottom,
                     )
                 }
-                val themeAware = ReadBook.bookSource?.ruleContent?.themeAware == true
-                var chapterWindowReloaded = false
-                if (refreshInlineImages && themeAware) {
-                    chapterWindowReloaded = true
-                    refreshInlineImagesThenReload(
-                        reloadContent = false,
-                        afterRefresh = {
-                            val themeChanged = ReadBook.invalidateChapterThemeIfChanged()
-                            if (themeChanged) rebuildDirectReaderPages()
-                            if (viewModel.isInitFinish) ReadBook.loadContent(resetPageOffset = false)
-                        },
-                    )
-                } else {
-                    chapterWindowReloaded = reloadThemeAwareChapterWindow()
-                }
+                val themeRefreshScheduled = scheduleThemeRefresh(forceImages = refreshInlineImages)
                 effect.actions.forEach { action ->
                     when (action) {
                         ConfigUpdateAction.UpdateSystemUi -> upSystemUiVisibility()
@@ -2585,14 +2567,13 @@ class ReadBookController(
                         ConfigUpdateAction.UpdatePageSlopSquare,
                         ConfigUpdateAction.RefreshInlineImages -> Unit
 
-                        // 带 RefreshInlineImages 的路径（样式方案/预设切换）由
-                        // refreshInlineImagesThenReload() 在图片替换完成后统一重载，避免两次重排。
+                        // 图片刷新路径在位图替换后统一重载。
                         ConfigUpdateAction.ReloadContent -> if (
-                            !refreshInlineImages && !chapterWindowReloaded && viewModel.isInitFinish
+                            !refreshInlineImages && !themeRefreshScheduled && viewModel.isInitFinish
                         ) {
                             ReadBook.loadContent(resetPageOffset = false)
                         }
-                        ConfigUpdateAction.RelayoutContent -> if (!chapterWindowReloaded && viewModel.isInitFinish) {
+                        ConfigUpdateAction.RelayoutContent -> if (!themeRefreshScheduled && viewModel.isInitFinish) {
                             layoutController.requestRelayout()
                         }
                         ConfigUpdateAction.UpdateContent -> Unit
@@ -2611,8 +2592,8 @@ class ReadBookController(
                         ConfigUpdateAction.UpdatePageAnim -> Unit
                     }
                 }
-                if (refreshInlineImages && !chapterWindowReloaded) refreshInlineImagesThenReload()
-                if (!refreshInlineImages && !chapterWindowReloaded &&
+                if (refreshInlineImages && !themeRefreshScheduled) refreshInlineImagesThenReload()
+                if (!refreshInlineImages && !themeRefreshScheduled &&
                     effect.actions.any(ConfigUpdateAction::invalidatesDirectReaderPages)
                 ) {
                     rebuildDirectReaderPages()
