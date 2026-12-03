@@ -15,4 +15,4 @@ export type Options = {
 export default function (
   target: number | string | HTMLElement,
   options: Options = {},
-): void
+): () => void

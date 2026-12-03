@@ -349,7 +349,7 @@ watch(
 const top = ref<HTMLElement>()
 const bottom = ref<HTMLElement>()
 const jumpFromToolbar = (target: HTMLElement | undefined) => {
-  if (!canJump || !target) return
+  if (stopLockedJump || !target) return
   onUserScrollInput()
   jumpWithKeyboardLock(target)
 }
@@ -382,6 +382,7 @@ const prepareChapter = (bookUrl: string, index: number, data: ReaderWebChapter) 
 }
 
 const getContent = (index: number, chapterPos = 0) => {
+  cancelLockedJump()
   resetContinuation()
   store.setShowContent(false)
   // 正文重置后立即回到顶部，避免滚动动画与后续进度定位竞争。
@@ -644,7 +645,12 @@ const toPreChapter = () => {
   }
 }
 
-let canJump = true
+let stopLockedJump: (() => void) | undefined
+const cancelLockedJump = () => {
+  stopLockedJump?.()
+  stopLockedJump = undefined
+}
+
 const pageForward = (duration: number) => {
   pauseAutoPage()
   const start = pageScroll?.target ?? window.scrollY
@@ -654,12 +660,12 @@ const pageForward = (duration: number) => {
     continuationFailed.value = false
     pendingPage = { target, waitingAt, duration }
   }
-  scrollToPageEnd(waitingAt, duration)
+  if (pageScroll?.target !== waitingAt) scrollToPageEnd(waitingAt, duration)
   scheduleContinuation()
 }
 
 const finishJump = () => {
-  canJump = true
+  stopLockedJump = undefined
   if (queuedPageDuration !== undefined) {
     const duration = queuedPageDuration
     queuedPageDuration = undefined
@@ -668,13 +674,13 @@ const finishJump = () => {
 }
 
 const jumpWithKeyboardLock = (target: number | HTMLElement, duration?: number) => {
-  canJump = false
-  jump(target, { duration, callback: finishJump })
+  stopLockedJump = jump(target, { duration, callback: finishJump })
 }
 
 // 监听方向键
 const handleKeyPress = (event: KeyboardEvent) => {
-  if (bookshelfConfirmation || !canJump) return
+  const isChapterKey = event.key === 'ArrowLeft' || event.key === 'ArrowRight'
+  if (bookshelfConfirmation || (stopLockedJump && !isChapterKey)) return
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
     pauseAutoPage()
   }
@@ -728,9 +734,9 @@ const onReaderKeyDown = (event: KeyboardEvent) => {
     ))
   ) {
     event.preventDefault()
-    if (event.repeat || pendingPage) return
+    if (pendingPage || (event.repeat && (key !== 'PageDown' || stopLockedJump))) return
     const duration = key === 'ArrowDown' ? store.config.jumpDuration : fastPageScrollDuration
-    if (canJump) pageForward(duration)
+    if (!stopLockedJump) pageForward(duration)
     else queuedPageDuration = duration
     return
   }
@@ -803,6 +809,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   leavingReader = true
+  cancelLockedJump()
   resetContinuation()
   window.removeEventListener('keyup', handleKeyPress)
   window.removeEventListener('keydown', onReaderKeyDown)
