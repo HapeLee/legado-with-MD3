@@ -43,7 +43,7 @@ object BookContent {
     private val readSettingsGateway get() = GlobalContext.get().get<ReadSettingsGateway>()
 
     @Throws(Exception::class)
-    suspend fun analyzeContent(
+    internal suspend fun analyzeContent(
         bookSource: BookSource,
         book: Book,
         bookChapter: BookChapter,
@@ -52,7 +52,7 @@ object BookContent {
         body: String?,
         nextChapterUrl: String?,
         needSave: Boolean = true
-    ): String {
+    ): ChapterContentResult {
         body ?: throw NoStackTraceException(
             appCtx.getString(R.string.error_get_web_content, baseUrl)
         )
@@ -194,10 +194,9 @@ object BookContent {
         if (!bookChapter.isVolume && contentStr.isBlank()) {
             throw ContentEmptyException("内容为空")
         }
-        if (needSave) {
-            BookHelp.saveContent(book, bookChapter, contentStr, coroutineContext[ChapterCacheTheme])
-        }
-        return contentStr
+        val theme = coroutineContext[ChapterCacheTheme]
+        val writeError = if (needSave) BookHelp.saveContent(book, bookChapter, contentStr, theme) else null
+        return ChapterContentResult(contentStr, theme?.fingerprint, writeError)
     }
 
     @Throws(Exception::class)

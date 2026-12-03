@@ -154,7 +154,10 @@ class ChapterCacheThemeTest {
         BookHelp.saveContent(book, chapter, "Late day response", day)
         assertEquals(nightContent, BookHelp.getContent(book, chapter, night.fingerprint))
 
+        val legacyStamp = File(file.parentFile!!.parentFile, file.name + ".theme-fp")
+        legacyStamp.writeText(day.fingerprint)
         BookHelp.delContent(book, chapter)
+        assertFalse(legacyStamp.exists())
         assertFalse(File(file.path + ".theme-fp").exists())
         assertFalse(BookHelp.hasContent(book, chapter, night.fingerprint))
     }
@@ -194,6 +197,42 @@ class ChapterCacheThemeTest {
     }
 
     @Test
+    fun `failed rename keeps the open chapter and catalog on the original file`() {
+        val db = database.database
+        db.bookDao.insert(book)
+        db.bookChapterDao.insert(chapter)
+        BookHelp.saveEditedText(book, chapter, "Original body")
+        val originalName = chapter.getFileName()
+        val target = BookHelp.getChapterContentFile(book, chapter.copy(title = "New title"))
+        target.mkdirs()
+        File(target, "occupied").writeText("fixture")
+        assertThrows(java.io.IOException::class.java) {
+            BookHelp.saveEditedText(book, chapter, "Edited body", title = "New title")
+        }
+        assertEquals("One", chapter.title)
+        assertEquals(originalName, chapter.getFileName())
+        assertEquals("One", db.bookChapterDao.getChapter(book.bookUrl, chapter.index)?.title)
+        assertEquals("Original body", BookHelp.getContent(book, chapter, "another-theme"))
+        assertFalse(File(target.path + ".user-edit-v1").exists())
+    }
+
+    @Test
+    fun `successful plain title rule clears an old review image`() = runBlocking {
+        val db = database.database
+        db.bookDao.insert(book)
+        chapter.reviewImg = "https://theme.example/old.png"
+        db.bookChapterDao.insert(chapter)
+        val source = source("""{"content":"@js:'Body'"}""")
+        WebBook.getContentAwait(source, book, chapter, nextChapterUrl = "next")
+        assertNotNull(db.bookChapterDao.getChapter(book.bookUrl, chapter.index)?.reviewImg)
+        source.getContentRule().title = "@js:'Plain title'"
+        WebBook.getContentAwait(source, book, chapter, nextChapterUrl = "next")
+        val reopened = checkNotNull(db.bookChapterDao.getChapter(book.bookUrl, chapter.index))
+        assertEquals("Plain title", reopened.title)
+        assertNull(reopened.reviewImg)
+    }
+
+    @Test
     fun `late title rule cannot detach the edited chapter from the catalog`() = runBlocking {
         val dao = database.database.bookChapterDao
         database.database.bookDao.insert(book)
@@ -217,9 +256,13 @@ class ChapterCacheThemeTest {
         val file = BookHelp.getChapterContentFile(book, chapter)
         file.mkdirs() // 目标文件被目录占用，原子替换必定失败。
         File(file, "occupied").writeText("fixture")
-        assertThrows(java.io.IOException::class.java) {
-            runBlocking { WebBook.getContentAwait(source, book, chapter, nextChapterUrl = "next") }
-        }
+        assertTrue(WebBook.getContentAwait(source, book, chapter, nextChapterUrl = "next").contains("Source body"))
+        val foregroundHost = FakeHost()
+        val foreground = CacheBookModel(source, book, foregroundHost).downloadAwait(chapter).getOrThrow()
+        assertTrue(foreground.content.contains("Source body"))
+        assertTrue(foreground.cacheWriteError is java.io.IOException)
+        assertFalse(BookHelp.hasContent(book, chapter, foreground.themeFingerprint))
+        assertEquals(0, foregroundHost.stateStore.state.books.getValue(book.bookUrl).successCount)
         database.database.bookDao.insert(book)
         database.database.bookChapterDao.insert(chapter)
         val host = FakeHost()
@@ -264,6 +307,43 @@ class ChapterCacheThemeTest {
         assertNotEquals(inFlightDayContent, nightContent)
         assertEquals(nightContent, BookHelp.getContent(book, chapter, night.fingerprint))
         assertTrue(pendingRange(night.fingerprint).isEmpty())
+    }
+
+    @Test
+    fun `sparse catalog counts current bodies and queues missing images in batches`() = runBlocking {
+        val db = database.database
+        val source = BookSource(bookSourceUrl = book.origin, ruleContent = ContentRule(themeAware = true))
+        db.bookSourceDao.insert(source)
+        db.bookDao.insert(book)
+        val chapters = List(3000) { i ->
+            chapter.copy(index = i, title = "Chapter $i", url = "${book.bookUrl}/$i", isVolume = i == 0)
+        }
+        db.bookChapterDao.insert(*chapters.toTypedArray())
+        val repo = BookCacheManageRepository(db.bookDao, db.bookChapterDao, db.bookGroupDao, db.bookSourceDao)
+        val vm = BookCacheManageViewModel(
+            RuntimeEnvironment.getApplication(), repo,
+            CacheBookChaptersUseCase(CacheBookDownloadRepository(db.bookDao)),
+            ClearBookCacheUseCase(BookCacheCleanupRepository(db.bookDao)),
+        )
+        val day = ChapterCacheTheme.current(source)
+        BookHelp.saveContent(book, chapters[1], "day", day)
+        BookHelp.saveContent(book, chapters[2], """<img src="missing.png"/>""", day)
+        BookHelp.saveEditedText(book, chapters[3], "edited")
+        val root = BookHelp.getChapterContentFile(book, chapters[1]).parentFile!!.parentFile!!
+        File(root, chapters[4].getFileName()).writeText("legacy")
+        File(root, chapters[5].copy(title = "former title").getFileName()).writeText("orphan")
+        val inventory = repo.chapterCacheInventory(book)
+        assertEquals(3000, inventory.chapters.size)
+        assertEquals(5, inventory.cachedFileCount)
+        assertEquals(4, inventory.cachedChapterCount())
+        val batches = vm.downloadableChapterIndexBatches(book.bookUrl, batchSize = 64).toList()
+        assertTrue(batches.all { it.size in 1..64 })
+        assertEquals(chapters.indices.filterNot { it in setOf(0, 1, 3) }, batches.flatten())
+        ReadSessionState.isDarkThemeOverride = true
+        assertEquals(2, repo.chapterCacheInventory(book).cachedChapterCount())
+        source.getContentRule().themeAware = false
+        db.bookSourceDao.update(source)
+        assertEquals(5, repo.chapterCacheInventory(book).cachedChapterCount())
     }
 
     @Test

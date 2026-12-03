@@ -404,6 +404,11 @@ class CacheBookModel(
         notifyErrorChanged()
     }
 
+    private fun recordReaderDownloadFailure(chapter: BookChapter, error: Throwable) {
+        onError(chapter, error)
+        ReadBook.downloadFailChapters[chapter.index] = (ReadBook.downloadFailChapters[chapter.index] ?: 0) + 1
+    }
+
     private fun onCancel(index: Int, requeue: Boolean = true) {
         synchronized(this) {
             onDownloadSet.remove(index)
@@ -668,6 +673,10 @@ class CacheBookModel(
                     emitPendingReadContent(chapter, result)
                     return@onSuccess
                 }
+                result.cacheWriteError?.let { error ->
+                    emitPendingReadContent(chapter, result)
+                    throw error
+                }
                 if ((chainImagesAfterContent || explicitDownload) &&
                     !repository.hasImageContent(book, chapter, explicitDownload, themeFingerprint)) {
                     startImageCacheTask(scope, context, chapter, chapterIndex, themeFingerprint)
@@ -798,6 +807,10 @@ class CacheBookModel(
             }
             try {
                 val content = repository.downloadContentAwait(bookSource, book, chapter)
+                content.cacheWriteError?.let { error ->
+                    recordReaderDownloadFailure(chapter, error)
+                    return@observe Result.success(content)
+                }
                 ensureChapterImagesCached(chapter, content.themeFingerprint)
                 onSuccess(chapter)
                 ReadBook.downloadedChapters.add(chapter.index)
@@ -808,9 +821,7 @@ class CacheBookModel(
                     onCancel(chapter.index, requeue = false)
                     throw e
                 }
-                onError(chapter, e)
-                ReadBook.downloadFailChapters[chapter.index] =
-                    (ReadBook.downloadFailChapters[chapter.index] ?: 0) + 1
+                recordReaderDownloadFailure(chapter, e)
                 return@observe Result.failure(e)
             } finally {
                 host.onTaskQueuesChanged(book.bookUrl)
@@ -878,6 +889,7 @@ class CacheBookModel(
                     preserveReadAloudPosition = preserveReadAloudPosition,
                 )
                 try {
+                    content.cacheWriteError?.let { throw it }
                     ensureChapterImagesCached(chapter, content.themeFingerprint)
                     onSuccess(chapter)
                     ReadBook.downloadedChapters.add(chapter.index)
@@ -885,16 +897,12 @@ class CacheBookModel(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    onError(chapter, e)
-                    ReadBook.downloadFailChapters[chapter.index] =
-                        (ReadBook.downloadFailChapters[chapter.index] ?: 0) + 1
+                    recordReaderDownloadFailure(chapter, e)
                     // 不覆盖已展示的正文
                 }
                 emitPendingReadContent(chapter, content)
             }.onError {
-                onError(chapter, it)
-                ReadBook.downloadFailChapters[chapter.index] =
-                    (ReadBook.downloadFailChapters[chapter.index] ?: 0) + 1
+                recordReaderDownloadFailure(chapter, it)
                 downloadFinish(
                     chapter,
                     "获取正文失败\n${it.localizedMessage}",

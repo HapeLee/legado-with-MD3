@@ -545,8 +545,7 @@ class OrphanCacheRecoveryRepository internal constructor(
             if (cached.readerText?.digest == body.digest) {
                 BookHelp.withChapterContentFileLock(cached.path) {
                     if (targetCache(cache, chapter, check).version != targetVersion) fail(RecoveryProblem.Changed)
-                    val file = if (cached.version.current != null) cached.path else File(cache.directory, cached.path.name)
-                    BookHelp.withRestoredContentStamp(file) { check() }
+                    check()
                 }
                 return@withLock target
             }

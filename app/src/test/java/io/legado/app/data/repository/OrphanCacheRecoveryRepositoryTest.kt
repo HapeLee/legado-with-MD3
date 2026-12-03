@@ -505,6 +505,24 @@ class OrphanCacheRecoveryRepositoryTest {
         assertEquals(RecoveryProblem.Changed, problem { repo.preview(book.bookUrl, group) })
     }
 
+    @Test fun identicalRestorePreservesEditStatus() = fixture { repo, _, _, _ ->
+        val body = "相同正文"
+        val file = nested(current.getFileName(), body)
+        flat(name(7, "旧章"), body)
+        val source = repo.scanBook(book.bookUrl).texts.single()
+        val preview = repo.preview(book.bookUrl, source)
+        val target = repo.targets(book.bookUrl, source).single()
+        val stamp = File(file.path + ".user-edit-v1")
+        for (edited in listOf(false, true)) {
+            if (edited) stamp.writeText("existing")
+            val comparison = repo.compare(book.bookUrl, source, preview.digest, target)
+            assertEquals(RecoveryDifference.Identical, comparison.difference)
+            repo.restoreChapter(book.bookUrl, source, preview.digest, target, comparison.version)
+            assertEquals(edited, stamp.exists())
+            if (edited) assertEquals("existing", stamp.readText())
+        }
+    }
+
     @Test fun beforeThemeBackupCanBeFoundAndRestoredAsUserContent() = fixture { repo, _, _, _ ->
         val body = "升级前手改正文"
         write(File(folder, "before-theme-cache/${current.getFileName()}"), body)

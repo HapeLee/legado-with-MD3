@@ -121,6 +121,37 @@ class ContentProcessorSemanticIntegrationTest {
         stopKoin()
     }
 
+    @Test fun readerDisplaysParsedBodyWhenThemeStampCannotBeWritten() = runBlocking {
+        val source = BookSource(bookSourceUrl = book.origin, ruleContent = ContentRule(
+            themeAware = true, content = "@js:'Readable body'",
+        ))
+        val next = chapter.copy(index = 1, url = book.bookUrl, title = "next")
+        book.tocHtml = "<p>fixture</p>"
+        fixture.database.bookChapterDao.insert(next)
+        val stamp = File(BookHelp.getChapterContentFile(book, next).path + ".theme-fp")
+        assertTrue(stamp.mkdirs())
+        val blocker = File(stamp, "occupied").apply { writeText("fixture") }
+        val previousSource = ReadBook.bookSource
+        val previousMode = ReadSessionState.isDarkThemeOverride
+        try {
+            ReadSessionState.isDarkThemeOverride = false
+            ReadBook.bookSource = source
+            ReadBook.invalidateChapterThemeIfChanged()
+            ReadBook.loadContentAwait(next.index, upContent = false)
+            val text = checkNotNull(ReadBook.readerChapterInputWindow.next).source.semanticContent
+            assertTrue(text, text.contains("Readable body"))
+            assertFalse(BookHelp.hasContent(book, next, ChapterCacheTheme.current(source)!!.fingerprint))
+            assertTrue(next.index in ReadBook.downloadFailChapters.keys)
+        } finally {
+            CacheBook.cacheBookMap.remove(book.bookUrl)?.stop()
+            ReadBook.bookSource = previousSource
+            ReadBook.invalidateChapterThemeIfChanged()
+            ReadSessionState.isDarkThemeOverride = previousMode
+            blocker.delete()
+            BookHelp.delContent(book, next)
+        }
+    }
+
     @Test fun readerPublishesTransientContentAndRejectsPreparedInputAfterThemeSwitch() = runBlocking {
         val source = BookSource(bookSourceUrl = book.origin, ruleContent = ContentRule(
             themeAware = true, content = """@js:throw new Error("offline-fixture")""",

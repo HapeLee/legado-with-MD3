@@ -29,7 +29,11 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
 
-internal data class ChapterContentResult(val content: String, val themeFingerprint: String?) {
+internal data class ChapterContentResult(
+    val content: String,
+    val themeFingerprint: String?,
+    val cacheWriteError: Exception? = null,
+) {
     fun requireCurrentTheme(source: BookSource?) {
         if (themeFingerprint != ChapterCacheTheme.current(source)?.fingerprint) {
             throw NoStackTraceException("阅读配色已变化，请重新加载章节")
@@ -429,18 +433,15 @@ object WebBook {
     ): ChapterContentResult = trackContentRequest(book.bookUrl) {
         // Even needSave=false may update a chapter title in BookContent.
         var theme = ChapterCacheTheme.current(bookSource)
-            ?: return@trackContentRequest ChapterContentResult(
-                fetchContent(bookSource, book, bookChapter, nextChapterUrl, needSave), null,
-            )
+            ?: return@trackContentRequest fetchContent(bookSource, book, bookChapter, nextChapterUrl, needSave)
         // Allow two retries when a preset changes during a fetch. The reader checks
         // the actual fingerprint again before publishing even the last attempt.
         var attempts = 0
         var result: ChapterContentResult
         do {
-            val content = withContext(theme) {
+            result = withContext(theme) {
                 fetchContent(bookSource, book, bookChapter, nextChapterUrl, needSave)
             }
-            result = ChapterContentResult(content, theme.fingerprint)
             attempts++
             theme = ChapterCacheTheme.current(bookSource) ?: break
         } while (attempts < 3 && theme.fingerprint != result.themeFingerprint)
@@ -464,14 +465,15 @@ object WebBook {
         bookChapter: BookChapter,
         nextChapterUrl: String? = null,
         needSave: Boolean = true
-    ): String {
+    ): ChapterContentResult {
+        val fingerprint = coroutineContext[ChapterCacheTheme]?.fingerprint
         if (bookSource.getContentRule().content.isNullOrEmpty()) {
             Debug.log(bookSource.bookSourceUrl, "⇒正文规则为空,使用章节链接:${bookChapter.url}")
-            return bookChapter.url
+            return ChapterContentResult(bookChapter.url, fingerprint)
         }
         if (bookChapter.isVolume && bookChapter.url.startsWith(bookChapter.title)) {
             Debug.log(bookSource.bookSourceUrl, "⇒一级目录正文不解析规则")
-            return bookChapter.tag ?: ""
+            return ChapterContentResult(bookChapter.tag.orEmpty(), fingerprint)
         }
         return if (bookChapter.url == book.bookUrl && !book.tocHtml.isNullOrEmpty()) {
             BookContent.analyzeContent(
