@@ -427,9 +427,7 @@ class MangaReaderViewModel(
             failureMessageRes = R.string.manga_reader_save_failed,
         ) {
             val book = requireNotNull(readerSession.state.value.book)
-            check(actionRepository.saveImage(url, book.bookUrl, book.sourceOrigin)) {
-                ""
-            }
+            actionRepository.saveImage(url, book.bookUrl, book.sourceOrigin)
         }
     }
 
@@ -1159,9 +1157,11 @@ class MangaReaderViewModel(
         ) {
             val book = requireNotNull(readerSession.state.value.book)
             when (action) {
-                MangaPageAction.SAVE, MangaPageAction.SAVE_SPREAD -> check(
-                    actionRepository.saveImages(sources, book.bookUrl, book.sourceOrigin)
-                ) { "" }
+                MangaPageAction.SAVE, MangaPageAction.SAVE_SPREAD -> actionRepository.saveImages(
+                    sources,
+                    book.bookUrl,
+                    book.sourceOrigin,
+                )
 
                 MangaPageAction.SHARE, MangaPageAction.SHARE_SPREAD -> _effects.tryEmit(
                     MangaReaderEffect.ShareImage(

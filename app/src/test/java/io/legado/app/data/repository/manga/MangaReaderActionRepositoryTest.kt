@@ -69,6 +69,13 @@ class MangaReaderActionRepositoryTest {
         database.close()
     }
 
+    /**
+     * 命中章节缓存时不应再走解码前的网络请求。
+     *
+     * 注意：真实下载发生在 `BookHelp → AnalyzeUrl`，不经过下面这个 Coil 拦截器，因此
+     * "没有重新下载"由 `invalid.example`（RFC 2606 保留域名，永远不可解析）下载必然失败来
+     * 兜底证明；拦截器只负责守住"不要把 URL 重新交给 Coil 联网"。
+     */
     @Test
     fun `prepareImageFile reuses cached chapter image without network request`(): Unit = runBlocking {
         val imageUrl = "https://invalid.example/page-1.png"

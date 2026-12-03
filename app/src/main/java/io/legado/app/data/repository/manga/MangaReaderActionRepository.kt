@@ -41,7 +41,14 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 
+/**
+ * 一次长按动作的图片来源。
+ *
+ * [chapterSubject] 与 [CoverExtras.MangaChapterSubject] 同义（`BookChapter.getFileName()` 去后缀），
+ * 决定在线原图落在 `book_cache/<书>/<主体>/images`；为空时回退到 `BookHelp.getImage(book, src)`。
+ */
 data class MangaImageSource(
     val url: String,
     val chapterSubject: String? = null,
@@ -149,13 +156,15 @@ class MangaReaderActionRepository(
         sourceOrigin: String?,
         folderName: String = "Legado",
         chapterSubject: String? = null,
-    ): Boolean = saveImages(
-        pages = listOf(MangaImageSource(url, chapterSubject)),
-        bookUrl = bookUrl,
-        sourceOrigin = sourceOrigin,
-        folderName = folderName,
-        quality = 100,
-    )
+    ) {
+        saveImages(
+            pages = listOf(MangaImageSource(url, chapterSubject)),
+            bookUrl = bookUrl,
+            sourceOrigin = sourceOrigin,
+            folderName = folderName,
+            quality = 100,
+        )
+    }
 
     suspend fun prepareImageFile(
         pages: List<MangaImageSource>,
@@ -177,12 +186,11 @@ class MangaReaderActionRepository(
         sourceOrigin: String?,
         folderName: String = "Legado",
         quality: Int = 95,
-    ): Boolean {
+    ) {
         val bytes = renderJpegBytes(pages, bookUrl, sourceOrigin, quality = quality)
         withContext(Dispatchers.IO) {
             ImageSaveUtils.saveImageToGalleryOrThrow(application, bytes, folderName = folderName)
         }
-        return true
     }
 
     suspend fun setBookCover(
@@ -191,37 +199,37 @@ class MangaReaderActionRepository(
         chapterSubject: String? = null,
     ) {
         val book = withContext(Dispatchers.IO) { database.bookDao.getBook(bookUrl) } ?: return
-        val sourceFile = prepareImageFile(
+        val bytes = renderJpegBytes(
             pages = listOf(MangaImageSource(imageUrl, chapterSubject)),
             bookUrl = book.bookUrl,
             sourceOrigin = book.origin,
+            quality = 95,
         )
         withContext(Dispatchers.IO) {
             val coverFile = File(LocalBook.getCoverPath(book)).apply { parentFile?.mkdirs() }
-            sourceFile.copyTo(coverFile, overwrite = true)
+            FileOutputStream(coverFile).use { it.write(bytes) }
             book.customCoverUrl = coverFile.toURI().toString()
             database.bookDao.update(book)
         }
     }
 
+    /** 合图与压缩都是 CPU 密集操作，整段在 Default 上执行，避免双页合成落在主线程。 */
     private suspend fun renderJpegBytes(
         pages: List<MangaImageSource>,
         bookUrl: String,
         sourceOrigin: String?,
         quality: Int,
-    ): ByteArray {
+    ): ByteArray = withContext(Dispatchers.Default) {
         require(pages.isNotEmpty())
         val bitmaps = pages.map { loadBitmap(it.url, bookUrl, sourceOrigin, it.chapterSubject) }
         val combined = if (bitmaps.size == 1) null else combineHorizontally(bitmaps)
         val outputBitmap = combined ?: bitmaps.single()
-        return try {
-            withContext(Dispatchers.IO) {
-                ByteArrayOutputStream().use { output ->
-                    check(outputBitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)) {
-                        "Failed to encode image"
-                    }
-                    output.toByteArray()
+        try {
+            ByteArrayOutputStream().use { output ->
+                if (!outputBitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)) {
+                    throw IOException(application.getString(R.string.manga_reader_action_failed))
                 }
+                output.toByteArray()
             }
         } finally {
             combined?.recycle()
