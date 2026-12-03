@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.legado.app.R
 import io.legado.app.data.model.MangaFooterConfig
+import io.legado.app.data.repository.manga.MangaImageSource
 import io.legado.app.data.repository.manga.MangaReaderActionPaymentResult
 import io.legado.app.data.repository.manga.MangaReaderActionRepository
 import io.legado.app.domain.gateway.MangaReaderSessionFactory
@@ -426,9 +427,7 @@ class MangaReaderViewModel(
             failureMessageRes = R.string.manga_reader_save_failed,
         ) {
             val book = requireNotNull(readerSession.state.value.book)
-            check(actionRepository.saveImage(url, book.bookUrl, book.sourceOrigin)) {
-                ""
-            }
+            actionRepository.saveImage(url, book.bookUrl, book.sourceOrigin)
         }
     }
 
@@ -1139,10 +1138,11 @@ class MangaReaderViewModel(
         val companion = sheet.companionPageKey?.let(::pageForKey)
         val pages = if (sheet.companionBeforePage) listOfNotNull(companion, selected)
         else listOfNotNull(selected, companion)
-        val urls = when (action) {
-            MangaPageAction.SAVE_SPREAD, MangaPageAction.SHARE_SPREAD, MangaPageAction.COPY_SPREAD -> pages.map { it.imageUrl }
-            else -> listOf(selected.imageUrl)
+        val targetPages = when (action) {
+            MangaPageAction.SAVE_SPREAD, MangaPageAction.SHARE_SPREAD, MangaPageAction.COPY_SPREAD -> pages
+            else -> listOf(selected)
         }
+        val sources = targetPages.map { MangaImageSource(it.imageUrl, it.chapterSubject) }
         _uiState.update { it.copy(activeSheet = null) }
         launchAction(
             successMessageRes = when (action) {
@@ -1150,18 +1150,23 @@ class MangaReaderViewModel(
                 MangaPageAction.SET_COVER -> R.string.manga_reader_cover_set
                 else -> null
             },
-            failureMessageRes = R.string.manga_reader_action_failed,
+            failureMessageRes = when (action) {
+                MangaPageAction.SAVE, MangaPageAction.SAVE_SPREAD -> R.string.manga_reader_save_failed
+                else -> R.string.manga_reader_action_failed
+            },
         ) {
             val book = requireNotNull(readerSession.state.value.book)
             when (action) {
-                MangaPageAction.SAVE, MangaPageAction.SAVE_SPREAD -> check(
-                    actionRepository.saveImages(urls, book.bookUrl, book.sourceOrigin)
+                MangaPageAction.SAVE, MangaPageAction.SAVE_SPREAD -> actionRepository.saveImages(
+                    sources,
+                    book.bookUrl,
+                    book.sourceOrigin,
                 )
 
                 MangaPageAction.SHARE, MangaPageAction.SHARE_SPREAD -> _effects.tryEmit(
                     MangaReaderEffect.ShareImage(
                         actionRepository.prepareImageFile(
-                            urls,
+                            sources,
                             book.bookUrl,
                             book.sourceOrigin
                         ).path
@@ -1171,7 +1176,7 @@ class MangaReaderViewModel(
                 MangaPageAction.COPY, MangaPageAction.COPY_SPREAD -> _effects.tryEmit(
                     MangaReaderEffect.CopyImage(
                         actionRepository.prepareImageFile(
-                            urls,
+                            sources,
                             book.bookUrl,
                             book.sourceOrigin
                         ).path
@@ -1180,7 +1185,8 @@ class MangaReaderViewModel(
 
                 MangaPageAction.SET_COVER -> actionRepository.setBookCover(
                     book.bookUrl,
-                    selected.imageUrl
+                    selected.imageUrl,
+                    selected.chapterSubject,
                 )
             }
         }

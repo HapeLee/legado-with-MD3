@@ -79,7 +79,7 @@ object ReadStyleResolver {
         return currentBackground(config, currentMode(isNightTheme))
     }
 
-    private fun currentBackground(
+    internal fun currentBackground(
         config: ReadBookConfig.Config,
         mode: ReadStyleMode
     ): ReadBackground {

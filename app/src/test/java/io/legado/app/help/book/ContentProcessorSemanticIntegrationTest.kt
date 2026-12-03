@@ -1,6 +1,7 @@
 package io.legado.app.help.book
 
 import android.app.Application
+import android.os.Looper
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookMarking
 import io.legado.app.domain.model.TextProcessAnchor
@@ -28,6 +29,14 @@ import io.legado.app.feature.reader.core.source.ReaderChapterSourceParser
 import io.legado.app.feature.reader.platform.AndroidReaderHtmlSemanticTextResolver
 import io.legado.app.help.config.AppConfigStore
 import io.legado.app.help.config.ReadBookConfig
+import io.legado.app.data.entities.BookSource
+import io.legado.app.data.entities.rule.ContentRule
+import io.legado.app.model.CacheBook
+import io.legado.app.model.cache.CacheDownloadRepository
+import io.legado.app.model.ReadSessionState
+import io.legado.app.model.translation.TranslationChapterKey
+import io.legado.app.model.translation.TranslationChapterState
+import io.legado.app.model.translation.TranslationChapterStatus
 import io.legado.app.model.ReadBook
 import io.legado.app.support.InMemoryAppDatabaseFixture
 import io.legado.app.ui.book.read.PendingBookmarkTarget
@@ -46,6 +55,7 @@ import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import org.koin.dsl.module
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import splitties.init.injectAsAppCtx
@@ -101,6 +111,12 @@ class ContentProcessorSemanticIntegrationTest {
         db.bookChapterDao.insert(chapter)
         previousBook = ReadBook.book
         bookField.set(null, book)
+        // 同一类的用例共享 ReadBook 单例：章节下标、正文窗口和下载状态必须每个用例重置，
+        // 否则用例执行顺序一变（例如新增用例落在中间）就会读到上一条的章节与缓存状态。
+        // 不能用 resetData：它会提前创建 ContentProcessor 并缓存空的替换规则，
+        // 导致本类后插入 replaceRuleDao 的用例读不到规则。
+        ReadBook.upData(book)
+        ReadBook.clearTextChapter()
     }
 
     @After fun teardown() {
@@ -109,6 +125,126 @@ class ContentProcessorSemanticIntegrationTest {
         bookField.set(null, previousBook)
         fixture.close()
         stopKoin()
+    }
+
+    @Test fun readerDisplaysParsedBodyWhenThemeStampCannotBeWritten() = runBlocking {
+        val source = BookSource(bookSourceUrl = book.origin, ruleContent = ContentRule(
+            themeAware = true, content = "@js:'Readable body'",
+        ))
+        val next = chapter.copy(index = 1, url = book.bookUrl, title = "next")
+        book.tocHtml = "<p>fixture</p>"
+        fixture.database.bookChapterDao.insert(next)
+        val stamp = File(BookHelp.getChapterContentFile(book, next).path + ".theme-fp")
+        assertTrue(stamp.mkdirs())
+        val blocker = File(stamp, "occupied").apply { writeText("fixture") }
+        val previousSource = ReadBook.bookSource
+        val previousMode = ReadSessionState.isDarkThemeOverride
+        try {
+            ReadSessionState.isDarkThemeOverride = false
+            ReadBook.bookSource = source
+            ReadBook.invalidateChapterThemeIfChanged()
+            ReadBook.loadContentAwait(next.index, upContent = false)
+            val text = checkNotNull(ReadBook.readerChapterInputWindow.next).source.semanticContent
+            assertTrue(text, text.contains("Readable body"))
+            assertFalse(BookHelp.hasContent(book, next, ChapterCacheTheme.current(source)!!.fingerprint))
+            assertTrue(next.index in ReadBook.downloadFailChapters.keys)
+        } finally {
+            CacheBook.cacheBookMap.remove(book.bookUrl)?.stop()
+            ReadBook.bookSource = previousSource
+            ReadBook.invalidateChapterThemeIfChanged()
+            ReadSessionState.isDarkThemeOverride = previousMode
+            blocker.delete()
+            BookHelp.delContent(book, next)
+        }
+    }
+
+    @Test fun readerPublishesTransientContentAndRejectsPreparedInputAfterThemeSwitch() = runBlocking {
+        val source = BookSource(bookSourceUrl = book.origin, ruleContent = ContentRule(
+            themeAware = true, content = """@js:throw new Error("offline-fixture")""",
+        ))
+        val next = chapter.copy(index = 1, url = book.bookUrl, title = "next")
+        book.tocHtml = "<p>fixture</p>"
+        fixture.database.bookChapterDao.insert(next)
+        val previousSource = ReadBook.bookSource
+        try {
+            ReadBook.bookSource = source
+            ReadSessionState.isDarkThemeOverride = false
+            ReadBook.invalidateChapterThemeIfChanged()
+            val day = ReadBook.chapterThemeLoadGeneration
+            // 下载失败没有正文文件；实时译文则须优先于磁盘原文。
+            ReadBook.loadContentAwait(next.index, upContent = false)
+            val failure = checkNotNull(ReadBook.readerChapterInputWindow.next).source.semanticContent
+            assertTrue(failure, failure.contains("offline-fixture"))
+            assertEquals(1, ReadBook.downloadFailChapters[next.index])
+            BookHelp.saveContent(book, next, "书源原文", ChapterCacheTheme.current(source))
+            val progress = MutableStateFlow(TranslationChapterState(
+                key = TranslationChapterKey(book.bookUrl, next.index),
+                status = TranslationChapterStatus.Translating,
+                mixedContent = "翻译中间结果",
+            ))
+            ReadBook.startTranslationObserver(progress, book, next, day)
+            withTimeout(5_000) {
+                while (ReadBook.readerChapterInputWindow.next?.source?.semanticContent?.contains("翻译中间结果") != true) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    delay(10)
+                }
+            }
+            val translated = checkNotNull(ReadBook.readerChapterInputWindow.next)
+
+            ReadSessionState.isDarkThemeOverride = true
+            assertTrue(ReadBook.invalidateChapterThemeIfChanged())
+            assertFalse(ReadBook.publishReaderChapterInput(translated, day))
+            assertNull(ReadBook.readerChapterInputWindow.next)
+        } finally {
+            CacheBook.cacheBookMap.remove(book.bookUrl)?.stop()
+            ReadBook.bookSource = previousSource
+            ReadBook.invalidateChapterThemeIfChanged()
+            ReadSessionState.isDarkThemeOverride = null
+            BookHelp.delContent(book, next)
+        }
+    }
+
+    @Test fun lateDownloadUsesTheNewPresetBeforeReaderGenerationChanges() = runBlocking {
+        val source = BookSource(bookSourceUrl = book.origin, ruleContent = ContentRule(
+            themeAware = true, content = "@js:'day response'",
+        ))
+        val next = chapter.copy(index = 1, url = book.bookUrl)
+        book.tocHtml = "<p>fixture</p>"
+        fixture.database.bookChapterDao.insert(next)
+        val previousSource = ReadBook.bookSource
+        try {
+            ReadBook.bookSource = source
+            ReadSessionState.isDarkThemeOverride = false
+            ReadBook.invalidateChapterThemeIfChanged()
+            val generation = ReadBook.chapterThemeLoadGeneration
+            val day = CacheDownloadRepository().downloadContentAwait(source, book, next)
+            assertEquals(ChapterCacheTheme.current(source)!!.fingerprint, day.themeFingerprint)
+            ReadSessionState.isDarkThemeOverride = true
+            source.getContentRule().content = "@js:'night response'"
+            suspend fun deliverDayAndAwait(expected: String) {
+                ReadBook.contentLoadFinish(
+                    book, next, day.content, upContent = false, resetPageOffset = false,
+                    themeLoadGeneration = generation, themeFingerprint = day.themeFingerprint,
+                )
+                withTimeout(10_000) {
+                    while (ReadBook.readerChapterInputWindow.next?.source?.semanticContent?.contains(expected) != true) {
+                        assertFalse(ReadBook.readerChapterInputWindow.next?.source?.semanticContent?.contains("day response") == true)
+                        shadowOf(Looper.getMainLooper()).idle()
+                        delay(10)
+                    }
+                }
+            }
+            deliverDayAndAwait("night response")
+            BookHelp.saveContent(book, next, "night cached", ChapterCacheTheme.current(source))
+            deliverDayAndAwait("night cached")
+            assertEquals(generation, ReadBook.chapterThemeLoadGeneration)
+        } finally {
+            CacheBook.cacheBookMap.remove(book.bookUrl)?.stop()
+            ReadBook.bookSource = previousSource
+            ReadBook.invalidateChapterThemeIfChanged()
+            ReadSessionState.isDarkThemeOverride = null
+            BookHelp.delContent(book, next)
+        }
     }
 
     private fun source(content: BookContent) = ReaderChapterSourceParser.parse(0, "", content.textList, false,

@@ -1,5 +1,6 @@
 package io.legado.app.help.book
 
+import io.legado.app.utils.FileUtils
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.Closeable
@@ -20,6 +21,7 @@ internal class BookImageFileStore(
     companion object {
         const val ONLINE_MARKER_DIRECTORY = ".online"
         const val DOWNLOAD_INDEX_DIRECTORY = ".downloads"
+        const val THEME_DIRECTORY = ".themes"
     }
     private class Entry {
         val mutex = Mutex()
@@ -53,6 +55,20 @@ internal class BookImageFileStore(
     private fun onlineMarker(file: File) = File(File(file.parentFile, ONLINE_MARKER_DIRECTORY), file.name)
 
     fun isOnline(file: File): Boolean = onlineMarker(file).isFile
+
+    private fun themeStamp(file: File) = File(File(file.parentFile, THEME_DIRECTORY), file.name)
+
+    fun themeFingerprint(file: File): String? = try {
+        themeStamp(file).readText()
+    } catch (_: IOException) {
+        null
+    }
+
+    fun deleteImage(file: File): Boolean {
+        if (file.exists() && !file.delete()) return false
+        themeStamp(file).delete()
+        return true
+    }
 
     private fun downloadIndex(file: File) = File(File(file.parentFile, DOWNLOAD_INDEX_DIRECTORY), file.name)
 
@@ -134,7 +150,7 @@ internal class BookImageFileStore(
             if (deleteIfIdle(file) {
                     // 下载可能已在枚举之后升级保留用途，必须在删除前复核。
                     if (!marker.isFile || isExplicitDownload(file)) false
-                    else if (!file.exists() || file.delete()) {
+                    else if (deleteImage(file)) {
                         marker.delete()
                         true
                     } else false
@@ -181,14 +197,14 @@ internal class BookImageFileStore(
     }
 
     /** 输入流由调用方关闭；失败保留原来的有效文件，不降级为直接复制到目标。 */
-    fun write(file: File, input: InputStream, ensureActive: () -> Unit = {}) {
+    fun write(file: File, input: InputStream, themeFingerprint: String? = null, ensureActive: () -> Unit = {}) {
         // 同步 writeImage 也经过此入口，不能只保护 suspend saveImage 的写入。
         val key = file.absolutePath
         val entry = synchronized(entries) {
             entries.getOrPut(key, ::Entry).also { it.users++ }
         }
         try {
-            writeToTemporaryFile(file, input, ensureActive)
+            writeToTemporaryFile(file, input, themeFingerprint, entry, ensureActive)
         } finally {
             synchronized(entries) {
                 if (--entry.users == 0) entries.remove(key)
@@ -196,7 +212,9 @@ internal class BookImageFileStore(
         }
     }
 
-    private fun writeToTemporaryFile(file: File, input: InputStream, ensureActive: () -> Unit) {
+    private fun writeToTemporaryFile(
+        file: File, input: InputStream, themeFingerprint: String?, entry: Entry, ensureActive: () -> Unit,
+    ) {
         val parent = file.absoluteFile.parentFile ?: throw IOException("图片目录不存在")
         if (!parent.isDirectory && !parent.mkdirs()) throw IOException("无法创建图片目录: $parent")
         val temp = File.createTempFile("${file.name}.", ".tmp", parent)
@@ -215,7 +233,12 @@ internal class BookImageFileStore(
             if (!isValid(temp)) throw IOException("图片数据无效")
             ensureActive()
             // 同目录原子替换：外部存储若不支持则报错，不暴露复制中的半文件。
-            Files.move(temp.toPath(), file.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+            synchronized(entry) {
+                val stamp = themeStamp(file)
+                Files.deleteIfExists(stamp.toPath())
+                Files.move(temp.toPath(), file.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+                if (themeFingerprint != null) FileUtils.writeTextAtomic(stamp.path, themeFingerprint)
+            }
         } finally {
             temp.delete()
         }
