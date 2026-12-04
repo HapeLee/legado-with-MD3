@@ -10,13 +10,14 @@ class SpeechVoiceRouterTest {
     fun `empty playback queue uses selected cloud engine and speaker`() {
         val routed = SpeechVoiceRouter.route(
             cue = null,
-            supportedEngineTypes = setOf(ReadAloudVoice.ENGINE_HTTP, ReadAloudVoice.ENGINE_CLOUD),
+            supportedEngineTypes = setOf(ReadAloudVoice.ENGINE_HTTP, ReadAloudVoice.ENGINE_SYSTEM, ReadAloudVoice.ENGINE_CLOUD),
             defaultRoute = SpeechEngineRoute(ReadAloudVoice.ENGINE_CLOUD, "mimo-engine", "冰糖"),
         )
 
         assertEquals(ReadAloudVoice.ENGINE_CLOUD, routed.voice?.engineType)
         assertEquals("mimo-engine", routed.voice?.engineId)
         assertEquals("冰糖", routed.voice?.speakerId)
+        assertTrue(routed.usedFallback)
     }
 
     @Test

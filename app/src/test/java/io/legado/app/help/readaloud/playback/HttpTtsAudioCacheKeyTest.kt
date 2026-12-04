@@ -2,6 +2,8 @@ package io.legado.app.help.readaloud.playback
 
 import io.legado.app.data.entities.HttpTTS
 import io.legado.app.domain.model.readaloud.ReadAloudVoice
+import io.legado.app.domain.model.readaloud.SpeechEngineRoute
+import io.legado.app.domain.model.readaloud.SpeechVoiceRouter
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -23,5 +25,20 @@ class HttpTtsAudioCacheKeyTest {
         val defaultVoice = voice.copy(speakerId = "")
         assertEquals(source.url, httpTtsAudioCacheSourceKey(source, defaultVoice, ""))
         assertNotEquals(source.url, httpTtsAudioCacheSourceKey(source.copy(speed = 10), defaultVoice, ""))
+    }
+
+    @Test fun `empty queue preserves legacy default cache keys`() {
+        val current = SpeechVoiceRouter.route(null, setOf(ReadAloudVoice.ENGINE_HTTP),
+            SpeechEngineRoute(ReadAloudVoice.ENGINE_HTTP, "1")).voice!!
+        val previous = current.copy(id = "runtime-http:1")
+        val catalog = """[{"emotionName":"开心","emotionTag":"happy"}]"""
+        for (testSource in listOf(source, source.copy(speed = 10))) {
+            for (testCatalog in listOf("[]", catalog)) {
+                assertEquals(
+                    httpTtsAudioCacheSourceKey(testSource, previous.copy(emotionCatalogJson = testCatalog), ""),
+                    httpTtsAudioCacheSourceKey(testSource, current.copy(emotionCatalogJson = testCatalog), ""),
+                )
+            }
+        }
     }
 }

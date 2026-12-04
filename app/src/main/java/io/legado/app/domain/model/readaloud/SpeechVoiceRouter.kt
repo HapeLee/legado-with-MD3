@@ -11,7 +11,7 @@ data class RoutedSpeechVoice(
     val usedFallback: Boolean,
 )
 
-/** Selects a voice that a concrete playback backend can execute. */
+/** Selects an executable cue voice; a null cue uses the default route without filtering it. */
 object SpeechVoiceRouter {
 
     fun route(
@@ -39,7 +39,11 @@ object SpeechVoiceRouter {
         }
         return RoutedSpeechVoice(
             voice = ReadAloudVoice(
-                id = "runtime-default:${defaultRoute.engineType}:${defaultRoute.engineId}:${defaultRoute.speakerId}",
+                id = if (cue == null && defaultRoute.engineType == ReadAloudVoice.ENGINE_HTTP) {
+                    "runtime-http:${defaultRoute.engineId}"
+                } else {
+                    "runtime-default:${defaultRoute.engineType}:${defaultRoute.engineId}:${defaultRoute.speakerId}"
+                },
                 engineType = defaultRoute.engineType,
                 engineId = defaultRoute.engineId,
                 speakerId = defaultRoute.speakerId,

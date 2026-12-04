@@ -1624,17 +1624,14 @@ class HttpReadAloudService : BaseReadAloudService(),
 
     private fun hasFileSynthesisCue(): Boolean {
         val default = ReadAloud.httpTTS ?: return false
+        if (playbackQueue.isEmpty) {
+            return needsFileSynthesis(listOf(voiceForCue(playbackQueue, 0, default).engineType))
+        }
         // play() 在主线程决定播放模式，只读取一次引擎 ID，避免每个 cue 都查整行源。
         val engineIds = appDb.httpTTSDao.getIds().mapTo(mutableSetOf()) { it.toString() }
-        if (playbackQueue.isEmpty) {
-            return coordinatorDefaultRoute(default, engineIds).engineType != ReadAloudVoice.ENGINE_HTTP
-        }
-        return playbackQueue.cues.indices.any { index ->
-            voiceForCue(playbackQueue, index, default, engineIds).engineType in setOf(
-                ReadAloudVoice.ENGINE_SYSTEM,
-                ReadAloudVoice.ENGINE_CLOUD,
-            )
-        }
+        return needsFileSynthesis(playbackQueue.cues.indices.map { index ->
+            voiceForCue(playbackQueue, index, default, engineIds).engineType
+        })
     }
 
     /**
@@ -2231,3 +2228,7 @@ private const val AUDIO_DOWNLOAD_SENTENCE_TIMEOUT_MS = 120_000L
  * 回退到 [HttpReadAloudService.play] 完整重播，不能让朗读停死在这里。
  */
 private const val SPEAK_FILE_WAIT_MILLIS = 60_000L
+
+internal fun needsFileSynthesis(engineTypes: Iterable<String>): Boolean = engineTypes.any {
+    it == ReadAloudVoice.ENGINE_SYSTEM || it == ReadAloudVoice.ENGINE_CLOUD
+}
