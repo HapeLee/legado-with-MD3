@@ -116,7 +116,8 @@ class ReadRecordRepositoryTest {
         val builder = HtmlTemplatePayloadBuilder(dashboard, repository, bookmarks)
         val payload = JsonParser.parseString(builder.build()).asJsonObject
 
-        assertEquals(listOf(1L), bookmarks.getForHomepageTemplate().map { it.time })
+        assertEquals(1L, bookmarks.getLatestForHomepageTemplate()?.time)
+        assertEquals(1, bookmarks.countForHomepageTemplate())
         assertEquals("Visible", payload.getAsJsonObject("note").get("content").asString)
         assertEquals(1, payload.getAsJsonObject("statistics").get("noteCount").asInt)
     }

@@ -201,13 +201,9 @@ fun <T> HomepageModuleManageSheet(
             }
 
             selectingSetUrl == null && !showSourceBrowser && browsingSourceUrl == null -> SheetAction(
-                onClick = {
-                    val set = state.sets.firstOrNull { it.isSelected }
-                        ?: state.sets.firstOrNull()
-                    htmlAddDialog = HtmlAddDialogData(
-                        set?.sourceUrl?.let { HomepageViewModel.customSetIdFromUrl(it) }
-                    )
-                },
+                // 这里没有「当前分组」上下文：交给 addHtmlModule(null) 复用/创建
+                // 「自定义 HTML」本地分组，而不是猜一个已有分组塞进去。
+                onClick = { htmlAddDialog = HtmlAddDialogData(null) },
                 icon = Icons.Default.Add,
                 contentDescription = stringResource(R.string.homepage_add_custom_html),
             )
@@ -363,13 +359,8 @@ fun <T> HomepageModuleManageSheet(
                         onDeleteSet = { deleteSetConfirmId = it },
                         onCreateSet = { showCreateSetDialog = true },
                         onBrowseSources = { showSourceBrowser = true },
-                        onAddHtmlModule = {
-                            val set = state.sets.firstOrNull { it.isSelected }
-                                ?: state.sets.firstOrNull()
-                            htmlAddDialog = HtmlAddDialogData(
-                                set?.sourceUrl?.let { HomepageViewModel.customSetIdFromUrl(it) }
-                            )
-                        },
+                        // 分组列表页没有具体目标分组，同样交给本地「自定义 HTML」分组。
+                        onAddHtmlModule = { htmlAddDialog = HtmlAddDialogData(null) },
                     )
                 }
             }

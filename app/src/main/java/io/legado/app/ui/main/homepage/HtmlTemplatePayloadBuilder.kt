@@ -3,6 +3,7 @@ package io.legado.app.ui.main.homepage
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
+import com.google.gson.JsonNull
 import com.google.gson.JsonParser
 import io.legado.app.data.repository.BookmarkRepository
 import io.legado.app.data.repository.ReadRecordRepository
@@ -57,7 +58,8 @@ class HtmlTemplatePayloadBuilder(
             .filter { !it.isPrivate && !it.bookUrl.isNullOrBlank() }
         val totalReadMillis = readRecordRepository.getTotalReadTime().first()
         val details = readRecordRepository.getAllRecordDetails().first()
-        val bookmarks = bookmarkRepository.getForHomepageTemplate()
+        val latestBookmark = bookmarkRepository.getLatestForHomepageTemplate()
+        val noteCount = bookmarkRepository.countForHomepageTemplate()
         val dailyGoal = homeDashboardGateway.observeDailyGoal(DEFAULT_DAILY_READING_GOAL_MINUTES)
             .first().coerceIn(1, MAX_DAILY_READING_GOAL_MINUTES)
         val now = LocalDateTime.now()
@@ -76,10 +78,10 @@ class HtmlTemplatePayloadBuilder(
                 "title" to book.name,
                 "name" to book.name,
                 "author" to book.author,
-                "cover" to cover,
-                "image" to cover,
+                "cover" to (cover ?: JsonNull.INSTANCE),
+                "image" to (cover ?: JsonNull.INSTANCE),
                 "type" to "txt",
-                "rating" to null,
+                "rating" to JsonNull.INSTANCE,
                 "characters" to "",
                 "description" to (book.chapterTitle?.let { "读到：$it" } ?: "最近阅读"),
                 "tags" to listOf(mapOf("name" to if (finished) "已读完" else "在读")),
@@ -124,10 +126,10 @@ class HtmlTemplatePayloadBuilder(
         val finishedCount = items.count {
             (it["readStatus"] as? String) == "finished"
         }
-        val goalBooks = 20
+        // 「年度目标本数」目前没有对应的用户设置，这里给的是占位默认值。
+        val goalBooks = DEFAULT_GOAL_BOOKS
 
-        // 真实笔记：取最近一条书签
-        val latestBookmark = bookmarks.maxByOrNull { it.time }
+        // 真实笔记：取最近一条公开书籍的书签
         val noteDescription = latestBookmark?.content
             ?.takeIf { it.isNotBlank() }
             ?: latestBookmark?.bookText?.takeIf { it.isNotBlank() }
@@ -156,7 +158,8 @@ class HtmlTemplatePayloadBuilder(
             "text" to noteText,
             "createdAt" to generatedAt,
             "author" to "Legado",
-            "rating" to 5.0,
+            // 本地没有书评评分数据，输出 null 由模板自行兜底，而不是编一个 5 分。
+            "rating" to JsonNull.INSTANCE,
         )
 
         GSON.toJson(
@@ -166,7 +169,7 @@ class HtmlTemplatePayloadBuilder(
                 "profile" to mapOf(
                     "name" to "Legado",
                     "bio" to "让阅读留下形状",
-                    "avatar" to null,
+                    "avatar" to JsonNull.INSTANCE,
                 ),
                 "appearance" to mapOf(
                     "colorTheme" to mapOf(
@@ -178,8 +181,8 @@ class HtmlTemplatePayloadBuilder(
                     "textColor" to PAPER_TEXT,
                     "mutedColor" to PAPER_ACCENT,
                     "accent" to PAPER_ACCENT,
-                    "fontFamily" to null,
-                    "backgroundImage" to null,
+                    "fontFamily" to JsonNull.INSTANCE,
+                    "backgroundImage" to JsonNull.INSTANCE,
                     "backgroundCssSize" to "cover",
                     "backgroundMaskOpacity" to 0.72,
                     "bgColor" to PAPER_BACKGROUND,
@@ -196,7 +199,7 @@ class HtmlTemplatePayloadBuilder(
                     "theme" to "深夜书房",
                     "createAt" to generatedAt,
                     "shareText" to "最近在读，{%title%}",
-                    "cover" to items.firstNotNullOfOrNull { it["cover"] as? String },
+                    "cover" to (items.firstNotNullOfOrNull { it["cover"] as? String } ?: JsonNull.INSTANCE),
                     "items" to items,
                     "books" to items,
                 ),
@@ -208,8 +211,8 @@ class HtmlTemplatePayloadBuilder(
                 "cover" to mapOf(
                     "title" to (firstBook["title"] ?: ""),
                     "author" to (firstBook["author"] ?: ""),
-                    "cover" to firstBook["cover"],
-                    "image" to firstBook["cover"],
+                    "cover" to (firstBook["cover"] ?: JsonNull.INSTANCE),
+                    "image" to (firstBook["cover"] ?: JsonNull.INSTANCE),
                 ),
                 // ---- myReading ----
                 "myReading" to mapOf(
@@ -227,7 +230,7 @@ class HtmlTemplatePayloadBuilder(
                     "totalMinutes" to totalMinutes,
                     "totalWords" to totalWords,
                     "totalDays" to totalDays,
-                    "noteCount" to bookmarks.size,
+                    "noteCount" to noteCount,
                     "review" to "",
                     "wordsPerMinute" to wordsPerMinute,
                     "maxDayReadMinutes" to ((maxDay?.value ?: 0L) / 60_000L),
@@ -242,7 +245,7 @@ class HtmlTemplatePayloadBuilder(
                 "goal" to mapOf(
                     "todayWords" to todayWords,
                     "todayMinutes" to (todayMs / 60_000L),
-                    "goalWords" to 10000,
+                    "goalWords" to DEFAULT_GOAL_WORDS,
                     "goalMinutes" to dailyGoal,
                     "isPrivateMode" to false,
                     "goalBooks" to goalBooks,
@@ -271,11 +274,11 @@ class HtmlTemplatePayloadBuilder(
                 ),
                 "screens" to listOf(
                     mapOf("id" to "s1", "page" to "home", "label" to "首页", "detail" to "", "darkMode" to false,
-                        "image" to null, "width" to 390, "height" to 844),
+                        "image" to JsonNull.INSTANCE, "width" to 390, "height" to 844),
                     mapOf("id" to "s2", "page" to "reader", "label" to "阅读页", "detail" to "", "darkMode" to false,
-                        "image" to null, "width" to 390, "height" to 844),
+                        "image" to JsonNull.INSTANCE, "width" to 390, "height" to 844),
                     mapOf("id" to "s3", "page" to "bookshelf", "label" to "书架", "detail" to "", "darkMode" to false,
-                        "image" to null, "width" to 390, "height" to 844),
+                        "image" to JsonNull.INSTANCE, "width" to 390, "height" to 844),
                 ),
                 // ---- characterChat / characterRelation ----
                 "characterChat" to mapOf(
@@ -377,6 +380,12 @@ class HtmlTemplatePayloadBuilder(
         const val THUMBNAIL_SIZE = 256
         const val MAX_THUMBNAIL_BYTES = 12 * 1024
         const val MAX_NOTE_LENGTH = 4096
+
+        /** 每日目标字数的占位默认值；本地暂无该设置项。 */
+        const val DEFAULT_GOAL_WORDS = 10000
+
+        /** 年度目标本数的占位默认值；本地暂无该设置项。 */
+        const val DEFAULT_GOAL_BOOKS = 20
         const val PAPER_BACKGROUND = "#f4efe6"
         const val PAPER_TEXT = "#2f2a24"
         const val PAPER_ACCENT = "#a85d3d"

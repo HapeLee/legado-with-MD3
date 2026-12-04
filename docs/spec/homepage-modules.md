@@ -58,8 +58,12 @@
   `window.__REEDEN_SHARE_PAYLOAD__` 并调用 `window.ReedenShareTemplate.render(payload)`。修改 HTML 后需重新授权。
 - 注入的 payload 字段见下节；缓存封面会转成体积受限的缩略图 data URI，因此 WebView 禁用网络（`blockNetworkLoads`）也能显示真实书封。
 - WebView 启用 JavaScript 但禁用网络加载（`blockNetworkLoads`），并阻止页面跳转与本地资源访问。
-- 卡片高度默认按模板内容**自适应**（JS 在有限时间点采样内容高度并一次性上报，范围 80–2000dp；不使用持续观察器，避免高度上报与重组互相触发）；对写死 420px/375px 宽度的 Reeden 海报，宿主会把根容器宽度收敛到视口，避免横向溢出被裁；`layoutConfig.height`
-  只作为页面加载前的初始高度，加载后会按实际内容高度覆盖。
+- 卡片高度默认按模板内容**自适应**：加载后每 150ms 测量一次内容底边，前 900ms 无条件采样，之后连续 3 次不变即判定收敛，最长采样 3 秒（范围 80–2000dp）。
+  不使用持续观察器，避免高度上报与重组互相触发；`layoutConfig.height` 只作为加载前的初始高度（80–1200dp），加载后按实际内容高度覆盖。
+  `layoutConfig.autoHeight: false` 可关闭自适应，固定使用 `height`。
+- 对写死 420px/375px 宽度的 Reeden 海报，宿主会把根容器宽度收敛到视口，避免横向溢出被裁。
+- WebView 以 `loadDataWithBaseURL(null, …)` 加载，origin 是 opaque 的，模板**不能使用** `localStorage`/`indexedDB`（会抛 `SecurityError`）；状态请在内存里维护。
+- payload 与具体模块无关，首页内多个 HTML 模块共享同一份构建结果；下拉刷新时失效重建。封面缩略图只解码一次。
 - 仓库内提供可直接粘贴的示例模板：`app/src/main/assets/homepage/html_template_sample.html`。
 - 添加入口：首页右上角设置 → 首页模块管理 → 右上角的「+」（或列表底部的「添加自定义 HTML 模块」、
   分组详情页的同名按钮），无需书源；若尚无分组会自动创建名为「自定义 HTML」的本地分组。也可在书源
@@ -86,8 +90,9 @@
 | `characterChat` / `relationGraph` | `messages`、`nodes/relations` | `characterChat`、`characterRelation` |
 | `params` | `layout/theme/angle/depth/pitch/showCaptions/showControls/autoplay/subtitle/title/motto` | 3D 画廊系列 |
 
-`items[].cover` 是本地封面的 `data:` URI（无封面时为 `null`）；私密书籍不注入。
-`statistics.monthlyRecords` 按阅读记录月份聚合；`note` 取最近一条书签正文；`goal` 的今日数据来自当天阅读记录。
+`items[].cover` 是本地封面的 `data:` URI（无封面时字段值为 `null`）；私密书籍不注入。
+`statistics.monthlyRecords` 按阅读记录月份聚合；`note` 取最近一条**公开书籍**的书签正文；`goal` 的今日数据来自当天阅读记录。
+`goal.goalWords`（10000）与 `goal.goalBooks`（20）目前没有对应的用户设置，是占位默认值；`review.rating` 无数据时为 `null`。
 
 ## 3. 布局配置 (LayoutConfig)
 
@@ -99,6 +104,7 @@
 | `icon`    | `String` | `buttonGroup`                       | -   | 按钮组的默认统一图标 URL                          |
 | `icons`   | `Object` | `buttonGroup`                       | -   | 图标映射表。例：`{"排行": "http://path/to/icon"}` |
 | `height`  | `Int`    | `customHtml`                        | 320 | 初始高度（dp，80–1200）；加载后按内容自适应覆盖        |
+| `autoHeight` | `Boolean` | `customHtml`                     | true | 关闭后固定使用 `height`，不再按内容测量              |
 
 ## 4. 数据绑定逻辑 (Data Binding)
 
