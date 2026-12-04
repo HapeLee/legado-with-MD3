@@ -2106,7 +2106,8 @@ class ReadBookController(
                     val chapter = appDb.bookChapterDao.getChapter(
                         book.bookUrl,
                         ReadBook.durChapterIndex
-                    ) ?: throw Exception("no find chapter")
+                    ) ?: ReadBook.readerChapterInputWindow.current?.chapter
+                        ?: throw Exception("no find chapter")
                     val urlNoOption = src.take(urlMatch.range.first)
                     AnalyzeRule(book, source).apply {
                         setCoroutineContext(coroutineContext)
@@ -2141,9 +2142,11 @@ class ReadBookController(
                     },
                 )
                 val book = ReadBook.book ?: return@launch
+                // 数据库按索引查不到时（目录刚刷新、索引错位），用内存里正在读的本章兜底；
+                // YuJianShowCmt 这类点击 JS 并不用 chapter 变量，查不到也不应让整个点击静默失败。
                 val chapter =
                     appDb.bookChapterDao.getChapter(book.bookUrl, ReadBook.durChapterIndex)
-                        ?: throw Exception("no find chapter")
+                        ?: ReadBook.readerChapterInputWindow.current?.chapter
                 runScriptWithContext {
                     source.evalJS(click) {
                         put("java", java)
