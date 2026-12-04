@@ -16,8 +16,12 @@ object CloudTtsEmotionMapper {
             )
             CloudTtsProviderType.Mimo -> CloudTtsEmotionControl(style = emotion.toMimo())
             CloudTtsProviderType.AzureSpeech -> CloudTtsEmotionControl(style = emotion.toAzure())
-            CloudTtsProviderType.AlibabaCloud -> CloudTtsEmotionControl(
+            CloudTtsProviderType.AlibabaCloud,
+            CloudTtsProviderType.BreezeTts -> CloudTtsEmotionControl(
                 instruction = emotion.toAlibabaInstruction(),
+            )
+            CloudTtsProviderType.FishAudio -> CloudTtsEmotionControl(
+                instruction = emotion.toFishAudioTag(),
             )
             CloudTtsProviderType.AwsPolly -> CloudTtsEmotionControl()
             CloudTtsProviderType.Volcengine -> CloudTtsEmotionControl(
@@ -71,6 +75,18 @@ object CloudTtsEmotionMapper {
         SpeechEmotion.Disgusted -> "用厌恶、不满的情绪朗读"
         SpeechEmotion.Whispering -> "压低声音，轻声朗读"
         SpeechEmotion.Calm -> "用平静、从容的语气朗读"
+        SpeechEmotion.Neutral -> ""
+    }
+
+    private fun SpeechEmotion.toFishAudioTag(): String = when (this) {
+        SpeechEmotion.Cheerful -> "[happy]"
+        SpeechEmotion.Sad -> "[sad]"
+        SpeechEmotion.Angry -> "[angry]"
+        SpeechEmotion.Fearful -> "[scared]"
+        SpeechEmotion.Surprised -> "[surprised]"
+        SpeechEmotion.Disgusted -> "[disgusted]"
+        SpeechEmotion.Whispering -> "[whisper]"
+        SpeechEmotion.Calm -> "[calm]"
         SpeechEmotion.Neutral -> ""
     }
 

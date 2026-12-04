@@ -26,6 +26,9 @@ data class CloudTtsUiState(
     val activeDialog: CloudTtsDialog? = null,
     val testing: Boolean = false,
     val discovering: Boolean = false,
+    val savingEngine: Boolean = false,
+    val savingVoice: Boolean = false,
+    val remoteSearchQuery: String? = null,
     val selectedTab: CloudTtsTab = CloudTtsTab.Voices,
     /** 试听文本（用户改过的或内置默认），试听悬浮窗打开时填它。 */
     val previewText: String = "",
@@ -115,6 +118,7 @@ data class CloudTtsEngineEditorUi(
     val appId: String = "",
     val model: String = "",
     val optionsJson: String = "{}",
+    val customVoicesText: String = "",
 )
 
 @Stable
@@ -125,6 +129,7 @@ data class TtsVoicePresetEditorUi(
     val engineName: String = "",
     val voiceId: String = "",
     val voiceName: String = "",
+    val selectedVoiceIds: ImmutableSet<String> = persistentSetOf(),
     val locale: String = "",
     val style: String = "",
     val role: String = "",
@@ -137,6 +142,8 @@ data class TtsVoicePresetEditorUi(
     val volume: String = "1.0",
     val format: String = "mp3",
     val formatOptions: ImmutableList<String> = persistentListOf(),
+    val supportsInstructions: Boolean = true,
+    val supportsMultiVoiceInput: Boolean = false,
 )
 
 sealed interface CloudTtsIntent {
@@ -190,7 +197,9 @@ sealed interface CloudTtsIntent {
     data object DismissVoiceEnginePicker : CloudTtsIntent
     data class SelectEngine(val engineType: String, val engineId: String) : CloudTtsIntent
     data object DiscoverVoices : CloudTtsIntent
+    data class SearchVoices(val query: String) : CloudTtsIntent
     data class SelectVoice(val id: String) : CloudTtsIntent
+    data class ToggleDiscoveredVoiceSelection(val id: String) : CloudTtsIntent
     data object TestEngine : CloudTtsIntent
     data object Preview : CloudTtsIntent
     /**

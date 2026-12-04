@@ -3467,7 +3467,23 @@
     <string name="cloud_tts_custom_region_action">自定义区域…</string>
     <string name="cloud_tts_custom_region">自定义区域</string>
     <string name="cloud_tts_model_value">合成引擎：%1$s</string>
+    <string name="cloud_tts_fish_paid_model">%1$s（付费）</string>
+    <string name="cloud_tts_fish_retired_model_warning">已保存的模型已停用。使用 Fish Audio 前请选择并保存 s2.1-pro；不会自动切换到付费模型。</string>
     <string name="cloud_tts_options_json">扩展参数 JSON（cluster、uid）</string>
+    <string name="cloud_tts_breeze_custom_voices">预设 voc 音色列表（可选，每行一个）</string>
+    <string name="cloud_tts_breeze_custom_voices_hint">支持 voc_xxx 或 名称=voc_xxx（换行或逗号分隔），保存引擎后自动同步到「音色」列表。</string>
+    <string name="cloud_tts_breeze_options_json">扩展参数 JSON（guidance_scale、use_speaker_boost、language_code）</string>
+    <string name="cloud_tts_fish_custom_voices">预设 reference_id 音色列表（可选，每行一个）</string>
+    <string name="cloud_tts_fish_custom_voices_hint">支持 reference_id、名称=id 或直接粘贴 fish.audio/m/id 链接（换行或逗号分隔），保存引擎后自动同步到「音色」列表。</string>
+    <string name="cloud_tts_fish_options_json">扩展参数 JSON（latency、temperature、top_p、mp3_bitrate）</string>
+    <string name="cloud_tts_engine_saved_with_voices">云 TTS 引擎已保存，并同步 %1$d 个音色</string>
+    <string name="cloud_tts_voices_saved_count">已保存 %1$d 个音色预设</string>
+    <string name="cloud_tts_voices_saved_with_skipped">已新增 %1$d 个音色预设，跳过 %2$d 个已存在音色</string>
+    <string name="cloud_tts_voices_all_existing_skipped">所选 %1$d 个音色预设均已存在，已跳过；如需修改参数请直接编辑已有音色</string>
+    <string name="cloud_tts_search_remote_voices">在线搜索“%1$s”</string>
+    <string name="cloud_tts_batch_select_voice_a11y">切换音色 %1$s 的批量保存勾选</string>
+    <string name="cloud_tts_batch_selected_hint">已勾选 %1$d 个音色，保存时将按下方参数批量创建音色预设。</string>
+    <string name="cloud_tts_manual_multi_voice_hint">支持填写多个（换行或逗号分隔，如 voc_xxx 或 名称=voc_xxx）一次批量保存。</string>
     <string name="cloud_tts_testing">测试中…</string>
     <string name="cloud_tts_connection_test">连接测试</string>
     <string name="cloud_tts_edit_voice">编辑音色预设</string>

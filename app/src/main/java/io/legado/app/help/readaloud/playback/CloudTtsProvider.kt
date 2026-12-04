@@ -15,6 +15,19 @@ import java.util.concurrent.TimeUnit
 internal interface CloudTtsProvider {
     val type: CloudTtsProviderType
     fun fetchVoices(engine: CloudTtsEngine): List<CloudTtsVoiceDescriptor>
+    fun searchVoices(engine: CloudTtsEngine, query: String): List<CloudTtsVoiceDescriptor> =
+        fetchVoices(engine).filter { voice ->
+            query.isBlank() ||
+                voice.displayName.contains(query, ignoreCase = true) ||
+                voice.locale.contains(query, ignoreCase = true) ||
+                voice.id.contains(query, ignoreCase = true)
+        }
+    fun resolveCustomVoices(
+        engine: CloudTtsEngine,
+        entries: List<BreezeCustomVoiceEntry>,
+    ): List<CloudTtsVoiceDescriptor> = entries.map { entry ->
+        CloudTtsVoiceDescriptor(id = entry.id, displayName = entry.name.ifBlank { entry.id })
+    }
     fun synthesize(engine: CloudTtsEngine, request: CloudTtsSynthesisRequest): CloudTtsAudio
 }
 
@@ -23,6 +36,8 @@ internal class CloudTtsProviderRegistry(
         OpenAiCloudTtsProvider(),
         GeminiCloudTtsProvider(),
         MimoCloudTtsProvider(),
+        BreezeCloudTtsProvider(),
+        FishAudioCloudTtsProvider(),
         AzureSpeechCloudTtsProvider(),
         AlibabaCloudTtsProvider(),
         AwsPollyCloudTtsProvider(),
