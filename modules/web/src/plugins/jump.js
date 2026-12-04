@@ -68,18 +68,18 @@ const jumper = () => {
     // determine time spent scrolling so far
     timeElapsed = timeCurrent - timeStart
 
+    if (timeElapsed >= duration) {
+      done()
+      return
+    }
+
     // calculate next scroll position
     next = easing(timeElapsed, start, distance, duration)
 
     // scroll to it
     scrollTo(next)
 
-    // check progress
-    if (timeElapsed < duration) {
-      animationFrame = requestAnimationFrame(loop)
-    } else {
-      done()
-    }
+    animationFrame = requestAnimationFrame(loop)
   }
 
   // scroll finished helper

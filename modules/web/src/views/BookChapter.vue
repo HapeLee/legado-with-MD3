@@ -116,6 +116,7 @@ import API, { type ReaderWebChapter, type ReaderWebParagraph } from '@api'
 import { useLoading } from '@/hooks/loading'
 import { useThrottleFn } from '@vueuse/shared'
 import { isNullOrBlank } from '@/utils/utils'
+import { getPageTurnTarget } from '@/utils/pageTurn'
 import { initXboxGamepad } from '@/utils/xboxGamepad'
 
 const content = ref()
@@ -349,7 +350,7 @@ watch(
 const top = ref<HTMLElement>()
 const bottom = ref<HTMLElement>()
 const jumpFromToolbar = (target: HTMLElement | undefined) => {
-  if (stopLockedJump || !target) return
+  if (cancelLockedAnimation || !target) return
   onUserScrollInput()
   jumpWithKeyboardLock(target)
 }
@@ -427,7 +428,7 @@ const fastPageScrollDuration = 180
 let continuationRequest: AbortController | undefined
 let continuationFrame = 0
 let pendingPage: { target: number; waitingAt: number; duration: number } | undefined
-let pageScroll: { target: number; frame: number } | undefined
+let pageScroll: { target: number; cancel: () => void } | undefined
 let queuedPageDuration: number | undefined
 let leavingReader = false
 let bookshelfConfirmation: Promise<boolean> | undefined
@@ -435,10 +436,8 @@ let bookshelfConfirmation: Promise<boolean> | undefined
 const cancelPendingPage = () => {
   pendingPage = undefined
   queuedPageDuration = undefined
-  if (pageScroll) {
-    cancelAnimationFrame(pageScroll.frame)
-    pageScroll = undefined
-  }
+  pageScroll?.cancel()
+  pageScroll = undefined
 }
 
 const resetContinuation = () => {
@@ -460,34 +459,21 @@ const scrollEnd = () => Math.max(
   0,
   (document.scrollingElement ?? document.documentElement).scrollHeight - viewportHeight(),
 )
-const scrollToPageEnd = (target: number, duration: number) => {
-  if (pageScroll) cancelAnimationFrame(pageScroll.frame)
-  const start = window.scrollY
-  const distance = target - start
-  const finish = () => {
-    pageScroll = undefined
-    if (pendingPage) pendingPage.waitingAt = window.scrollY
-  }
-  if (
-    duration <= 0 || Math.abs(distance) <= pageScrollTolerance ||
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  ) {
-    window.scrollTo({ top: target, behavior: 'instant' })
-    finish()
-    return
-  }
-  const startedAt = performance.now()
-  const animate = (now: number) => {
-    const progress = Math.min((now - startedAt) / duration, 1)
-    const top = start + distance * progress * (2 - progress)
-    window.scrollTo({ top, behavior: 'instant' })
-    if (progress < 1) {
-      pageScroll = { target, frame: requestAnimationFrame(animate) }
-    } else {
-      finish()
-    }
-  }
-  pageScroll = { target, frame: requestAnimationFrame(animate) }
+const getScrollDuration = (duration: number) =>
+  store.config.jumpDuration === 0 || window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ? 0
+    : duration
+
+const scrollToPageTarget = (target: number, duration: number) => {
+  const distance = target - window.scrollY
+  const cancel = jump(distance, {
+    duration: Math.abs(distance) <= pageScrollTolerance ? 0 : getScrollDuration(duration),
+    callback: () => {
+      pageScroll = undefined
+      if (pendingPage) pendingPage.waitingAt = window.scrollY
+    },
+  })
+  pageScroll = { target, cancel }
 }
 
 const loadContinuation = async (index: number) => {
@@ -525,7 +511,7 @@ const scheduleContinuation = () => {
     if (pendingPage && (pendingPage.target <= end || index === undefined)) {
       const { target, duration } = pendingPage
       pendingPage = undefined
-      scrollToPageEnd(Math.min(target, end), duration)
+      scrollToPageTarget(Math.min(target, end), duration)
     }
     if (index === undefined || continuationRequest || continuationFailed.value) return
     if (pendingPage || end - window.scrollY <= 1.5 * viewportHeight()) {
@@ -645,27 +631,27 @@ const toPreChapter = () => {
   }
 }
 
-let stopLockedJump: (() => void) | undefined
+let cancelLockedAnimation: (() => void) | undefined
 const cancelLockedJump = () => {
-  stopLockedJump?.()
-  stopLockedJump = undefined
+  cancelLockedAnimation?.()
+  cancelLockedAnimation = undefined
+  queuedPageDuration = undefined
 }
 
 const pageForward = (duration: number) => {
   pauseAutoPage()
   const start = pageScroll?.target ?? window.scrollY
-  const target = start + Math.max(1, viewportHeight() - 100)
-  const waitingAt = Math.min(target, scrollEnd())
+  const { target, waitingAt } = getPageTurnTarget(start, viewportHeight(), scrollEnd())
   if (target - waitingAt > pageScrollTolerance && nextChapterIndex() !== undefined) {
     continuationFailed.value = false
     pendingPage = { target, waitingAt, duration }
   }
-  if (pageScroll?.target !== waitingAt) scrollToPageEnd(waitingAt, duration)
+  if (pageScroll?.target !== waitingAt) scrollToPageTarget(waitingAt, duration)
   scheduleContinuation()
 }
 
 const finishJump = () => {
-  stopLockedJump = undefined
+  cancelLockedAnimation = undefined
   if (queuedPageDuration !== undefined) {
     const duration = queuedPageDuration
     queuedPageDuration = undefined
@@ -673,14 +659,14 @@ const finishJump = () => {
   }
 }
 
-const jumpWithKeyboardLock = (target: number | HTMLElement, duration?: number) => {
-  stopLockedJump = jump(target, { duration, callback: finishJump })
+const jumpWithKeyboardLock = (target: number | HTMLElement, duration = 1000) => {
+  cancelLockedAnimation = jump(target, { duration: getScrollDuration(duration), callback: finishJump })
 }
 
 // 监听方向键
 const handleKeyPress = (event: KeyboardEvent) => {
   const isChapterKey = event.key === 'ArrowLeft' || event.key === 'ArrowRight'
-  if (bookshelfConfirmation || (stopLockedJump && !isChapterKey)) return
+  if (bookshelfConfirmation || (cancelLockedAnimation && !isChapterKey)) return
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
     pauseAutoPage()
   }
@@ -734,9 +720,9 @@ const onReaderKeyDown = (event: KeyboardEvent) => {
     ))
   ) {
     event.preventDefault()
-    if (pendingPage || (event.repeat && (key !== 'PageDown' || stopLockedJump))) return
+    if (pendingPage || (event.repeat && (key !== 'PageDown' || cancelLockedAnimation))) return
     const duration = key === 'ArrowDown' ? store.config.jumpDuration : fastPageScrollDuration
-    if (!stopLockedJump) pageForward(duration)
+    if (!cancelLockedAnimation) pageForward(duration)
     else queuedPageDuration = duration
     return
   }
@@ -799,7 +785,9 @@ onMounted(async () => {
   )
   initXboxGamepad({
     onScrollInput: () => {
-      if (!leavingReader) onUserScrollInput()
+      if (leavingReader) return
+      cancelLockedJump()
+      onUserScrollInput()
     },
     onToggleCatalog: () => {
       popCataVisible.value = !popCataVisible.value
