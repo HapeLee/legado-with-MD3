@@ -122,6 +122,32 @@ class CloudTtsCustomVoiceSyncAndParsingTest {
     }
 
     @Test
+    fun `reconcileCustomEngineVoices does not count unchanged existing voices`() = runBlocking {
+        val engine = breezeEngine("engine-1")
+        val unchanged = ReadAloudVoice(
+            id = SpeechIdentity.voiceId(ReadAloudVoice.ENGINE_CLOUD, engine.id, "voc_same"),
+            engineType = ReadAloudVoice.ENGINE_CLOUD,
+            engineId = engine.id,
+            speakerId = "voc_same",
+            displayName = "同名",
+            managedBy = ReadAloudVoice.MANAGED_BY_CLOUD_CUSTOM_VOICES,
+            revision = 3L,
+        )
+        val gateway = FakeVoiceGateway(mutableListOf(unchanged))
+
+        val result = reconcileCustomEngineVoices(
+            engine = engine,
+            customEntries = listOf(BreezeCustomVoiceEntry("voc_same", "")),
+            resolved = listOf(CloudTtsVoiceDescriptor(id = "voc_same", displayName = "同名")),
+            voiceGateway = gateway,
+            now = 3_000L,
+        )
+
+        assertEquals(0, result.syncedCount)
+        assertEquals(3L, gateway.voices.single().revision)
+    }
+
+    @Test
     fun `isRemovable and isEditable include cloud_custom_voices`() {
         val synced = ReadAloudVoice(
             id = "v1",

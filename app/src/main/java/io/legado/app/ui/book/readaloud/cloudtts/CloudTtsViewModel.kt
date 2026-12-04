@@ -1731,6 +1731,9 @@ internal suspend fun reconcileCustomEngineVoices(
     val explicitNames = customEntries.associate { it.id to it.name }
     val defaultAudioFormat = engine.provider.profile.audioFormats.firstOrNull().orEmpty().ifBlank { "mp3" }
     val incomingIds = mutableSetOf<String>()
+    // 只统计真正写入的条目；`resolved.size` 会把已存在且无变化的音色也算进去，
+    // 保存引擎时就会出现「同步 N 个音色」但实际什么都没改的误报。
+    var changedCount = 0
 
     resolved.forEach { descriptor ->
         val normalizedId = BreezeCloudTtsOptions.normalizeVoiceIdToken(descriptor.id)
@@ -1760,6 +1763,7 @@ internal suspend fun reconcileCustomEngineVoices(
                     updatedAt = now,
                 )
             )
+            changedCount++
         } else {
             val updatedName = when {
                 explicitName.isNotBlank() -> explicitName
@@ -1775,6 +1779,7 @@ internal suspend fun reconcileCustomEngineVoices(
                         updatedAt = now,
                     )
                 )
+                changedCount++
             }
         }
     }
@@ -1787,7 +1792,7 @@ internal suspend fun reconcileCustomEngineVoices(
     }
     staleVoices.forEach { voiceGateway.deleteVoice(it) }
     CustomEngineVoiceSyncResult(
-        syncedCount = resolved.size,
+        syncedCount = changedCount,
         deletedVoices = staleVoices,
     )
 }
