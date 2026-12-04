@@ -53,6 +53,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import splitties.init.appCtx
 import java.security.MessageDigest
@@ -128,6 +130,15 @@ class HomepageViewModel(
     )
 
     private val loadJobs = ConcurrentHashMap<String, Job>()
+
+    /**
+     * HTML 模板 payload 与具体模块无关，但每个模块都各构建一次会重复执行
+     * 「全量阅读记录查询 + 12 张封面解码/JPG 编码 + base64」。
+     * 这里在 ViewModel 生命周期内共享一份，首页刷新时失效。
+     */
+    private val htmlPayloadLock = Mutex()
+    @Volatile
+    private var htmlPayloadCache: String? = null
     private val exploreSourcePartsFlow = bookSourceRepository.flowExploreSourceParts()
 
     // 1. 基础原始状态
@@ -479,19 +490,34 @@ class HomepageViewModel(
         if (parsedIds.isNotEmpty()) gateway.deleteStale(source.bookSourceUrl, parsedIds.toList())
     }
 
+    /**
+     * 多个 HTML 模块并发加载时只真正构建一次；构建失败不写缓存，下次加载重试。
+     */
+    private suspend fun sharedHtmlTemplatePayload(): String {
+        htmlPayloadCache?.let { return it }
+        return htmlPayloadLock.withLock {
+            htmlPayloadCache?.let { return@withLock it }
+            val built = try {
+                htmlTemplatePayloadBuilder.build()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "{}"
+            }
+            if (built != "{}") {
+                htmlPayloadCache = built
+            }
+            built
+        }
+    }
+
     private fun loadModule(module: ModuleItem) {
         loadJobs[module.id]?.cancel()
         if (module.type == HomepageModuleType.CustomHtml.key) {
             loadJobs[module.id] = viewModelScope.launch {
                 val html = module.args.orEmpty().takeIf { module.isUserCreated }.orEmpty()
                 val payloadJson = if (html.isNotBlank() && htmlReadingDataAllowed(module.layoutConfig)) {
-                    try {
-                        htmlTemplatePayloadBuilder.build()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        "{}"
-                    }
+                    sharedHtmlTemplatePayload()
                 } else {
                     "{}"
                 }
@@ -685,6 +711,7 @@ class HomepageViewModel(
             _isRefreshing.value = true
             loadJobs.values.forEach { it.cancel() }
             loadJobs.clear()
+            htmlPayloadCache = null
             uiState.value.modules.map { it.sourceUrl }.distinct().forEach { url ->
                 resolveBookSource(url)?.let { syncModulesFromSource(it) }
             }

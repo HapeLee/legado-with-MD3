@@ -65,8 +65,9 @@
   - 主题/角色：`theme`、`screens`、`characterChat`、`relationGraph`；
   - 通用：`appearance`、`profile`、`generatedAt`、`params`（3D 画廊的布局/配色/文案参数）。
   - 封面以缩略图 data URI 提供。书单排除私密书籍，笔记取已确认属于公开书籍的最新书签。
-- WebView 启用 JavaScript 但禁用网络加载；封面为本地 data URI，仍可正常显示。
-- 卡片高度默认按模板内容自适应（范围 80–2000dp，加载后有限次采样并按内容高度设置一次）；对写死宽度的 Reeden 海报会自动收敛到屏幕宽度避免横向裁切；`layoutConfig.height` 仅作为加载前初始高度。
+- WebView 启用 JavaScript 但禁用网络加载；封面为本地 data URI，仍可正常显示。页面以 opaque origin 加载，模板不能使用 `localStorage`/`indexedDB`。
+- 卡片高度默认按模板内容自适应（范围 80–2000dp，加载后采样到高度连续不变即停，最长 3 秒）；对写死宽度的 Reeden 海报会自动收敛到屏幕宽度避免横向裁切；`layoutConfig.height`（80–1200dp）仅作为加载前初始高度，`autoHeight: false` 可关闭自适应。
+- 多个 HTML 模块共享同一份数据快照，下拉刷新时才会重新生成；`goal` 的 `goalWords`/`goalBooks` 是占位默认值而不是用户设置，`review.rating` 无数据时为 `null`。
 - 添加入口：首页右上角设置 → 首页模块管理 → 右上角的「+」（或列表底部/分组详情页的「添加自定义 HTML 模块」），无需书源；若尚无分组会自动创建名为「自定义 HTML」的本地分组。也可在书源模块浏览的「添加模块」弹窗中选择「自定义 HTML」。弹窗内可点「载入示例模板」快速填入样例。
 
 ---
@@ -81,6 +82,7 @@
 | `icon`        | `String` | `buttonGroup`                       | -   | 按钮组的默认统一图标 URL。                          |
 | `icons`       | `Object` | `buttonGroup`                       | -   | 图标映射表。例：`{"排行": "http://path/to/icon"}`。 |
 | `height`      | `Int`    | `customHtml`                        | 320 | 初始高度（dp，80–1200）；加载后按内容自适应覆盖。        |
+| `autoHeight`  | `Boolean` | `customHtml`                       | true | 关闭后固定使用 `height`，不再按内容测量。               |
 
 ---
 

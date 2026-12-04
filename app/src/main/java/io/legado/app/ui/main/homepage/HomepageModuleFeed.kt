@@ -61,6 +61,7 @@ import io.legado.app.ui.main.homepage.modules.GridModule
 import io.legado.app.ui.main.homepage.modules.GridRankingModule
 import io.legado.app.ui.main.homepage.modules.HomepageModuleSkeleton
 import io.legado.app.ui.main.homepage.modules.HtmlTemplateModule
+import io.legado.app.ui.main.homepage.modules.HtmlTemplatePage
 import io.legado.app.ui.main.homepage.modules.RankingModule
 import io.legado.app.ui.main.homepage.modules.WaterfallItem
 import io.legado.app.ui.theme.LegadoTheme
@@ -303,15 +304,21 @@ fun HomepageModuleFeed(
                             key = "html_${moduleUi.globalId}",
                             span = StaggeredGridItemSpan.FullLine
                         ) {
-                            val height = moduleUi.config["layout_height"]
+                            val configuredHeight = moduleUi.config["layout_height"]
                                 ?.toIntOrNull()
-                                ?.dp
-                                ?.coerceIn(80.dp, 1200.dp)
-                                ?: 320.dp
+                                ?.coerceIn(
+                                    HtmlTemplatePage.MIN_HEIGHT_DP,
+                                    HtmlTemplatePage.MAX_CONFIGURED_HEIGHT_DP,
+                                )
+                                ?: HtmlTemplatePage.DEFAULT_HEIGHT_DP
+                            val autoHeight = moduleUi.config["layout_autoHeight"]
+                                ?.toBooleanStrictOrNull()
+                                ?: true
                             HtmlTemplateModule(
                                 html = state.html,
                                 payloadJson = state.payloadJson,
-                                height = height,
+                                height = configuredHeight.dp,
+                                autoHeight = autoHeight,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }

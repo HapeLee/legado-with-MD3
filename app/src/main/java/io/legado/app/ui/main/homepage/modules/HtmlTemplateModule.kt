@@ -18,6 +18,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -33,17 +34,28 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
-private val DEFAULT_HTML_HEIGHT = 320.dp
-private val MIN_HTML_HEIGHT = 80.dp
-private val MAX_HTML_HEIGHT = 2000.dp
-private val sampleTimesMillis = listOf(60L, 200L, 500L, 900L)
+private val MIN_HTML_HEIGHT = HtmlTemplatePage.MIN_HEIGHT_DP.dp
+private val MAX_HTML_HEIGHT = HtmlTemplatePage.MAX_HEIGHT_DP.dp
+
+/** 采样间隔：足够密以捕捉字体/图片导致的回流，又不至于让 evaluateJavascript 成为负担。 */
+private const val SAMPLE_INTERVAL_MS = 150L
+
+/** 最短采样窗口：模板里的延迟图片通常在这段时间内完成布局。 */
+private const val MIN_SAMPLE_WINDOW_MS = 900L
+
+/** 最长采样窗口：动态内容一直不收敛时也要给出一个高度，避免卡片永久空白。 */
+private const val MAX_SAMPLE_WINDOW_MS = 3_000L
+
+/** 连续多少次高度不变视为收敛。 */
+private const val STABLE_SAMPLE_COUNT = 3
 
 @Composable
 fun HtmlTemplateModule(
     html: String,
     payloadJson: String = "{}",
     modifier: Modifier = Modifier,
-    height: Dp = DEFAULT_HTML_HEIGHT,
+    height: Dp = HtmlTemplatePage.DEFAULT_HEIGHT_DP.dp,
+    autoHeight: Boolean = true,
 ) {
     if (html.isBlank()) {
         AppText(
@@ -55,11 +67,13 @@ fun HtmlTemplateModule(
         return
     }
 
+    // 放在 key 之外：payload 刷新会重建 WebView，但高度沿用上一轮测量结果，避免卡片跳变。
+    var lastContentHeight by rememberSaveable(html) { mutableIntStateOf(0) }
     var attempt by remember(html, payloadJson) { mutableIntStateOf(0) }
     key(html, payloadJson, attempt) {
         var readyWebView by remember { mutableStateOf<WebView?>(null) }
         var renderFailed by remember { mutableStateOf(false) }
-        var contentHeight by remember { mutableIntStateOf(0) }
+        var contentHeight by remember { mutableIntStateOf(lastContentHeight) }
         if (renderFailed) {
             SecondaryButton(
                 text = stringResource(R.string.load_error_retry),
@@ -67,69 +81,70 @@ fun HtmlTemplateModule(
                 modifier = modifier.fillMaxWidth(),
             )
         } else {
-            val targetHeight = if (contentHeight > 0) contentHeight.dp else height
+            val measured = contentHeight.coerceIn(HtmlTemplatePage.MIN_HEIGHT_DP, HtmlTemplatePage.MAX_HEIGHT_DP)
+            val targetHeight = if (autoHeight && measured > 0) {
+                measured.dp
+            } else {
+                height.coerceIn(MIN_HTML_HEIGHT, MAX_HTML_HEIGHT)
+            }
             WebViewContainerCompose(
-                modifier = modifier.fillMaxWidth().height(targetHeight.coerceIn(MIN_HTML_HEIGHT, MAX_HTML_HEIGHT)),
+                modifier = modifier.fillMaxWidth().height(targetHeight),
                 createWebView = { context ->
                     createHtmlTemplateWebView(
                         context = context,
                         onReady = { view ->
                             if (!renderFailed && readyWebView == null) {
-                                view.evaluateJavascript(RENDER_PAYLOAD_JS, null)
+                                view.evaluateJavascript(HtmlTemplatePage.RENDER_PAYLOAD_JS, null)
                                 readyWebView = view
                             }
                         },
                         onRenderFailed = { renderFailed = true },
                     ).apply {
-                        loadDataWithBaseURL(null, buildPage(html, payloadJson), "text/html", "utf-8", null)
+                        loadDataWithBaseURL(
+                            null,
+                            HtmlTemplatePage.build(html, payloadJson),
+                            "text/html",
+                            "utf-8",
+                            null,
+                        )
                     }
                 },
             )
 
-            LaunchedEffect(readyWebView) {
+            LaunchedEffect(readyWebView, autoHeight) {
                 val view = readyWebView ?: return@LaunchedEffect
+                if (!autoHeight) return@LaunchedEffect
+                var elapsed = 0L
                 var maxHeight = 0
-                var previousTime = 0L
-                for (sampleTime in sampleTimesMillis) {
-                    delay(sampleTime - previousTime)
+                var stableCount = 0
+                while (elapsed < MAX_SAMPLE_WINDOW_MS) {
+                    delay(SAMPLE_INTERVAL_MS)
+                    elapsed += SAMPLE_INTERVAL_MS
                     if (renderFailed) return@LaunchedEffect
-                    val sample = suspendCancellableCoroutine<Int> { continuation ->
-                        view.evaluateJavascript(MEASURE_CONTENT_JS) {
-                            continuation.resume(it?.toIntOrNull() ?: 0)
-                        }
+                    val sample = measureContentHeight(view)
+                    if (sample > maxHeight + 1) {
+                        maxHeight = sample
+                        stableCount = 0
+                    } else {
+                        stableCount++
                     }
-                    maxHeight = maxOf(sample, maxHeight)
-                    previousTime = sampleTime
+                    if (elapsed >= MIN_SAMPLE_WINDOW_MS && stableCount >= STABLE_SAMPLE_COUNT) break
                 }
-                contentHeight = maxHeight
+                if (maxHeight > 0) {
+                    lastContentHeight = maxHeight
+                    contentHeight = maxHeight
+                }
             }
         }
     }
 }
 
-private val leadingDoctype = Regex("""\A(?:\s|<!--[\s\S]*?-->)*<!doctype[^>]*>""", RegexOption.IGNORE_CASE)
-
-private fun buildPage(html: String, payloadJson: String): String {
-    val adapter = """
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data: blob:; form-action 'none'; base-uri 'none'">
-        <style>
-          html, body { width: 100% !important; max-width: 100% !important; margin: 0 !important; }
-          img { max-width: 100% !important; }
-        </style>
-    """.trimIndent()
-    val payload = if (payloadJson == "{}") "" else {
-        val safePayload = payloadJson.replace("<", "\\u003c")
-        "<script>window.__REEDEN_SHARE_PAYLOAD__ = $safePayload;</script>"
+private suspend fun measureContentHeight(view: WebView): Int =
+    suspendCancellableCoroutine { continuation ->
+        view.evaluateJavascript(HtmlTemplatePage.MEASURE_CONTENT_JS) {
+            continuation.resume(it?.toIntOrNull() ?: 0)
+        }
     }
-    val document = html.removePrefix("\uFEFF")
-    val insertAt = leadingDoctype.find(document)?.range?.last?.plus(1) ?: 0
-    return buildString(document.length + adapter.length + payload.length) {
-        append(document, 0, insertAt)
-        append(adapter)
-        append(payload)
-        append(document, insertAt, document.length)
-    }
-}
 
 /** 实例级配置只在 WebView 创建时执行一次。 */
 @SuppressLint("SetJavaScriptEnabled", "MissingOnRenderProcessGone")
@@ -162,38 +177,3 @@ private fun createHtmlTemplateWebView(
         }
     }
 }
-
-private val RENDER_PAYLOAD_JS = """
-    (function () {
-      var template = window.ReedenShareTemplate;
-      var payload = window.__REEDEN_SHARE_PAYLOAD__ || window.ReedenShareTemplateMock;
-      if (template && typeof template.render === 'function' && payload) template.render(payload);
-    })();
-""".trimIndent()
-
-/** Measure content boxes in document coordinates without using the viewport's scroll height. */
-private val MEASURE_CONTENT_JS = """
-    (function () {
-      var body = document.body;
-      if (!body) return 0;
-      var viewportWidth = document.documentElement.clientWidth || window.innerWidth;
-      var nodes = body.children;
-      for (var i = 0; i < nodes.length; i++) {
-        var node = nodes[i];
-        if (node.offsetWidth > viewportWidth + 1) {
-          node.style.setProperty('width', '100%', 'important');
-          node.style.setProperty('max-width', '100%', 'important');
-        }
-      }
-
-      var bottom = body.getBoundingClientRect().bottom;
-      for (var i = 0; i < nodes.length; i++) {
-        var node = nodes[i];
-        var style = getComputedStyle(node);
-        if (!node.getClientRects().length || style.position === 'fixed') continue;
-        var margin = Math.max(parseFloat(style.marginBottom) || 0, 0);
-        bottom = Math.max(bottom, node.getBoundingClientRect().bottom + margin);
-      }
-      return Math.ceil(bottom + window.scrollY);
-    })();
-""".trimIndent()
