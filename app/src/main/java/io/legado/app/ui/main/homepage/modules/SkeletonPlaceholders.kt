@@ -400,6 +400,17 @@ fun HomepageModuleSkeleton(
             // ButtonGroup loads instantly (no network), no skeleton needed
         }
 
+        HomepageModuleType.CustomHtml -> {
+            // 不请求书源，但首帧仍在 Loading；给一个和默认高度一致的占位，
+            // 避免卡片从 0 高度跳到实际高度。
+            SkeletonBox(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .height(HtmlTemplatePage.DEFAULT_HEIGHT_DP.dp),
+                cornerRadius = 16.dp,
+            )
+        }
+
         HomepageModuleType.Unknown -> {}
     }
 }

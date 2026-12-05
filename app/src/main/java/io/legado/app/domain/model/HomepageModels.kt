@@ -66,6 +66,7 @@ enum class HomepageModuleType(val key: String, val title: String) {
     InfiniteGrid("infiniteGrid", "无限网格"),
     ButtonGroup("buttonGroup", "按钮组"),
     Waterfall("waterfall", "错位瀑布流"),
+    CustomHtml("customHtml", "自定义 HTML"),
     Unknown("", "未知");
 
     companion object {

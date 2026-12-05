@@ -2520,6 +2520,15 @@
     <string name="homepage_edit_module">Edit Module</string>
     <string name="homepage_type_label">Type</string>
     <string name="homepage_layout_config_label">Layout Config</string>
+    <string name="homepage_custom_html_label">HTML Template</string>
+    <string name="homepage_custom_html_hint">Paste a self-contained HTML file; Reeden share template contract is supported</string>
+    <string name="homepage_custom_html_height_hint">Use {"height": 320} in layout config to set card height (dp)</string>
+    <string name="homepage_html_allow_reading_data">Allow access to reading data</string>
+    <string name="homepage_html_allow_reading_data_description">Share recent books, reading statistics, and public bookmarks with this template. Enable only for a template you trust.</string>
+    <string name="homepage_html_template_empty">HTML template is empty</string>
+    <string name="homepage_custom_html_load_sample">Load sample template</string>
+    <string name="homepage_add_custom_html">Add custom HTML module</string>
+    <string name="homepage_custom_html_set_name">Custom HTML</string>
     <string name="homepage_edit_raw_json">Edit Raw JSON (LayoutConfig)</string>
     <string name="home_recent_reading">Recently Reading</string>
     <string name="home_recent_book_position">Book %1$d of %2$d</string>

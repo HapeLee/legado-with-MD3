@@ -5,6 +5,20 @@ import io.legado.app.data.entities.Bookmark
 import kotlinx.coroutines.flow.Flow
 
 
+/**
+ * 「书签所属书籍可确认为公开」的过滤条件。
+ *
+ * 书名+作者或 bookUrl 能匹配到 books 里任意一行、且这些行都不是私密（单本标记或私密分组）
+ * 才算公开；匹配不到书籍的孤儿书签同样排除（子查询为 NULL，`= 0` 不成立）。
+ */
+private const val PUBLIC_BOOKMARK_FILTER = """(
+    SELECT MAX(CASE WHEN book.isPrivate = 1 OR (book.`group` & $PRIVATE_GROUP_MASK) <> 0
+        THEN 1 ELSE 0 END)
+    FROM books AS book
+    WHERE (book.name = bookmarks.bookName AND book.author = bookmarks.bookAuthor)
+        OR (bookmarks.bookUrl <> '' AND book.bookUrl = bookmarks.bookUrl)
+) = 0"""
+
 @Dao
 interface BookmarkDao {
 
@@ -14,6 +28,14 @@ interface BookmarkDao {
     """
     )
     val all: List<Bookmark>
+
+    @Query(
+        "SELECT bookmarks.* FROM bookmarks WHERE $PUBLIC_BOOKMARK_FILTER ORDER BY time DESC LIMIT 1"
+    )
+    suspend fun getLatestForHomepageTemplate(): Bookmark?
+
+    @Query("SELECT COUNT(*) FROM bookmarks WHERE $PUBLIC_BOOKMARK_FILTER")
+    suspend fun countForHomepageTemplate(): Int
 
     @Query("select * from bookmarks order by bookName collate localized, bookAuthor collate localized, chapterIndex, chapterPos")
     fun flowAll(): Flow<List<Bookmark>>

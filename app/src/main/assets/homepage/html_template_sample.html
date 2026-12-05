@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- 首页自定义模块示例模板（Reeden 分享模板契约）。单文件、零外链。
+       宿主会注入真实阅读数据到 window.__REEDEN_SHARE_PAYLOAD__，直接打开则使用 mock 预览。 -->
+  <meta name="reeden-template-version" content="1">
+  <meta name="reeden-template-name" content="深夜书房 · 3D 书单">
+  <meta name="reeden-template-type" content="bookList">
+  <meta name="reeden-template-width" content="375">
+  <title>深夜书房 · 3D 书单</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #0f1d1b;
+      --panel: #17302c;
+      --ink: #f3efe2;
+      --muted: #9db8ae;
+      --accent: #e0c98a;
+      --gold: #c8a96a;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      width: 100%;
+      background: var(--bg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans CJK SC", sans-serif;
+      color: var(--ink);
+    }
+    .poster {
+      position: relative;
+      overflow: hidden;
+      padding: 20px 16px 18px;
+      background:
+        radial-gradient(circle at 78% 0%, rgba(224, 201, 138, 0.16), transparent 55%),
+        linear-gradient(165deg, var(--panel), var(--bg));
+      border-radius: 18px;
+    }
+    .eyebrow { font-size: 10px; letter-spacing: 0.22em; color: var(--accent); text-transform: uppercase; }
+    h1 { margin: 7px 0 3px; font-size: 22px; line-height: 1.25; }
+    .subtitle { font-size: 11px; color: var(--muted); line-height: 1.6; }
+    .rule { height: 1px; margin: 13px 0; background: linear-gradient(90deg, var(--gold), transparent); }
+    .shelf {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .slot {
+      position: relative;
+      min-height: 152px;
+      padding: 10px 9px 9px;
+      border: 1px solid rgba(224, 201, 138, 0.22);
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.035);
+      perspective: 700px;
+    }
+    .book3d {
+      position: relative;
+      width: 88px;
+      height: 116px;
+      margin: 2px auto 8px;
+      transform-style: preserve-3d;
+      transform: rotateY(-11deg) rotateX(4deg);
+    }
+    .book3d::after {
+      content: "";
+      position: absolute;
+      top: 4px;
+      right: -8px;
+      width: 10px;
+      height: calc(100% - 8px);
+      background: rgba(224, 201, 138, 0.35);
+      transform: rotateY(72deg);
+      transform-origin: left center;
+    }
+    .cover-art {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      display: grid;
+      place-items: center;
+      border-radius: 4px 7px 7px 4px;
+      background: linear-gradient(150deg, rgba(224, 201, 138, 0.26), rgba(255, 255, 255, 0.03));
+      box-shadow: 0 12px 22px rgba(0, 0, 0, 0.42);
+      background-position: center;
+      background-size: cover;
+      background-repeat: no-repeat;
+    }
+    .cover-art::before {
+      content: "";
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 4px;
+      background: rgba(0, 0, 0, 0.28);
+    }
+    .cover-fallback {
+      position: relative;
+      padding: 0 8px;
+      font-size: 14px;
+      font-weight: 700;
+      line-height: 1.35;
+      text-align: center;
+      color: var(--ink);
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+    }
+    .cover-fallback.hidden { display: none; }
+    .idx { position: absolute; top: 8px; left: 9px; font-size: 10px; color: var(--gold); }
+    .title {
+      margin-top: 4px;
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.4;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .author { font-size: 10px; color: var(--muted); line-height: 1.4; }
+    .meta { display: flex; justify-content: space-between; gap: 4px; margin-top: 6px; font-size: 9px; color: var(--muted); }
+    .tag { color: var(--accent); }
+    .footer { display: flex; justify-content: space-between; margin-top: 14px; font-size: 10px; color: var(--muted); }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <main class="poster" data-reeden-capture="">
+    <div class="eyebrow" data-red-text="type">BOOKLIST GALLERY · WEBP HD</div>
+    <h1 data-red-text="title">深夜书房私藏书单</h1>
+    <div class="subtitle" data-red-text="subtitle">收录最近反复翻阅的书籍，滑动感受 3D 书封质感。</div>
+    <div class="rule"></div>
+    <div class="shelf" data-red-content=""></div>
+    <div class="footer">
+      <span data-red-text="footer">Legado · 本地阅读数据</span>
+      <span data-red-text="generatedAt"></span>
+    </div>
+  </main>
+  <script>
+    /* 预览数据：直接打开 HTML 时展示；宿主注入真实 payload 时会被覆盖。 */
+    window.ReedenShareTemplateMock = {
+      "type": "bookList",
+      "generatedAt": "2026-12-02 12:00:00",
+      "profile": { "name": "Legado", "bio": "让阅读留下形状" },
+      "appearance": {
+        "colorTheme": { "backgroundColor": "#0f1d1b", "textColor": "#f3efe2", "mutedColor": "#e0c98a" },
+        "fontFamily": null,
+        "backgroundImage": null,
+        "backgroundCssSize": "cover",
+        "backgroundMaskOpacity": 0.72
+      },
+      "bookList": {
+        "name": "深夜书房私藏书单",
+        "description": "收录最近反复翻阅的书籍，滑动感受 3D 书封质感。",
+        "items": [
+          { "title": "百年孤独", "author": "加西亚·马尔克斯", "cover": null, "readStatusText": "在读", "readProgressPercentText": "42%", "tags": [{ "name": "经典" }] },
+          { "title": "小王子", "author": "圣埃克苏佩里", "cover": null, "readStatusText": "已读完", "readProgressPercentText": "100%", "tags": [{ "name": "童话" }] },
+          { "title": "长夜将尽", "author": "示例作者", "cover": null, "readStatusText": "在读", "readProgressPercentText": "65%", "tags": [{ "name": "小说" }] },
+          { "title": "人间失格", "author": "太宰治", "cover": null, "readStatusText": "在读", "readProgressPercentText": "18%", "tags": [{ "name": "文学" }] }
+        ]
+      },
+      "books": new Array(),
+      "cards": new Array(),
+      "gallery": new Array(),
+      "list": new Array()
+    };
+
+    const text = function (value) { return value == null ? "" : String(value).trim(); };
+    const compact = function (value) { return text(value) !== ""; };
+    const node = function (tag, cls, content) {
+      const el = document.createElement(tag);
+      if (cls) el.className = cls;
+      if (content != null) el.textContent = String(content);
+      return el;
+    };
+    const setText = function (name, value) {
+      const el = document.querySelector('[data-red-text="' + name + '"]');
+      if (el) el.textContent = text(value);
+    };
+
+    window.ReedenShareTemplate = {
+      render: function (payload) {
+        const data = payload || window.ReedenShareTemplateMock;
+        const theme = (data.appearance && data.appearance.colorTheme) || new Object();
+        const root = document.documentElement.style;
+        if (compact(theme.backgroundColor)) root.setProperty("--bg", text(theme.backgroundColor));
+        if (compact(theme.textColor)) root.setProperty("--ink", text(theme.textColor));
+        if (compact(theme.mutedColor)) root.setProperty("--accent", text(theme.mutedColor));
+
+        setText("type", "3D BOOKLIST GALLERY · WEBP HD");
+        setText("title", (data.bookList && data.bookList.name) || "深夜书房私藏书单");
+        setText("subtitle", (data.bookList && data.bookList.description) || "最近阅读书目");
+        setText("generatedAt", text(data.generatedAt));
+        setText("footer", "Legado · " + ((data.profile && data.profile.name) || "本地阅读数据"));
+
+        let items = new Array();
+        const bl = data.bookList || new Object();
+        if (Array.isArray(bl.items)) items = bl.items;
+        else if (Array.isArray(data.books)) items = data.books;
+        else if (Array.isArray(data.cards)) items = data.cards;
+        else if (Array.isArray(data.gallery)) items = data.gallery;
+        else if (Array.isArray(data.list)) items = data.list;
+
+        const shelf = document.querySelector("[data-red-content]");
+        if (!shelf) return;
+        shelf.innerHTML = "";
+        for (let i = 0; i < items.length; i += 1) {
+          const raw = items[i] || new Object();
+          const slot = node("div", "slot");
+          slot.appendChild(node("span", "idx", String(i + 1).padStart(2, "0")));
+
+          const book3d = node("div", "book3d");
+          const art = node("div", "cover-art");
+          const cover = text(raw.cover);
+          if (cover) art.style.backgroundImage = "url(\"" + cover + "\")";
+          const title = text(raw.title) || "未命名";
+          const fallback = node("div", "cover-fallback", title);
+          if (cover) fallback.classList.add("hidden");
+          art.appendChild(fallback);
+          book3d.appendChild(art);
+          slot.appendChild(book3d);
+
+          slot.appendChild(node("div", "title", title));
+          slot.appendChild(node("div", "author", text(raw.author) || "佚名"));
+          const meta = node("div", "meta");
+          const tagRaw = Array.isArray(raw.tags) ? raw.tags[0] : null;
+          const tagName = tagRaw && (tagRaw.name || tagRaw);
+          meta.appendChild(node("span", "tag", text(tagName) || "在读"));
+          meta.appendChild(node("span", "", text(raw.readProgressPercentText) || ""));
+          slot.appendChild(meta);
+          shelf.appendChild(slot);
+        }
+      }
+    };
+
+    window.ReedenShareTemplate.render(window.__REEDEN_SHARE_PAYLOAD__ || window.ReedenShareTemplateMock);
+  </script>
+</body>
+</html>
