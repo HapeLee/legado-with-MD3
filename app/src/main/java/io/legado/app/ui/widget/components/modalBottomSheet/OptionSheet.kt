@@ -38,7 +38,9 @@ fun OptionSheet(
         title = title,
         modifier = modifier,
         onDismissRequest = onDismissRequest,
-        mochiLayout = MochiSheetLayout.Compact,
+        // OptionSheet 自带 verticalScroll 容器；Mochi 的 Compact 会额外套 MochiSheetContent 垂直滚动，
+        // 嵌套垂直滚动会触发无限高度约束崩溃，因此这里使用由调用方管理滚动的 HalfScreen 布局。
+        mochiLayout = MochiSheetLayout.HalfScreen,
     ) {
         Column(
             modifier = Modifier
