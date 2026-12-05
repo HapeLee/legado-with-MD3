@@ -59,9 +59,7 @@ fun CastSheetCard(
     visible: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val isEInkMode = LocalAppUiConfiguration.current.let {
-        it.appShell.eInkGlobalMode || it.theme.appTheme == "4"
-    }
+    val isEInkMode = LocalAppUiConfiguration.current.isEInkTheme
     val outlineArgb = LegadoTheme.colorScheme.outline.toArgb()
     val config = menuConfig?.effectiveForEInk(isEInkMode = isEInkMode, outlineColorArgb = outlineArgb)
     val corner = (config?.readMenuBottomCornerRadius ?: 28).dp

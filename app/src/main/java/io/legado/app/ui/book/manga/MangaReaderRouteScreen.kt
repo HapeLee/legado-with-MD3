@@ -201,7 +201,6 @@ fun MangaReaderRouteScreen(
                         }
                     }
                 }
-                is MangaReaderEffect.SetSystemBarsVisible -> activity.toggleSystemBar(effect.visible)
                 is MangaReaderEffect.ShareImage -> activity.share(
                     java.io.File(effect.filePath),
                     "image/jpeg"
@@ -285,6 +284,7 @@ fun MangaReaderRouteScreen(
         if (viewTreeObserver.isAlive) {
             viewTreeObserver.addOnWindowFocusChangeListener(windowFocusListener)
         }
+        // 进入页面立即隐藏，随后由下面的 LaunchedEffect 按菜单/弹层状态校正。
         activity.toggleSystemBar(false)
         onDispose {
             val currentObserver = activity.window.decorView.viewTreeObserver
@@ -299,6 +299,8 @@ fun MangaReaderRouteScreen(
         }
     }
 
+    // 系统栏可见性只有一个推导函数：状态变化（本 effect）与弹层关闭后宿主重获焦点
+    // （OnWindowFocusChangeListener）都走它，避免多处 toggle 互相覆盖。
     LaunchedEffect(activity, isTopRoute, state.menuVisible, hasModalOverlay) {
         resolveMangaReaderSystemBarsVisible(
             isTopRoute = isTopRoute,

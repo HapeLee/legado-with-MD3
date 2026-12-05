@@ -825,6 +825,10 @@ class MangaReaderViewModel(
         )
     }
 
+    /**
+     * 只更新菜单状态。宿主的系统栏显隐由 `MangaReaderRouteScreen` 从 `menuVisible` / 弹层状态推导，
+     * ViewModel 不再直接下发系统栏命令，避免两个来源互相覆盖。
+     */
     private fun setMenuVisible(visible: Boolean) {
         _uiState.update {
             it.copy(
@@ -832,7 +836,6 @@ class MangaReaderViewModel(
                 settingsCategory = if (visible) it.settingsCategory else null,
             )
         }
-        _effects.tryEmit(MangaReaderEffect.SetSystemBarsVisible(visible))
     }
 
     private fun openSettings(category: MangaReaderSettingsCategory) {

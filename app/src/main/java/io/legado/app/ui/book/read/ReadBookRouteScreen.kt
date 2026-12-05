@@ -207,7 +207,7 @@ fun ReadBookRouteScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val appUiConfiguration = LocalAppUiConfiguration.current
     val isDarkTheme = appUiConfiguration.isDarkTheme
-    val isEInkMode = appUiConfiguration.appShell.eInkGlobalMode || appUiConfiguration.theme.appTheme == "4"
+    val isEInkMode = appUiConfiguration.isEInkTheme
     val eyeProtectionActive = rememberEyeProtectionActive(
         enabled = state.eyeProtection.enabled,
         autoNight = state.eyeProtection.autoNight,

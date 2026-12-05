@@ -263,7 +263,7 @@ fun AppAlertDialog(
         }
         ComposeEngine.Material -> {
             val uiConfig = LocalAppUiConfiguration.current
-            val isEInkTheme = uiConfig.appShell.eInkGlobalMode || uiConfig.theme.appTheme == "4"
+            val isEInkTheme = uiConfig.isEInkTheme
             if (show) {
                 AlertDialog(
                     onDismissRequest = onDismissRequest,

@@ -74,7 +74,7 @@ fun SplicedColumnGroup(
     val composeEngine = LegadoTheme.composeEngine
     val uiConfig = LocalAppUiConfiguration.current
     val themeSettings = uiConfig.theme
-    val isEInkTheme = uiConfig.appShell.eInkGlobalMode || themeSettings.appTheme == "4"
+    val isEInkTheme = uiConfig.isEInkTheme
     val enableItemDivider = themeSettings.enableItemDivider
     val cornerRadius = when {
         themeSettings.disableSplicedColumnGroupCornerRadius -> 0.dp

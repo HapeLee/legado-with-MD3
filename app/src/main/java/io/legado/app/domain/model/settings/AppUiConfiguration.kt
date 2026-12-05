@@ -14,6 +14,15 @@ data class AppUiConfiguration(
             else -> isSystemDarkTheme
         }
 
+    /**
+     * 是否应走电纸书 UI：全局电纸书模式，或用户选择了电纸书主题。
+     *
+     * [applyRuntimeOverrides] 已在全局模式下把 [ThemeSettings.appTheme] 强制为 `"4"`，
+     * 这里仍显式判断 [AppShellSettings.eInkGlobalMode]，以覆盖未经 override 的配置（预览、单元测试）。
+     */
+    val isEInkTheme: Boolean
+        get() = appShell.eInkGlobalMode || theme.isEInkAppTheme
+
     fun applyRuntimeOverrides(): AppUiConfiguration {
         if (!appShell.eInkGlobalMode) return this
         return copy(

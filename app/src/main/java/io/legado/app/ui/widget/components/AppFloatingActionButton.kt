@@ -134,7 +134,7 @@ private fun FloatingActionButtonByEngine(
 ) {
     val isMiuix = LegadoTheme.composeEngine == ComposeEngine.Miuix
     val uiConfig = LocalAppUiConfiguration.current
-    val isEInkTheme = uiConfig.appShell.eInkGlobalMode || uiConfig.theme.appTheme == "4"
+    val isEInkTheme = uiConfig.isEInkTheme
     val eInkOutlineColor = LegadoTheme.colorScheme.onSurface
     val fabContent: @Composable () -> Unit = {
         if (icon != null) {

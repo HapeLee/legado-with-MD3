@@ -145,7 +145,7 @@ fun SearchBar(
 
     val resolvedTrailingIcon = trailingIcon ?: clearIcon
     val uiConfig = LocalAppUiConfiguration.current
-    val isEInkTheme = uiConfig.appShell.eInkGlobalMode || uiConfig.theme.appTheme == "4"
+    val isEInkTheme = uiConfig.isEInkTheme
     val eInkShape = RoundedCornerShape(32.dp)
     val eInkBorder = if (isEInkTheme) {
         BorderStroke(

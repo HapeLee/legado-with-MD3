@@ -184,7 +184,7 @@ private fun OxygenEInkSwitch(
     enabled: Boolean = true,
 ) {
     val uiConfig = LocalAppUiConfiguration.current
-    val isEInkTheme = uiConfig.appShell.eInkGlobalMode || uiConfig.theme.appTheme == "4"
+    val isEInkTheme = uiConfig.isEInkTheme
     val isDark = LegadoTheme.isDark
     io.oxygenx.material3.ProvideMaterial3Content {
         val colors = if (isEInkTheme) {

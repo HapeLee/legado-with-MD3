@@ -122,7 +122,7 @@ fun ReadBookMenuBar(
     seekState: StateFlow<ReadSeekUiState>,
 ) {
     val uiConfig = LocalAppUiConfiguration.current
-    val isEInkMode = uiConfig.appShell.eInkGlobalMode || uiConfig.theme.appTheme == "4"
+    val isEInkMode = uiConfig.isEInkTheme
     val outlineArgb = LegadoTheme.colorScheme.outline.toArgb()
     val effectiveState = remember(state, isEInkMode, outlineArgb) {
         if (isEInkMode) {
@@ -516,9 +516,7 @@ private fun ReadBookMenuSurface(
     val bottomBarMenuTintColor = readMenuTintColor(state.menuConfig)
         .takeIf { bottomBarVisualState.useTint }
     val isSliderDragging = LocalSliderDragState.current?.isDragging == true
-    val isEInkMode = LocalAppUiConfiguration.current.let {
-        it.appShell.eInkGlobalMode || it.theme.appTheme == "4"
-    }
+    val isEInkMode = LocalAppUiConfiguration.current.isEInkTheme
     val menuSurfaceAlpha = state.menuConfig.readMenuBlurAlpha.coerceIn(0, 100)
     // 拖动时降低不透明度（≤30%），露出背后排版以便实时预览；电纸书模式下保持实心避免正文透出重叠
     val resolvedSurfaceAlpha = resolveReadMenuSurfaceAlpha(

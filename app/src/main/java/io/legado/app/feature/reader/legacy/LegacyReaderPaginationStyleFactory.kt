@@ -28,7 +28,7 @@ object LegacyReaderPaginationStyleFactory : KoinComponent {
     private val appUiConfiguration: AppUiConfigurationGateway by inject()
     fun create(): ReaderAndroidPaginationStyle {
         val settings = readSettings.currentSettings
-        val isEInkMode = appUiConfiguration.currentConfiguration.theme.appTheme == "4"
+        val isEInkMode = appUiConfiguration.currentConfiguration.isEInkTheme
         val bodyStyle = ReaderTextStyle(
             colorArgb = ReadBookConfig.textColor,
             fontSizePx = ReadBookConfig.textSize.toFloat().spToPx(),

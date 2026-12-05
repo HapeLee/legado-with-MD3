@@ -76,7 +76,7 @@ class SearchContentViewModel(
             replaceEnabled = restoredSession?.replaceEnabled ?: false,
             regexReplace = restoredSession?.regexReplace ?: false,
             shouldAutoScroll = searchResultIndex > 0,
-            isEInkMode = appUiConfigurationGateway.currentConfiguration.theme.appTheme == "4",
+            isEInkMode = appUiConfigurationGateway.currentConfiguration.isEInkTheme,
         )
     )
     val uiState = _uiState.asStateFlow()
@@ -94,7 +94,7 @@ class SearchContentViewModel(
         initBook()
         viewModelScope.launch {
             appUiConfigurationGateway.configuration.collect { config ->
-                _uiState.update { it.copy(isEInkMode = config.theme.appTheme == "4") }
+                _uiState.update { it.copy(isEInkMode = config.isEInkTheme) }
             }
         }
     }

@@ -309,7 +309,7 @@ private fun containerColor(style: SeriesIconButtonStyle): Color {
 @Composable
 private fun disabledContainerColor(style: SeriesIconButtonStyle): Color {
     val config = LocalAppUiConfiguration.current
-    val isEInkTheme = config.appShell.eInkGlobalMode || config.theme.appTheme == "4"
+    val isEInkTheme = config.isEInkTheme
     return when (style) {
         SeriesIconButtonStyle.Plain -> Color.Transparent
         SeriesIconButtonStyle.Outlined -> LegadoTheme.colorScheme.surface.copy(alpha = 0f)
@@ -328,7 +328,7 @@ private fun disabledContentColor(contentColor: Color): Color {
 @Composable
 private fun borderStroke(style: SeriesIconButtonStyle, enabled: Boolean): BorderStroke? {
     val config = LocalAppUiConfiguration.current
-    val isEInkTheme = config.appShell.eInkGlobalMode || config.theme.appTheme == "4"
+    val isEInkTheme = config.isEInkTheme
     return when (style) {
         SeriesIconButtonStyle.Outlined -> if (enabled) {
             BorderStroke(1.dp, LegadoTheme.colorScheme.outlineVariant)

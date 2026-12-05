@@ -233,7 +233,7 @@ fun BookInfoScreen(
         mutableStateOf(initiallyUsesDefaultCover)
     }
     val uiConfig = LocalAppUiConfiguration.current
-    val isEInkTheme = uiConfig.appShell.eInkGlobalMode || uiConfig.theme.appTheme == "4"
+    val isEInkTheme = uiConfig.isEInkTheme
     val backdropStyle = state.book?.let {
         resolveBookInfoBackdropStyle(
             book = it,

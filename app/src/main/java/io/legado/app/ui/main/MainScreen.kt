@@ -363,7 +363,7 @@ fun MainScreen(
     val showLabel = !isUnlabeled
     val isMochi = engine == ComposeEngine.Mochi
     val themeSettings = LocalAppUiConfiguration.current.theme
-    val isEInkTheme = themeSettings.appTheme == "4"
+    val isEInkTheme = themeSettings.isEInkAppTheme
     val useMiuixGlassNavigation = engine == ComposeEngine.Miuix && useLiquidGlass &&
         themeSettings.useHyperOs4Components
     val mochiPageBackdrop = if (isMochi && useLiquidGlass) rememberMochiBackdrop(LegadoTheme.colorScheme.background) else null
