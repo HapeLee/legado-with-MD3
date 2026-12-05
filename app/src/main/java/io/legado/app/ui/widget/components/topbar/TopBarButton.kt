@@ -932,13 +932,15 @@ fun TopBarAnimatedActionButton(
                         indication = if (topBarStyle == TopBarButtonStyle.LiquidGlass &&
                             topBarLiquidGlassEnabled()
                         ) null else LocalIndication.current
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier.padding(horizontal = 8.dp),
-                            content = content
-                        )
+                    ) { resolvedContentColor ->
+                        CompositionLocalProvider(LocalContentColor provides resolvedContentColor) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                                content = content
+                            )
+                        }
                     }
                 }
             },
