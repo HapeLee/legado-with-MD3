@@ -39,6 +39,7 @@ internal val backupConfigCategoryIds = setOf(
     "themeConfig",
     "coverConfig",
     "mainNavigation",
+    "homepageSettings",
     "bookshelfSettings",
     "mangaSettings",
     "settings",
@@ -337,6 +338,7 @@ internal fun restoreCategoryTitle(categoryId: String): String = when (categoryId
     "themeConfig" -> stringResource(R.string.backup_theme_settings)
     "coverConfig" -> stringResource(R.string.backup_cover_settings)
     "mainNavigation" -> stringResource(R.string.backup_main_navigation_settings)
+    "homepageSettings" -> stringResource(R.string.backup_homepage_settings)
     "bookshelfSettings" -> stringResource(R.string.backup_bookshelf_settings)
     "mangaSettings" -> stringResource(R.string.backup_manga_settings)
     "settings" -> stringResource(R.string.backup_app_settings)

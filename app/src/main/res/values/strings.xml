@@ -146,6 +146,7 @@
     <string name="backup_theme_settings">Theme and appearance settings</string>
     <string name="backup_cover_settings">Cover generation and display settings</string>
     <string name="backup_main_navigation_settings">Main navigation and bottom bar settings</string>
+    <string name="backup_homepage_settings">Home components and layout settings</string>
     <string name="backup_bookshelf_settings">Bookshelf layout and display settings</string>
     <string name="backup_manga_settings">Manga reading and display settings</string>
     <string name="restore_result_after_count">After restore %1$d items</string>

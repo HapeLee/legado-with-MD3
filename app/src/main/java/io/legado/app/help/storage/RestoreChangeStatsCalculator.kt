@@ -16,6 +16,7 @@ internal object RestoreChangeStatsCalculator {
         "themeConfig",
         "coverConfig",
         "mainNavigation",
+        "homepageSettings",
         "bookshelfSettings",
         "mangaSettings",
         "backgroundResources",

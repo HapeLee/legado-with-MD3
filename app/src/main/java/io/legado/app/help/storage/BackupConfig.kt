@@ -72,6 +72,7 @@ object BackupConfig {
     private const val localBookKey = "localBook"
     private const val mangaKey = "mangaConfig"
     private const val mainNavigationKey = "mainNavigation"
+    private const val homepageSettingsKey = "homepageSettings"
 
     //数据库忽略key
     private const val dbKeyBookmark = "bookmark"
@@ -153,7 +154,8 @@ object BackupConfig {
         PreferKey.threadCount,
         localBookKey,
         mangaKey,
-        mainNavigationKey
+        mainNavigationKey,
+        homepageSettingsKey,
     )
 
     //配置忽略标题
@@ -168,6 +170,7 @@ object BackupConfig {
         appCtx.getString(R.string.local_book),
         appCtx.getString(R.string.manga_config),
         appCtx.getString(R.string.main_navigation_settings),
+        appCtx.getString(R.string.backup_homepage_settings),
     ) }
 
     //备份忽略key
@@ -181,7 +184,8 @@ object BackupConfig {
         PreferKey.threadCount,
         localBookKey,
         mangaKey,
-        mainNavigationKey
+        mainNavigationKey,
+        homepageSettingsKey,
     )
 
     //备份忽略标题
@@ -196,7 +200,16 @@ object BackupConfig {
         appCtx.getString(R.string.local_book),
         appCtx.getString(R.string.manga_config),
         appCtx.getString(R.string.main_navigation_settings),
+        appCtx.getString(R.string.backup_homepage_settings),
     ) }
+
+    // 首页组件与布局配置：覆盖首页组件显示开关、默认集合、阅读目标与隐藏集合。
+    private val homepagePrefKeys = arrayOf(
+        LocalPreferencesKeys.HOME_DASHBOARD_SECTIONS.name,
+        LocalPreferencesKeys.HOME_SOURCE_SET_URL.name,
+        LocalPreferencesKeys.DAILY_READING_GOAL_MINUTES.name,
+        "homepageSourceHidden",
+    )
 
     // 主界面导航配置：与 AppShellSettings.toPrefMap 保持一致。
     private val mainNavigationPrefKeys = arrayOf(
@@ -564,6 +577,7 @@ object BackupConfig {
     const val configCategoryTheme = "themeConfig"
     const val configCategoryCover = "coverConfig"
     const val configCategoryMainNavigation = "mainNavigation"
+    const val configCategoryHomepage = "homepageSettings"
     const val configCategoryBookshelf = "bookshelfSettings"
     const val configCategoryManga = "mangaSettings"
 
@@ -573,6 +587,7 @@ object BackupConfig {
         configCategoryTheme,
         configCategoryCover,
         configCategoryMainNavigation,
+        configCategoryHomepage,
         configCategoryBookshelf,
         configCategoryManga,
     )
@@ -584,6 +599,7 @@ object BackupConfig {
         configCategoryTheme to themeConfigPreferenceKeys,
         configCategoryCover to coverPrefKeys.toSet(),
         configCategoryMainNavigation to mainNavigationPrefKeys.toSet(),
+        configCategoryHomepage to homepagePrefKeys.toSet(),
         configCategoryBookshelf to bookshelfPrefKeys.toSet(),
         configCategoryManga to mangaPrefKeys.toSet(),
     )
@@ -606,6 +622,8 @@ object BackupConfig {
             configCategoryCover -> if (isBackup) !backupIgnoreCoverConfig else !ignoreCoverConfig
             configCategoryMainNavigation ->
                 if (isBackup) !backupIgnoreMainNavigation else !ignoreMainNavigation
+            configCategoryHomepage ->
+                if (isBackup) !backupIgnoreHomepageSettings else !ignoreHomepageSettings
             configCategoryBookshelf ->
                 if (isBackup) !backupIgnoreBookshelfLayout else !ignoreBookshelfLayout
             configCategoryManga -> if (isBackup) !backupIgnoreManga else !ignoreManga
@@ -621,6 +639,7 @@ object BackupConfig {
                 backupIgnoreBookshelfLayout && bookshelfPrefKeys.contains(key) -> false
                 backupIgnoreManga && mangaPrefKeys.contains(key) -> false
                 backupIgnoreMainNavigation && mainNavigationPrefKeys.contains(key) -> false
+                backupIgnoreHomepageSettings && homepagePrefKeys.contains(key) -> false
                 PreferKey.themeMode == key && backupIgnoreThemeMode -> false
                 PreferKey.showRss == key && backupIgnoreShowRss -> false
                 PreferKey.threadCount == key && backupIgnoreThreadCount -> false
@@ -634,6 +653,7 @@ object BackupConfig {
             ignoreBookshelfLayout && bookshelfPrefKeys.contains(key) -> false
             ignoreManga && mangaPrefKeys.contains(key) -> false
             ignoreMainNavigation && mainNavigationPrefKeys.contains(key) -> false
+            ignoreHomepageSettings && homepagePrefKeys.contains(key) -> false
             PreferKey.themeMode == key && ignoreThemeMode -> false
             PreferKey.showRss == key && ignoreShowRss -> false
             PreferKey.threadCount == key && ignoreThreadCount -> false
@@ -661,6 +681,8 @@ object BackupConfig {
         get() = ignoreConfig[mangaKey] == true
     val ignoreMainNavigation: Boolean
         get() = ignoreConfig[mainNavigationKey] == true
+    val ignoreHomepageSettings: Boolean
+        get() = ignoreConfig[homepageSettingsKey] == true
 
     val backupIgnoreReadConfig: Boolean
         get() = backupIgnoreConfig[readConfigKey] == true
@@ -682,6 +704,8 @@ object BackupConfig {
         get() = backupIgnoreConfig[mangaKey] == true
     val backupIgnoreMainNavigation: Boolean
         get() = backupIgnoreConfig[mainNavigationKey] == true
+    val backupIgnoreHomepageSettings: Boolean
+        get() = backupIgnoreConfig[homepageSettingsKey] == true
 
     fun saveIgnoreConfig() {
         val json = GSON.toJson(ignoreConfig)

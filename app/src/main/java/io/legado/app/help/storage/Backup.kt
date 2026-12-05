@@ -19,25 +19,30 @@ import io.legado.app.constant.AppLog
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.repository.HttpTtsRepository
 import io.legado.app.data.appDb
+import io.legado.app.data.local.preferences.LocalPreferencesKeys
 import io.legado.app.data.repository.toGatewayPrefMap
 import io.legado.app.data.repository.toPrefMap
 import io.legado.app.domain.gateway.AppShellSettingsGateway
+import io.legado.app.domain.gateway.CheckSourceSettings
+import io.legado.app.domain.model.DEFAULT_DAILY_READING_GOAL_MINUTES
+import io.legado.app.domain.model.DEFAULT_HOME_DASHBOARD_SECTIONS
 import io.legado.app.domain.model.settings.AppShellSettings
 import io.legado.app.domain.model.settings.BackupSettings
 import io.legado.app.domain.model.settings.BookExportSettings
+import io.legado.app.domain.model.settings.BookshelfSettings
 import io.legado.app.domain.model.settings.ChangeSourceSettings
+import io.legado.app.domain.model.settings.CoverSettings
 import io.legado.app.domain.model.settings.DownloadCacheSettings
 import io.legado.app.domain.model.settings.HomepageSettings
 import io.legado.app.domain.model.settings.ImportBookSettings
 import io.legado.app.domain.model.settings.LabSettings
+import io.legado.app.domain.model.settings.MangaSettings
 import io.legado.app.domain.model.settings.OtherSettings
+import io.legado.app.domain.model.settings.PrivateAccessSettings
 import io.legado.app.domain.model.settings.ReadAloudSettings
 import io.legado.app.domain.model.settings.ReadSettings
-import io.legado.app.domain.model.settings.TranslationSettings
-import io.legado.app.domain.model.settings.BookshelfSettings
-import io.legado.app.domain.model.settings.CoverSettings
-import io.legado.app.domain.model.settings.MangaSettings
 import io.legado.app.domain.model.settings.ThemeSettings
+import io.legado.app.domain.model.settings.TranslationSettings
 import io.legado.app.domain.gateway.BackupSettingsGateway
 import io.legado.app.domain.gateway.ReadSettingsGateway
 import io.legado.app.domain.gateway.ReadStyleGateway
@@ -433,7 +438,38 @@ object Backup {
             putAll(ReadSettings().toGatewayPrefMap())
             putAll(ThemeSettings().toGatewayPrefMap())
             putAll(TranslationSettings().toPrefMap())
+            put(
+                LocalPreferencesKeys.HOME_DASHBOARD_SECTIONS.name,
+                DEFAULT_HOME_DASHBOARD_SECTIONS.joinToString(",") { it.storageValue },
+            )
+            put(LocalPreferencesKeys.HOME_SOURCE_SET_URL.name, "")
+            put(LocalPreferencesKeys.DAILY_READING_GOAL_MINUTES.name, DEFAULT_DAILY_READING_GOAL_MINUTES)
             put("homepageSourceHidden", HomepageSettings().hiddenSourceUrlsJson)
+            // 补齐未通过 *Settings.toPrefMap() 统一导出的用户设置默认值，确保恢复可回滚回默认状态。
+            val checkSourceDefaults = CheckSourceSettings()
+            put(LocalPreferencesKeys.CHECK_SOURCE_TIMEOUT.name, checkSourceDefaults.timeoutMillis)
+            put(LocalPreferencesKeys.CHECK_SOURCE_SEARCH.name, checkSourceDefaults.checkSearch)
+            put(LocalPreferencesKeys.CHECK_SOURCE_DISCOVERY.name, checkSourceDefaults.checkDiscovery)
+            put(LocalPreferencesKeys.CHECK_SOURCE_INFO.name, checkSourceDefaults.checkInfo)
+            put(LocalPreferencesKeys.CHECK_SOURCE_CATEGORY.name, checkSourceDefaults.checkCategory)
+            put(LocalPreferencesKeys.CHECK_SOURCE_CONTENT.name, checkSourceDefaults.checkContent)
+            val privateDefaults = PrivateAccessSettings()
+            put(LocalPreferencesKeys.PRIVATE_VERIFY_ON_ENTER_GROUP.name, privateDefaults.verifyOnEnterGroup)
+            put(LocalPreferencesKeys.PRIVATE_VERIFY_ON_OPEN_BOOK.name, privateDefaults.verifyOnOpenBook)
+            put(LocalPreferencesKeys.PRIVATE_VERIFY_ON_APP_START.name, privateDefaults.verifyOnAppStart)
+            put(LocalPreferencesKeys.PRIVATE_UNLOCK_SCOPE.name, privateDefaults.unlockScope.name)
+            put(LocalPreferencesKeys.PRIVATE_ENABLED.name, privateDefaults.enabled)
+            put(
+                LocalPreferencesKeys.PRIVATE_BACKGROUND_GRACE_SECONDS.name,
+                privateDefaults.backgroundGraceSeconds,
+            )
+            put(LocalPreferencesKeys.EXPLORE_LAYOUT_MODE.name, 0)
+            put(LocalPreferencesKeys.EXPLORE_LAYOUT_GRID_PORTRAIT.name, 3)
+            put(LocalPreferencesKeys.EXPLORE_LAYOUT_GRID_LANDSCAPE.name, 7)
+            put(LocalPreferencesKeys.SEARCH_LAYOUT_MODE.name, 0)
+            put(LocalPreferencesKeys.ENABLE_READ_RECORD.name, true)
+            put(LocalPreferencesKeys.READ_RECORD_DISPLAY_MODE.name, "AGGREGATE")
+            put(LocalPreferencesKeys.READ_RECORD_SKIP_DELETE_CONFIRM.name, false)
         }
         defaultPrefs.forEach { (key, value) ->
             if (key !in configMap && value != null) {

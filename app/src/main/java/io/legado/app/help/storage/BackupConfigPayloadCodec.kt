@@ -24,6 +24,7 @@ internal object BackupConfigPayloadCodec {
     const val themeConfigPayloadFileName = "themeConfigPayload.json"
     const val coverConfigPayloadFileName = "coverConfigPayload.json"
     const val mainNavigationSettingsFileName = "mainNavigationSettings.json"
+    const val homepageSettingsFileName = "homepageSettings.json"
     const val bookshelfSettingsFileName = "bookshelfSettings.json"
     const val mangaSettingsFileName = "mangaSettings.json"
 
@@ -31,6 +32,7 @@ internal object BackupConfigPayloadCodec {
         BackupConfig.configCategoryTheme to themeConfigPayloadFileName,
         BackupConfig.configCategoryCover to coverConfigPayloadFileName,
         BackupConfig.configCategoryMainNavigation to mainNavigationSettingsFileName,
+        BackupConfig.configCategoryHomepage to homepageSettingsFileName,
         BackupConfig.configCategoryBookshelf to bookshelfSettingsFileName,
         BackupConfig.configCategoryManga to mangaSettingsFileName,
     )

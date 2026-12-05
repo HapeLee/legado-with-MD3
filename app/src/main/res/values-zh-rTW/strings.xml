@@ -146,6 +146,7 @@
     <string name="backup_theme_settings">主題與外觀設定</string>
     <string name="backup_cover_settings">封面生成與顯示設定</string>
     <string name="backup_main_navigation_settings">主介面導覽與底欄設定</string>
+    <string name="backup_homepage_settings">首頁元件與版面設定</string>
     <string name="backup_bookshelf_settings">書架版面與顯示設定</string>
     <string name="backup_manga_settings">漫畫閱讀與顯示設定</string>
     <string name="restore_result_after_count">復原後 %1$d 項</string>

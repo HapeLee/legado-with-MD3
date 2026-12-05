@@ -3,6 +3,7 @@ package io.legado.app.help.storage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import io.legado.app.constant.PreferKey
+import io.legado.app.data.local.preferences.LocalPreferencesKeys
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -51,6 +52,10 @@ class BackupConfigPayloadCodecTest {
             PreferKey.appTheme to "2",
             "useDefaultCover" to true,
             "showHome" to true,
+            LocalPreferencesKeys.HOME_DASHBOARD_SECTIONS.name to "recent_book,webdav_backup",
+            LocalPreferencesKeys.HOME_SOURCE_SET_URL.name to "custom://1",
+            LocalPreferencesKeys.DAILY_READING_GOAL_MINUTES.name to 45,
+            "homepageSourceHidden" to "[]",
             "bookshelfSort" to 1,
             "showMangaUi" to true,
         )
@@ -63,6 +68,15 @@ class BackupConfigPayloadCodecTest {
         assertEquals(setOf(PreferKey.appTheme), split.getValue("themeConfig").keys)
         assertEquals(setOf("useDefaultCover"), split.getValue("coverConfig").keys)
         assertEquals(setOf("showHome"), split.getValue("mainNavigation").keys)
+        assertEquals(
+            setOf(
+                LocalPreferencesKeys.HOME_DASHBOARD_SECTIONS.name,
+                LocalPreferencesKeys.HOME_SOURCE_SET_URL.name,
+                LocalPreferencesKeys.DAILY_READING_GOAL_MINUTES.name,
+                "homepageSourceHidden",
+            ),
+            split.getValue("homepageSettings").keys,
+        )
         assertEquals(setOf("bookshelfSort"), split.getValue("bookshelfSettings").keys)
         assertEquals(setOf("showMangaUi"), split.getValue("mangaSettings").keys)
         assertEquals(values.size, split.values.sumOf { it.size })

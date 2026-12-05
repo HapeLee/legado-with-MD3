@@ -51,4 +51,20 @@ class RestoreChangeStatsCalculatorTest {
         assertEquals(1, stats.updatedCount)
         assertEquals(1, stats.deletedCount)
     }
+
+    @Test
+    fun `counts homepageSettings config keys independently`() {
+        val before = mapOf(
+            "homepageSettings" to """{"home_dashboard_sections":"recent_book","daily_reading_goal_minutes":30}""",
+        )
+        val after = mapOf(
+            "homepageSettings" to """{"home_dashboard_sections":"recent_book,webdav_backup","daily_reading_goal_minutes":30,"home_source_set_url":"custom://1"}""",
+        )
+
+        val stats = RestoreChangeStatsCalculator.calculate("homepageSettings", before, after)
+
+        assertEquals(1, stats.addedCount)
+        assertEquals(1, stats.updatedCount)
+        assertEquals(0, stats.deletedCount)
+    }
 }

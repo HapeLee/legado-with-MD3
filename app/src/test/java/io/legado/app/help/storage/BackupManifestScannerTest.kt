@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import com.google.gson.JsonParser
 import io.legado.app.constant.PreferKey
+import io.legado.app.data.local.preferences.LocalPreferencesKeys
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -86,5 +87,27 @@ class BackupManifestScannerTest {
         assertEquals(0, scan.categories.count { it.id == "readConfig" })
         assertTrue(categories.single().files.contains(BackupRestoreCategoryCatalog.legacyReadConfigFileName))
         assertTrue(categories.single().files.contains(BackupRestoreCategoryCatalog.legacyShareReadConfigFileName))
+    }
+
+    @Test
+    fun `homepage settings payload scans as configured category with item count`() {
+        val root = folder.root
+        File(root, BackupConfigPayloadCodec.homepageSettingsFileName).writeText(
+            BackupConfigPayloadCodec.encodeCategory(
+                values = mapOf(
+                    LocalPreferencesKeys.HOME_DASHBOARD_SECTIONS.name to "recent_book,webdav_backup",
+                    LocalPreferencesKeys.HOME_SOURCE_SET_URL.name to "",
+                    LocalPreferencesKeys.DAILY_READING_GOAL_MINUTES.name to 30,
+                    "homepageSourceHidden" to "[]",
+                ),
+            ).json!!,
+        )
+
+        val categories = BackupManifestScanner.scanConfigCategories(root).associateBy { it.id }
+        val homepage = categories.getValue(BackupConfig.configCategoryHomepage)
+
+        assertEquals(BACKUP_MANIFEST_STATUS_CONFIGURED, homepage.status)
+        assertEquals(4, homepage.itemCount)
+        assertTrue(homepage.configKeys.contains(LocalPreferencesKeys.HOME_DASHBOARD_SECTIONS.name))
     }
 }

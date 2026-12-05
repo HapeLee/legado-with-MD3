@@ -1365,7 +1365,7 @@ object Restore : KoinComponent {
             "dictRule", "keyboardAssists", "homepageModules", "homepageCustomSets",
             "highlightRule", "highlightTagRule", "tagGroupRule", "server",
             "readSettings", "themeConfig", "coverConfig", "mainNavigation",
-            "bookshelfSettings", "mangaSettings", "settings",
+            "homepageSettings", "bookshelfSettings", "mangaSettings", "settings",
             "backgroundResources", "configResources", "bubblePackages" -> listOf(category)
             else -> return false
         }
@@ -1381,6 +1381,7 @@ object Restore : KoinComponent {
         category == "themeConfig" -> BackupConfig.ignoreThemeConfig
         category == "coverConfig" -> BackupConfig.ignoreCoverConfig
         category == "mainNavigation" -> BackupConfig.ignoreMainNavigation
+        category == "homepageSettings" -> BackupConfig.ignoreHomepageSettings
         category == "bookshelfSettings" -> BackupConfig.ignoreBookshelfLayout
         category == "mangaSettings" -> BackupConfig.ignoreManga
         else -> false

@@ -44,6 +44,7 @@ internal object BackupRestoreCategoryCatalog {
         "themeConfig" to listOf(BackupConfigPayloadCodec.themeConfigPayloadFileName),
         "coverConfig" to listOf(BackupConfigPayloadCodec.coverConfigPayloadFileName),
         "mainNavigation" to listOf(BackupConfigPayloadCodec.mainNavigationSettingsFileName),
+        "homepageSettings" to listOf(BackupConfigPayloadCodec.homepageSettingsFileName),
         "bookshelfSettings" to listOf(BackupConfigPayloadCodec.bookshelfSettingsFileName),
         "mangaSettings" to listOf(BackupConfigPayloadCodec.mangaSettingsFileName),
         "settings" to listOf("config.xml"),
