@@ -70,6 +70,7 @@ import io.legado.app.BuildConfig
 import io.legado.app.R
 import io.legado.app.base.BaseComposeActivity
 import io.legado.app.constant.AppConst.appInfo
+import io.legado.app.constant.AppLog
 import io.legado.app.constant.EventBus
 import io.legado.app.core.ui.player.playerUnderlaySemantics
 import io.legado.app.data.repository.BookRepository
@@ -1212,11 +1213,29 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
                 return@launch
             } ?: return@launch
             if (lastBackupFile.lastModify - LocalConfig.lastBackup > DateUtils.MINUTE_IN_MILLIS) {
-                LocalConfig.lastBackup = lastBackupFile.lastModify
                 alert(R.string.restore, R.string.webdav_after_local_restore_confirm) {
-                    cancelButton()
+                    cancelButton {
+                        LocalConfig.lastBackup = lastBackupFile.lastModify
+                    }
                     okButton {
-                        viewModel.restoreWebDav(lastBackupFile.name)
+                        toastOnUi(R.string.on_restore)
+                        lifecycleScope.launch {
+                            viewModel.restoreWebDav(lastBackupFile.name)
+                                .onSuccess { result ->
+                                    if (result.success) {
+                                        if (LocalConfig.lastBackup < lastBackupFile.lastModify) {
+                                            LocalConfig.lastBackup = lastBackupFile.lastModify
+                                        }
+                                        toastOnUi(R.string.restore_success)
+                                    } else {
+                                        toastOnUi(R.string.restore_fail)
+                                    }
+                                }
+                                .onFailure { error ->
+                                    AppLog.put("WebDav恢复出错\n${error.localizedMessage}", error)
+                                    toastOnUi(R.string.restore_fail)
+                                }
+                        }
                     }
                 }
             }
