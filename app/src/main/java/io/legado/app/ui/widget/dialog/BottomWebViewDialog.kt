@@ -15,6 +15,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.webkit.ConsoleMessage
@@ -166,6 +167,7 @@ class BottomWebViewDialog() : BottomSheetDialogFragment(R.layout.dialog_web_view
     private var originOrientation: Int? = null
     private var needClearHistory = true
     private var isBasicJsInjected = false
+    private var webViewInsetsPreDrawListener: ViewTreeObserver.OnPreDrawListener? = null
 
     override fun onAttach(context: Context) {
         super.onAttach(context)
@@ -455,6 +457,7 @@ class BottomWebViewDialog() : BottomSheetDialogFragment(R.layout.dialog_web_view
         super.onViewCreated(view, savedInstanceState)
         view.setBackgroundColor(0)
         binding.webViewContainer.addView(currentWebView)
+        observeWebViewInsets()
         observeAppTheme()
         lifecycleScope.launch(IO) {
             val args = arguments
@@ -543,6 +546,34 @@ class BottomWebViewDialog() : BottomSheetDialogFragment(R.layout.dialog_web_view
             }
             false
         }
+    }
+
+    private fun observeWebViewInsets() {
+        val container = binding.webViewContainer
+        val location = IntArray(2)
+        var windowInsets: WindowInsetsCompat? = null
+        var appliedTop = -1
+        ViewCompat.setOnApplyWindowInsetsListener(container) { view, insets ->
+            windowInsets = insets
+            view.getLocationInWindow(location)
+            appliedTop = location[1].coerceAtLeast(0)
+            // The sheet's offset and Material's native padding already avoid part (or all)
+            // of the top safe area. Only forward the remaining overlap to WebView's CSS.
+            insets.inset(0, appliedTop, 0, 0)
+        }
+        webViewInsetsPreDrawListener = ViewTreeObserver.OnPreDrawListener {
+            val insets = windowInsets
+            if (insets != null && container.isShown) {
+                container.getLocationInWindow(location)
+                if (location[1].coerceAtLeast(0) != appliedTop) {
+                    // Dragging offsets an ancestor without dispatching new system Insets.
+                    // Always reuse the original values so repeated moves don't accumulate.
+                    ViewCompat.dispatchApplyWindowInsets(container, insets)
+                }
+            }
+            true
+        }.also(container.viewTreeObserver::addOnPreDrawListener)
+        ViewCompat.requestApplyInsets(container)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -689,6 +720,11 @@ class BottomWebViewDialog() : BottomSheetDialogFragment(R.layout.dialog_web_view
 
     override fun onDestroyView() {
         customWebViewCallback?.onCustomViewHidden()
+        webViewInsetsPreDrawListener?.let {
+            binding.webViewContainer.viewTreeObserver.removeOnPreDrawListener(it)
+        }
+        webViewInsetsPreDrawListener = null
+        ViewCompat.setOnApplyWindowInsetsListener(binding.webViewContainer, null)
         binding.webViewContainer.removeView(currentWebView)
         currentWebView.removeAllViews()
         currentWebView.destroy()
