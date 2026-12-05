@@ -1,6 +1,9 @@
 package io.legado.app.help.storage
 
 import io.legado.app.constant.PreferKey
+import io.legado.app.domain.model.settings.ReadSettings
+import io.legado.app.utils.GSON
+import io.legado.app.utils.fromJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
@@ -129,5 +132,29 @@ class NormalizeConfigMapTest {
         )
         assertFalse(result.containsKey(PreferKey.bookInfoNetworkCoverBackground))
         assertFalse(result.containsKey(PreferKey.bookInfoDefaultCoverBackground))
+    }
+
+    @Test
+    fun `部分阅读设置保留基础字段并覆盖备份字段`() {
+        val merged = mergeReadSettingsJson(
+            base = ReadSettings(menuAlpha = 80, readBrightness = 77),
+            overlayJson = """{"menuAlpha":55}""",
+        )
+        val settings = GSON.fromJsonObject<ReadSettings>(merged).getOrThrow()
+
+        assertEquals(55, settings.menuAlpha)
+        assertEquals(77, settings.readBrightness)
+    }
+
+    @Test
+    fun `清空基础值时缺失阅读设置字段回到默认值`() {
+        val merged = mergeReadSettingsJson(
+            base = ReadSettings(),
+            overlayJson = """{"menuAlpha":55}""",
+        )
+        val settings = GSON.fromJsonObject<ReadSettings>(merged).getOrThrow()
+
+        assertEquals(55, settings.menuAlpha)
+        assertEquals(ReadSettings().readBrightness, settings.readBrightness)
     }
 }

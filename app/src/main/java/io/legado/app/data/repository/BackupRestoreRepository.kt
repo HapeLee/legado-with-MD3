@@ -26,8 +26,9 @@ class BackupRestoreRepository : BackupRestoreGateway {
         uri: String,
         mode: RestoreMode,
         selectedCategories: Set<String>,
+        categoryModes: Map<String, RestoreMode>,
     ): RestoreOperationResult = withContext(IO) {
-        Restore.restore(appCtx, uri.toUri(), mode, selectedCategories)
+        Restore.restore(appCtx, uri.toUri(), mode, selectedCategories, categoryModes)
     }
 
     override suspend fun previewLocal(uri: String): RestorePreview = withContext(IO) {

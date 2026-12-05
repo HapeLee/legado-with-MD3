@@ -1,6 +1,9 @@
 package io.legado.app.help.storage
 
+import com.google.gson.JsonParser
 import io.legado.app.constant.PreferKey
+import io.legado.app.domain.model.settings.ReadSettings
+import io.legado.app.utils.GSON
 
 /**
  * 把 config.xml 解析出的原始键值规整为可直接批量写入设置存储的 map（纯函数，便于 JVM 单测）：
@@ -55,4 +58,24 @@ internal fun normalizeConfigMap(
         }
     }
     return finalMap
+}
+
+/**
+ * 按字段合并阅读设置 JSON。
+ *
+ * [base] 提供备份中缺失字段的值；overlay 中实际存在的字段才覆盖基础值，
+ * 这样“使用备份内容”不会把旧备份缺少的新字段重置为默认值。
+ */
+internal fun mergeReadSettingsJson(
+    base: ReadSettings,
+    overlayJson: String,
+): String {
+    val overlay = JsonParser.parseString(overlayJson)
+        .takeIf { it.isJsonObject }?.asJsonObject
+        ?: error("阅读设置格式无效")
+    val merged = GSON.toJsonTree(base).asJsonObject
+    overlay.entrySet().forEach { (key, value) ->
+        merged.add(key, value)
+    }
+    return merged.toString()
 }

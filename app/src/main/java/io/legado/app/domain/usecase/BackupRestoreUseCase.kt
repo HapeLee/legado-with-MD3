@@ -21,8 +21,9 @@ class BackupRestoreUseCase(
         uri: String,
         mode: RestoreMode,
         selectedCategories: Set<String> = emptySet(),
+        categoryModes: Map<String, RestoreMode> = emptyMap(),
     ): RestoreOperationResult {
-        return gateway.restoreLocal(uri, mode, selectedCategories)
+        return gateway.restoreLocal(uri, mode, selectedCategories, categoryModes)
     }
 
     suspend fun previewLocal(uri: String): RestorePreview {
