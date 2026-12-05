@@ -31,6 +31,7 @@ import io.legado.app.R
 import io.legado.app.domain.model.RestoreMode
 import io.legado.app.domain.model.RestorePreview
 import io.legado.app.ui.theme.LegadoTheme
+import io.legado.app.ui.theme.LocalBottomOverlayPadding
 import io.legado.app.ui.theme.adaptiveContentPadding
 import io.legado.app.ui.widget.components.AppScaffold
 import io.legado.app.ui.widget.components.button.PrimaryButton
@@ -77,6 +78,7 @@ internal fun RestorePreviewScreen(
         },
     ).filter { it.second.isNotEmpty() }
     var showRestoreModeSheet by rememberSaveable { mutableStateOf(false) }
+    val bottomOverlayPadding = LocalBottomOverlayPadding.current
     val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
     AppScaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -95,7 +97,13 @@ internal fun RestorePreviewScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
+                    .let {
+                        if (bottomOverlayPadding > 0.dp) {
+                            it.padding(bottom = bottomOverlayPadding)
+                        } else {
+                            it.navigationBarsPadding()
+                        }
+                    }
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {

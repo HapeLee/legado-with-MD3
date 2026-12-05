@@ -1,7 +1,5 @@
 package io.legado.app.ui.main.home
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -87,10 +85,11 @@ import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.domain.model.HomeDashboardSection
 import io.legado.app.domain.model.MAX_DAILY_READING_GOAL_MINUTES
-import io.legado.app.lib.permission.Permissions
-import io.legado.app.lib.permission.PermissionsCompat
-import io.legado.app.ui.config.backupConfig.BackupOptionSheet
-import io.legado.app.ui.config.backupConfig.RestoreOptionSheet
+import io.legado.app.ui.config.backupConfig.BackupConfigDialog
+import io.legado.app.ui.config.backupConfig.BackupConfigIntent
+import io.legado.app.ui.config.backupConfig.BackupConfigSheet
+import io.legado.app.ui.config.backupConfig.BackupConfigViewModel
+import io.legado.app.ui.config.backupConfig.BackupRestoreWorkflowHost
 import io.legado.app.ui.main.homepage.HomepageFeedActions
 import io.legado.app.ui.main.homepage.HomepageManageActions
 import io.legado.app.ui.main.homepage.HomepageModuleFeed
@@ -119,11 +118,9 @@ import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.ui.widget.components.topbar.GlassMediumFlexibleTopAppBar
 import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
 import io.legado.app.ui.widget.components.topbar.TopBarActionButton
-import io.legado.app.utils.isContentScheme
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import io.legado.app.utils.sendToClip
-import io.legado.app.utils.takePersistablePermissionSafely
 import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -156,10 +153,12 @@ fun HomeRouteScreen(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     viewModel: HomeViewModel = koinViewModel(),
     homepageViewModel: HomepageViewModel = koinViewModel(),
+    backupViewModel: BackupConfigViewModel = koinViewModel(),
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val homepageState by homepageViewModel.uiState.collectAsStateWithLifecycle()
+    val backupState by backupViewModel.uiState.collectAsStateWithLifecycle()
     var previewBook by remember { mutableStateOf<SearchBook?>(null) }
     var previewSharedCoverKey by remember { mutableStateOf<String?>(null) }
 
@@ -235,79 +234,24 @@ fun HomeRouteScreen(
         )
     }
 
-    var pendingBackupDestination by remember {
-        mutableStateOf<HomeBackupDestination?>(null)
-    }
-    val backupDirectoryLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree(),
-    ) { uri ->
-        val destination = pendingBackupDestination
-        pendingBackupDestination = null
-        if (uri != null && destination != null) {
-            uri.takePersistablePermissionSafely(context)
-            val path = if (uri.isContentScheme()) {
-                uri.toString()
-            } else {
-                uri.path.orEmpty()
-            }
-            if (path.isNotEmpty()) {
-                viewModel.onIntent(
-                    HomeIntent.BackupDirectorySelected(
-                        destination = destination,
-                        path = path,
-                    )
-                )
-            }
-        }
-    }
-    val restoreFileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        uri?.let {
-            viewModel.onIntent(HomeIntent.RestoreLocalFileSelected(it.toString()))
-        }
-    }
-
-    LaunchedEffect(viewModel, context) {
+    LaunchedEffect(viewModel) {
         viewModel.effects.collectLatest { effect ->
             when (effect) {
                 is HomeEffect.OpenBook -> onOpenBook(effect.book)
                 HomeEffect.OpenBackupSettings -> onOpenBackupSettings()
-                is HomeEffect.SelectBackupDirectory -> {
-                    pendingBackupDestination = effect.destination
-                    runCatching { backupDirectoryLauncher.launch(null) }
-                }
-
-                is HomeEffect.RequestBackupStoragePermission -> {
-                    PermissionsCompat.Builder()
-                        .addPermissions(*Permissions.Group.STORAGE)
-                        .rationale(R.string.tip_perm_request_storage)
-                        .onGranted {
-                            viewModel.onIntent(
-                                HomeIntent.BackupDirectorySelected(
-                                    destination = effect.destination,
-                                    path = effect.path,
-                                )
-                            )
-                        }
-                        .request()
-                }
-
-                HomeEffect.SelectRestoreFile -> {
-                    restoreFileLauncher.launch(arrayOf("application/zip"))
-                }
-
-                is HomeEffect.ShowMessage -> {
-                    val message = buildString {
-                        append(context.getString(effect.messageRes))
-                        effect.detail?.takeIf { it.isNotBlank() }?.let {
-                            append('\n')
-                            append(it)
-                        }
-                    }
-                    context.toastOnUi(message)
-                }
             }
+        }
+    }
+
+    LaunchedEffect(backupState.backupResult) {
+        if (backupState.backupResult?.webDavUploadSucceeded == true) {
+            viewModel.onIntent(HomeIntent.RetryBackupInfo)
+        }
+    }
+
+    LaunchedEffect(backupState.restoreResult) {
+        if (backupState.restoreResult?.success == true) {
+            viewModel.onIntent(HomeIntent.RetryBackupInfo)
         }
     }
 
@@ -332,53 +276,71 @@ fun HomeRouteScreen(
         }
     }
 
-    HomeScreen(
-        state = state,
-        homepageState = homepageState,
-        homepageFeedActions = feedActions,
-        homepageManageActions = manageActions,
-        onIntent = viewModel::onIntent,
-        onRefreshHomepage = homepageViewModel::onRefresh,
-        onToggleHomepageManage = homepageViewModel::toggleManageMode,
-        onNavigateToReadRecord = onNavigateToReadRecord,
-        onNavigateToReadRecordOverview = onNavigateToReadRecordOverview,
-        onHomepageBookLongClick = { book, sharedCoverKey ->
-            previewBook = book
-            previewSharedCoverKey = sharedCoverKey
-        },
-        sharedTransitionScope = sharedTransitionScope,
-        animatedVisibilityScope = animatedVisibilityScope,
-    )
+    BackupRestoreWorkflowHost(
+        viewModel = backupViewModel,
+        onShowMessage = { message, _ -> context.toastOnUi(message) },
+    ) { hostBackupState, onBackupIntent ->
+        val syncedHomeState = remember(state, hostBackupState.activeDialog) {
+            state.copy(isBackupActionRunning = hostBackupState.activeDialog is BackupConfigDialog.Loading)
+        }
+        HomeScreen(
+            state = syncedHomeState,
+            homepageState = homepageState,
+            homepageFeedActions = feedActions,
+            homepageManageActions = manageActions,
+            onIntent = { intent ->
+                when (intent) {
+                    HomeIntent.BackupClick -> onBackupIntent(
+                        BackupConfigIntent.OpenSheet(BackupConfigSheet.BackupOptions)
+                    )
+                    HomeIntent.RestoreClick -> onBackupIntent(
+                        BackupConfigIntent.OpenSheet(BackupConfigSheet.RestoreOptions)
+                    )
+                    else -> viewModel.onIntent(intent)
+                }
+            },
+            onRefreshHomepage = homepageViewModel::onRefresh,
+            onToggleHomepageManage = homepageViewModel::toggleManageMode,
+            onNavigateToReadRecord = onNavigateToReadRecord,
+            onNavigateToReadRecordOverview = onNavigateToReadRecordOverview,
+            onHomepageBookLongClick = { book, sharedCoverKey ->
+                previewBook = book
+                previewSharedCoverKey = sharedCoverKey
+            },
+            sharedTransitionScope = sharedTransitionScope,
+            animatedVisibilityScope = animatedVisibilityScope,
+        )
 
-    SearchBookPreviewSheet(
-        data = previewBook,
-        shelfState = previewBook?.let { homepageViewModel.getCurrentBookShelfState(it) },
-        sharedCoverKey = previewSharedCoverKey,
-        onDismissRequest = { previewBook = null },
-        onOpenDetail = { book, sharedCoverKey ->
-            previewBook = null
-            onNavigateToBookInfo(
-                book.name,
-                book.author,
-                book.bookUrl,
-                book.origin,
-                book.coverUrl,
-                sharedCoverKey,
-            )
-        },
-        onAddToShelf = { book ->
-            homepageViewModel.onAddToShelf(book)
-        },
-    )
+        SearchBookPreviewSheet(
+            data = previewBook,
+            shelfState = previewBook?.let { homepageViewModel.getCurrentBookShelfState(it) },
+            sharedCoverKey = previewSharedCoverKey,
+            onDismissRequest = { previewBook = null },
+            onOpenDetail = { book, sharedCoverKey ->
+                previewBook = null
+                onNavigateToBookInfo(
+                    book.name,
+                    book.author,
+                    book.bookUrl,
+                    book.origin,
+                    book.coverUrl,
+                    sharedCoverKey,
+                )
+            },
+            onAddToShelf = { book ->
+                homepageViewModel.onAddToShelf(book)
+            },
+        )
 
-    BookshelfConflictSheet(
-        conflict = homepageState.bookshelfConflict,
-        isResolving = homepageState.isResolvingBookshelfConflict,
-        onDismissRequest = homepageViewModel::dismissBookshelfConflict,
-        onOpenExistingBook = homepageViewModel::openBookshelfConflictBook,
-        onCoexist = homepageViewModel::coexistWithBookshelfConflict,
-        onMigrate = homepageViewModel::migrateBookshelfConflict,
-    )
+        BookshelfConflictSheet(
+            conflict = homepageState.bookshelfConflict,
+            isResolving = homepageState.isResolvingBookshelfConflict,
+            onDismissRequest = homepageViewModel::dismissBookshelfConflict,
+            onOpenExistingBook = homepageViewModel::openBookshelfConflictBook,
+            onCoexist = homepageViewModel::coexistWithBookshelfConflict,
+            onMigrate = homepageViewModel::migrateBookshelfConflict,
+        )
+    }
 }
 
 @OptIn(
@@ -1348,20 +1310,6 @@ private fun HomeDialogs(
         dismissText = stringResource(R.string.cancel),
         onDismiss = { onIntent(HomeIntent.DismissDialog) },
     )
-
-    val restoreDialog = dialog as? HomeDialog.ConfirmRestore
-    AppAlertDialog(
-        show = restoreDialog != null,
-        onDismissRequest = { onIntent(HomeIntent.DismissDialog) },
-        title = stringResource(R.string.restore_confirmation),
-        text = restoreDialog?.let {
-            stringResource(R.string.home_webdav_restore_confirmation, it.backupName)
-        },
-        confirmText = stringResource(R.string.ok),
-        onConfirm = { onIntent(HomeIntent.ConfirmRestore) },
-        dismissText = stringResource(R.string.cancel),
-        onDismiss = { onIntent(HomeIntent.DismissDialog) },
-    )
 }
 
 @Composable
@@ -1377,31 +1325,6 @@ private fun HomeSheets(
         onSectionVisibilityChanged = { section, visible ->
             onIntent(HomeIntent.SetSectionVisible(section, visible))
         },
-    )
-    BackupOptionSheet(
-        show = sheet is HomeSheet.BackupOptions,
-        onDismissRequest = { onIntent(HomeIntent.DismissSheet) },
-        onBackupToLocal = {
-            onIntent(
-                HomeIntent.BackupDestinationSelected(HomeBackupDestination.Local)
-            )
-        },
-        onBackupToNetwork = {
-            onIntent(
-                HomeIntent.BackupDestinationSelected(HomeBackupDestination.WebDav)
-            )
-        },
-        onBackupToLocalAndNetwork = {
-            onIntent(
-                HomeIntent.BackupDestinationSelected(HomeBackupDestination.LocalAndWebDav)
-            )
-        },
-    )
-    RestoreOptionSheet(
-        show = sheet is HomeSheet.RestoreOptions,
-        onDismissRequest = { onIntent(HomeIntent.DismissSheet) },
-        onRestoreFromLocal = { onIntent(HomeIntent.RestoreFromLocal) },
-        onRestoreFromNetwork = { onIntent(HomeIntent.RestoreFromNetwork) },
     )
 }
 

@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -92,10 +93,45 @@ fun BackupConfigRouteScreen(
     onBackClick: () -> Unit,
     viewModel: BackupConfigViewModel = koinViewModel(),
 ) {
-    val context = LocalContext.current
-    val state = viewModel.uiState.collectAsStateWithLifecycle().value
     val snackbarHostState = remember { SnackbarHostState() }
     val backupRestoreListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+
+    BackupRestoreWorkflowHost(
+        viewModel = viewModel,
+        onShowMessage = { message, severity ->
+            snackbarHostState.showSnackbar(
+                BackupConfigSnackbarVisuals(
+                    message = message,
+                    severity = severity,
+                )
+            )
+        },
+    ) { state, onIntent ->
+        BackupConfigScreen(
+            state = state,
+            listState = backupRestoreListState,
+            onIntent = onIntent,
+            onBackClick = onBackClick,
+            snackbarHostState = snackbarHostState,
+        )
+    }
+}
+
+/**
+ * 备份与恢复的统一宿主流程。
+ *
+ * 供备份配置页和首页 WebDAV 组件共用，确保目录选择、权限申请、进度反馈、
+ * 备份清单、恢复预览与恢复结果在所有入口保持完全一致。
+ */
+@Composable
+fun BackupRestoreWorkflowHost(
+    viewModel: BackupConfigViewModel,
+    onShowMessage: suspend (message: String, severity: BackupConfigMessageSeverity) -> Unit,
+    content: @Composable (state: BackupConfigUiState, onIntent: (BackupConfigIntent) -> Unit) -> Unit,
+) {
+    val context = LocalContext.current
+    val state = viewModel.uiState.collectAsStateWithLifecycle().value
+    val currentOnShowMessage by rememberUpdatedState(onShowMessage)
     val selectBackupPathLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -132,27 +168,23 @@ fun BackupConfigRouteScreen(
     ) { uri -> uri?.let { ImportOldData.importUri(context, it) } }
 
     // Host Effect 生命周期：effects 是选择文件、权限、提示等一次性宿主动作。
-    // 当前宿主进入组合时开始收集，离开组合后协程取消；未消费的 Effect 由 SharedFlow
+    // 当前宿主进入组合时开始收集，离开组合后协程取消；未消费的 Effect 由 Channel
     // 缓冲，下次进入继续处理，避免跨页面泄漏或重复弹出。
-    LaunchedEffect(Unit) {
+    LaunchedEffect(viewModel) {
         viewModel.effects.collectLatest { effect ->
             when (effect) {
                 BackupConfigEffect.LaunchBackupDirectoryPicker -> selectBackupPathLauncher.launch(null)
                 BackupConfigEffect.LaunchBackupAndRunDirectoryPicker ->
                     backupAndSelectLauncher.launch(null)
                 BackupConfigEffect.BackupDirectorySelectionCancelled ->
-                    snackbarHostState.showSnackbar(
-                        BackupConfigSnackbarVisuals(
-                            message = context.getString(R.string.backup_directory_not_selected),
-                            severity = BackupConfigMessageSeverity.INFO,
-                        )
+                    currentOnShowMessage(
+                        context.getString(R.string.backup_directory_not_selected),
+                        BackupConfigMessageSeverity.INFO,
                     )
                 BackupConfigEffect.RestoreFileSelectionCancelled ->
-                    snackbarHostState.showSnackbar(
-                        BackupConfigSnackbarVisuals(
-                            message = context.getString(R.string.restore_file_not_selected),
-                            severity = BackupConfigMessageSeverity.INFO,
-                        )
+                    currentOnShowMessage(
+                        context.getString(R.string.restore_file_not_selected),
+                        BackupConfigMessageSeverity.INFO,
                     )
                 BackupConfigEffect.LaunchRestoreFilePicker ->
                     restoreFileLauncher.launch(arrayOf("application/zip"))
@@ -172,12 +204,7 @@ fun BackupConfigRouteScreen(
                     val message = effect.argument?.let {
                         context.getString(effect.messageRes, it)
                     } ?: context.getString(effect.messageRes)
-                    snackbarHostState.showSnackbar(
-                        BackupConfigSnackbarVisuals(
-                            message = message,
-                            severity = effect.severity,
-                        )
-                    )
+                    currentOnShowMessage(message, effect.severity)
                 }
             }
         }
@@ -198,13 +225,7 @@ fun BackupConfigRouteScreen(
             state = state.restorePreview,
             onIntent = onIntent,
         )
-        else -> BackupConfigScreen(
-            state = state,
-            listState = backupRestoreListState,
-            onIntent = onIntent,
-            onBackClick = onBackClick,
-            snackbarHostState = snackbarHostState,
-        )
+        else -> content(state, onIntent)
     }
     // 选择页、结果弹窗和确认/加载弹窗属于宿主层，页面切换时也必须继续显示。
     BackupConfigSheets(state, onIntent)

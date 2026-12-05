@@ -25,6 +25,7 @@ import io.legado.app.domain.model.BackupCategoryStatus
 
 import io.legado.app.domain.model.BackupOperationResult
 import io.legado.app.ui.theme.LegadoTheme
+import io.legado.app.ui.theme.LocalBottomOverlayPadding
 import io.legado.app.ui.theme.adaptiveContentPadding
 import io.legado.app.ui.widget.components.AppScaffold
 import io.legado.app.ui.widget.components.CollapsibleHeader
@@ -65,6 +66,7 @@ internal fun BackupManifestScreen(
         !result.success ||
         result.webDavFailureKind != null ||
         result.localBackupError != null
+    val bottomOverlayPadding = LocalBottomOverlayPadding.current
     val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
     AppScaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -80,7 +82,8 @@ internal fun BackupManifestScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = adaptiveContentPadding(
                 top = paddingValues.calculateTopPadding(),
-                bottom = paddingValues.calculateBottomPadding() + 24.dp,
+                bottom = (paddingValues.calculateBottomPadding() + 24.dp)
+                    .coerceAtLeast(bottomOverlayPadding),
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
