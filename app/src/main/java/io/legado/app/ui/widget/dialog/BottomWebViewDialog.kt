@@ -168,10 +168,30 @@ class BottomWebViewDialog() : BottomSheetDialogFragment(R.layout.dialog_web_view
     private var needClearHistory = true
     private var isBasicJsInjected = false
     private var webViewInsetsPreDrawListener: ViewTreeObserver.OnPreDrawListener? = null
+    private var webViewWindowInsets: WindowInsets? = null
+    private val webViewLocation = IntArray(2)
+    private var webViewAppliedTop = -1
 
     override fun onAttach(context: Context) {
         super.onAttach(context)
-        currentWebView = WebView(context)
+        currentWebView = object : WebView(context) {
+            override fun dispatchApplyWindowInsets(insets: WindowInsets): WindowInsets {
+                // WebView M144's non-fullscreen safe areas require Android 10+.
+                // Keep older WebViews' Insets (including API 28 cutouts) untouched.
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    return super.dispatchApplyWindowInsets(insets)
+                }
+                webViewWindowInsets = insets
+                getLocationInWindow(webViewLocation)
+                webViewAppliedTop = webViewLocation[1].coerceAtLeast(0)
+                // The sheet's offset and Material's padding already avoid this part
+                // of the top safe area. Preserve Chromium's own Insets listener.
+                super.dispatchApplyWindowInsets(insets.inset(0, webViewAppliedTop, 0, 0))
+                // Android 10 forwards a child's return value to its next sibling.
+                // Only the WebView should receive the adjusted Insets, not video.
+                return insets
+            }
+        }
         initWebViewBaseConfig()
     }
 
@@ -549,31 +569,20 @@ class BottomWebViewDialog() : BottomSheetDialogFragment(R.layout.dialog_web_view
     }
 
     private fun observeWebViewInsets() {
-        val container = binding.webViewContainer
-        val location = IntArray(2)
-        var windowInsets: WindowInsetsCompat? = null
-        var appliedTop = -1
-        ViewCompat.setOnApplyWindowInsetsListener(container) { view, insets ->
-            windowInsets = insets
-            view.getLocationInWindow(location)
-            appliedTop = location[1].coerceAtLeast(0)
-            // The sheet's offset and Material's native padding already avoid part (or all)
-            // of the top safe area. Only forward the remaining overlap to WebView's CSS.
-            insets.inset(0, appliedTop, 0, 0)
-        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         webViewInsetsPreDrawListener = ViewTreeObserver.OnPreDrawListener {
-            val insets = windowInsets
-            if (insets != null && container.isShown) {
-                container.getLocationInWindow(location)
-                if (location[1].coerceAtLeast(0) != appliedTop) {
+            val insets = webViewWindowInsets
+            if (insets != null && currentWebView.isShown) {
+                currentWebView.getLocationInWindow(webViewLocation)
+                if (webViewLocation[1].coerceAtLeast(0) != webViewAppliedTop) {
                     // Dragging offsets an ancestor without dispatching new system Insets.
                     // Always reuse the original values so repeated moves don't accumulate.
-                    ViewCompat.dispatchApplyWindowInsets(container, insets)
+                    currentWebView.dispatchApplyWindowInsets(insets)
                 }
             }
             true
-        }.also(container.viewTreeObserver::addOnPreDrawListener)
-        ViewCompat.requestApplyInsets(container)
+        }.also(currentWebView.viewTreeObserver::addOnPreDrawListener)
+        ViewCompat.requestApplyInsets(currentWebView)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -721,10 +730,11 @@ class BottomWebViewDialog() : BottomSheetDialogFragment(R.layout.dialog_web_view
     override fun onDestroyView() {
         customWebViewCallback?.onCustomViewHidden()
         webViewInsetsPreDrawListener?.let {
-            binding.webViewContainer.viewTreeObserver.removeOnPreDrawListener(it)
+            currentWebView.viewTreeObserver.removeOnPreDrawListener(it)
         }
         webViewInsetsPreDrawListener = null
-        ViewCompat.setOnApplyWindowInsetsListener(binding.webViewContainer, null)
+        webViewWindowInsets = null
+        webViewAppliedTop = -1
         binding.webViewContainer.removeView(currentWebView)
         currentWebView.removeAllViews()
         currentWebView.destroy()

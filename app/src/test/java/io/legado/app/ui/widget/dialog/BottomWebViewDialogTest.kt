@@ -2,6 +2,7 @@ package io.legado.app.ui.widget.dialog
 
 import android.app.Application
 import android.graphics.Rect
+import android.os.Build
 import android.os.Looper
 import android.view.View
 import android.view.WindowInsets
@@ -295,6 +296,130 @@ class BottomWebViewDialogTest {
             ViewCompat.dispatchApplyWindowInsets(container, updated)
             assertEquals(28, deliveries.last().getInsets(WindowInsetsCompat.Type.statusBars()).top)
         }
+    }
+
+    @Test
+    @Config(sdk = [26, 28])
+    fun legacyWebViewKeepsOriginalInsetsIncludingDisplayCutout() {
+        val source = source("https://source.test")
+        fixture.database.bookSourceDao.insert(source)
+        val dialog = BottomWebViewDialog(
+            source.getKey(), BookType.text, source.bookSourceUrl,
+            html = "<html>comments</html>", config = """{"peekHeight":1250}""",
+        )
+        showDialog(dialog) { webView ->
+            await { shadowOf(webView).lastLoadDataWithBaseURL != null }
+            layoutDialog(dialog)
+            val deliveries = mutableListOf<WindowInsets>()
+            webView.setOnApplyWindowInsetsListener { _, insets ->
+                deliveries += insets
+                insets
+            }
+            val input = legacyWindowInsets()
+            (webView.parent as View).dispatchApplyWindowInsets(input)
+            assertEquals(input, deliveries.last())
+
+            val sheet = dialog.requireDialog()
+                .findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+            val count = deliveries.size
+            sheet.offsetTopAndBottom(-sheet.top)
+            webView.viewTreeObserver.dispatchOnPreDraw()
+            assertEquals(count, deliveries.size)
+        }
+    }
+
+    @Test
+    @Config(sdk = [26, 28, 29, 35])
+    fun webViewInsetsDoNotChangeFullscreenVideoSiblingInsets() {
+        val source = source("https://source.test")
+        fixture.database.bookSourceDao.insert(source)
+        val dialog = BottomWebViewDialog(
+            source.getKey(), BookType.text, source.bookSourceUrl,
+            html = "<html>comments</html>", config = """{"peekHeight":1250}""",
+        )
+        showDialog(dialog) { webView ->
+            await { shadowOf(webView).lastLoadDataWithBaseURL != null }
+            layoutDialog(dialog)
+            val video = View(webView.context)
+            dialog.CustomWebChromeClient().onShowCustomView(video) {}
+            val sheet = dialog.requireDialog()
+                .findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+            sheet.setPadding(0, 72, 0, 0)
+            sheet.measure(
+                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY),
+            )
+            sheet.layout(0, 0, 1080, 2400)
+            var delivered: WindowInsets? = null
+            video.setOnApplyWindowInsetsListener { _, insets ->
+                delivered = insets
+                insets
+            }
+            val input = if (Build.VERSION.SDK_INT < 29) {
+                legacyWindowInsets()
+            } else {
+                requireNotNull(windowInsets().toWindowInsets())
+            }
+            // Dispatch from the common parent: Android 10 forwards each child's return
+            // value to the next sibling, including when the first child is invisible.
+            dialog.requireView().dispatchApplyWindowInsets(input)
+            assertEquals(input, delivered)
+        }
+    }
+
+    @Test
+    @Config(sdk = [29, 35])
+    fun returningFromFullscreenVideoRecalculatesWebViewInsets() {
+        val source = source("https://source.test")
+        fixture.database.bookSourceDao.insert(source)
+        val dialog = BottomWebViewDialog(
+            source.getKey(), BookType.text, source.bookSourceUrl,
+            html = "<html>comments</html>", config = """{"peekHeight":1250}""",
+        )
+        showDialog(dialog) { webView ->
+            await { shadowOf(webView).lastLoadDataWithBaseURL != null }
+            layoutDialog(dialog)
+            var delivered: WindowInsetsCompat? = null
+            webView.setOnApplyWindowInsetsListener { _, insets ->
+                delivered = WindowInsetsCompat.toWindowInsetsCompat(insets)
+                insets
+            }
+            ViewCompat.dispatchApplyWindowInsets(webView.parent as View, windowInsets())
+            assertEquals(0, requireNotNull(delivered).getInsets(WindowInsetsCompat.Type.statusBars()).top)
+
+            val chrome = dialog.CustomWebChromeClient()
+            chrome.onShowCustomView(View(webView.context)) {}
+            val sheet = dialog.requireDialog()
+                .findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+            sheet.offsetTopAndBottom(-sheet.top)
+            webView.viewTreeObserver.dispatchOnPreDraw()
+            assertEquals(0, requireNotNull(delivered).getInsets(WindowInsetsCompat.Type.statusBars()).top)
+
+            chrome.onHideCustomView()
+            webView.viewTreeObserver.dispatchOnPreDraw()
+            assertEquals(72, requireNotNull(delivered).getInsets(WindowInsetsCompat.Type.statusBars()).top)
+            assertEquals(96, requireNotNull(delivered).getInsets(WindowInsetsCompat.Type.displayCutout()).top)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun legacyWindowInsets(): WindowInsets {
+        val systemInsets = Rect(12, 72, 24, 48)
+        if (Build.VERSION.SDK_INT < 28) {
+            return WindowInsets::class.java.getDeclaredConstructor(Rect::class.java)
+                .newInstance(systemInsets)
+        }
+        // API 28 has no public WindowInsets builder. Seed a real platform cutout
+        // in the test instead of relying on the Compat builder's unsupported setter.
+        val constructor = WindowInsets::class.java.getDeclaredConstructor(
+            Rect::class.java, Rect::class.java, Rect::class.java,
+            Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
+            android.view.DisplayCutout::class.java,
+        )
+        val cutout = android.view.DisplayCutout(
+            Rect(12, 96, 24, 48), listOf(Rect(400, 0, 680, 96)),
+        )
+        return constructor.newInstance(systemInsets, null, systemInsets, false, false, cutout)
     }
 
     private fun layoutDialog(dialog: BottomWebViewDialog) {
