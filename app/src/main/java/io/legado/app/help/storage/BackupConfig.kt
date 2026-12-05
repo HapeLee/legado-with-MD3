@@ -38,28 +38,28 @@ internal val alwaysIgnoredPreferenceKeys = setOf(
 @Suppress("ConstPropertyName")
 object BackupConfig {
 
-    private val ignoreConfigPath = FileUtils.getPath(appCtx.filesDir, "restoreIgnore.json")
+    private val ignoreConfigPath by lazy { FileUtils.getPath(appCtx.filesDir, "restoreIgnore.json") }
     val ignoreConfig: HashMap<String, Boolean> by lazy {
         val file = FileUtils.createFileIfNotExist(ignoreConfigPath)
         val json = file.readText()
         GSON.fromJsonObject<HashMap<String, Boolean>>(json).getOrNull() ?: hashMapOf()
     }
 
-    private val backupIgnoreConfigPath = FileUtils.getPath(appCtx.filesDir, "backupIgnore.json")
+    private val backupIgnoreConfigPath by lazy { FileUtils.getPath(appCtx.filesDir, "backupIgnore.json") }
     val backupIgnoreConfig: HashMap<String, Boolean> by lazy {
         val file = FileUtils.createFileIfNotExist(backupIgnoreConfigPath)
         val json = file.readText()
         GSON.fromJsonObject<HashMap<String, Boolean>>(json).getOrNull() ?: hashMapOf()
     }
 
-    private val dbIgnoreConfigPath = FileUtils.getPath(appCtx.filesDir, "dbIgnore.json")
+    private val dbIgnoreConfigPath by lazy { FileUtils.getPath(appCtx.filesDir, "dbIgnore.json") }
     val dbIgnoreConfig: HashMap<String, Boolean> by lazy {
         val file = FileUtils.createFileIfNotExist(dbIgnoreConfigPath)
         val json = file.readText()
         GSON.fromJsonObject<HashMap<String, Boolean>>(json).getOrNull() ?: hashMapOf()
     }
 
-    private val backupDbIgnoreConfigPath = FileUtils.getPath(appCtx.filesDir, "backupDbIgnore.json")
+    private val backupDbIgnoreConfigPath by lazy { FileUtils.getPath(appCtx.filesDir, "backupDbIgnore.json") }
     val backupDbIgnoreConfig: HashMap<String, Boolean> by lazy {
         val file = FileUtils.createFileIfNotExist(backupDbIgnoreConfigPath)
         val json = file.readText()
@@ -102,7 +102,7 @@ object BackupConfig {
         dbKeyHighlightRule, dbKeyHighlightTagRule, dbKeyTagGroupRule, dbKeyServer
     )
 
-    val dbIgnoreTitle = arrayOf(
+    val dbIgnoreTitle by lazy { arrayOf(
         appCtx.getString(R.string.bookmark),
         appCtx.getString(R.string.book_group),
         appCtx.getString(R.string.book_source),
@@ -122,10 +122,10 @@ object BackupConfig {
         appCtx.getString(R.string.highlight_tag_config),
         appCtx.getString(R.string.tag_group_rules),
         appCtx.getString(R.string.server_config)
-    )
+    ) }
 
     val backupDbIgnoreKeys = dbIgnoreKeys
-    val backupDbIgnoreTitle = dbIgnoreTitle
+    val backupDbIgnoreTitle by lazy { dbIgnoreTitle }
 
     fun dbIsNotIgnored(key: String, isBackup: Boolean = false): Boolean {
         val config = if (isBackup) backupDbIgnoreConfig else dbIgnoreConfig
@@ -157,7 +157,7 @@ object BackupConfig {
     )
 
     //配置忽略标题
-    val ignoreTitle = arrayOf(
+    val ignoreTitle by lazy { arrayOf(
         appCtx.getString(R.string.read_config),
         appCtx.getString(R.string.theme_mode),
         appCtx.getString(R.string.theme_config),
@@ -168,7 +168,7 @@ object BackupConfig {
         appCtx.getString(R.string.local_book),
         appCtx.getString(R.string.manga_config),
         appCtx.getString(R.string.main_navigation_settings),
-    )
+    ) }
 
     //备份忽略key
     val backupIgnoreKeys = arrayOf(
@@ -185,7 +185,7 @@ object BackupConfig {
     )
 
     //备份忽略标题
-    val backupIgnoreTitle = arrayOf(
+    val backupIgnoreTitle by lazy { arrayOf(
         appCtx.getString(R.string.read_config),
         appCtx.getString(R.string.theme_mode),
         appCtx.getString(R.string.theme_config),
@@ -196,7 +196,7 @@ object BackupConfig {
         appCtx.getString(R.string.local_book),
         appCtx.getString(R.string.manga_config),
         appCtx.getString(R.string.main_navigation_settings),
-    )
+    ) }
 
     // 主界面导航配置：与 AppShellSettings.toPrefMap 保持一致。
     private val mainNavigationPrefKeys = arrayOf(
@@ -229,6 +229,10 @@ object BackupConfig {
         PreferKey.autoReadSpeed,
         PreferKey.readBrightnessMode,
         PreferKey.readBrightnessControlPosition,
+        // 旧版 XML 兼容键；新版 readerSettings.json 以 readBrightness* 键为准，
+        // 但扫描/忽略旧备份时仍必须把它们归入阅读界面与操作设置。
+        PreferKey.showBrightnessView,
+        PreferKey.brightnessVwPos,
         PreferKey.clickActionTL,
         PreferKey.clickActionTC,
         PreferKey.clickActionTR,
@@ -333,17 +337,14 @@ object BackupConfig {
         PreferKey.readMenuBorderColor,
         PreferKey.readMenuBorderColorNight,
         PreferKey.readMenuCustomIcons,
+        PreferKey.titleBarButtons,
+        PreferKey.bottomBarButtons,
+        PreferKey.titleBarActions,
         // 标题栏
         PreferKey.titleBarIconStyle,
         PreferKey.titleBarCustomIcons,
         PreferKey.titleBarIconPosition,
         PreferKey.showTitleBarIcons,
-        PreferKey.showMenuIcon,
-        PreferKey.titleBarMode,
-        PreferKey.shouldShowExpandButton,
-        PreferKey.chineseConverterType,
-        PreferKey.titleBarCompact,
-        PreferKey.moreActionsConfig,
     )
 
     private val themePrefKeys = arrayOf(
@@ -446,6 +447,7 @@ object BackupConfig {
     )
 
     private val bookshelfPrefKeys = arrayOf(
+        PreferKey.bookGroupStyle,
         PreferKey.bookshelfLayout,
         PreferKey.bookshelfLayoutModePortrait,
         PreferKey.bookshelfLayoutModeLandscape,
@@ -491,6 +493,22 @@ object BackupConfig {
 
     private val mangaPrefKeys = arrayOf(
         PreferKey.showMangaUi,
+        PreferKey.mangaAutoBackground,
+        PreferKey.mangaDoublePageCoverSingle,
+        PreferKey.mangaDoublePageInvert,
+        PreferKey.mangaDoublePageMode,
+        PreferKey.mangaDoublePageShift,
+        PreferKey.mangaMenuBottomBarBlur,
+        PreferKey.mangaMenuBottomBarFloating,
+        PreferKey.mangaMenuBottomBarLiquidGlass,
+        PreferKey.mangaMenuColorSource,
+        PreferKey.mangaMenuPaletteStyle,
+        PreferKey.mangaMenuSeedColor,
+        PreferKey.mangaMenuTopBarCompact,
+        PreferKey.mangaMenuTopBarLiquidGlass,
+        PreferKey.mangaPageScaleType,
+        PreferKey.mangaWidePageMode,
+        PreferKey.mangaZoomStartPosition,
         PreferKey.mangaScrollMode,
         PreferKey.webtoonSidePaddingDp,
         PreferKey.mangaPreDownloadNum,
@@ -504,8 +522,6 @@ object BackupConfig {
         PreferKey.enableMangaEInk,
         PreferKey.mangaEInkThreshold,
         PreferKey.enableMangaGray,
-        PreferKey.doublePageHorizontal,
-        PreferKey.mouseWheelPage,
         PreferKey.disableMangaScale,
         PreferKey.disableMangaScrollAnimation,
         PreferKey.disableMangaCrossFade,
@@ -538,9 +554,63 @@ object BackupConfig {
         PreferKey.coverShadowColor,
         PreferKey.coverShadowColorN,
         PreferKey.coverDefaultColor,
-        PreferKey.coverInfoOrientation
+        PreferKey.coverInfoOrientation,
+        PreferKey.coverRestrictRatio,
+        PreferKey.exploreFilterState
     )
 
+    /** 配置偏好逻辑类别的稳定标识；专项类别在新版备份中使用独立物理载荷。 */
+    const val configCategorySettings = "settings"
+    const val configCategoryTheme = "themeConfig"
+    const val configCategoryCover = "coverConfig"
+    const val configCategoryMainNavigation = "mainNavigation"
+    const val configCategoryBookshelf = "bookshelfSettings"
+    const val configCategoryManga = "mangaSettings"
+
+    /** config.xml 中需要参与清单、预览、恢复和清空的逻辑类别。 */
+    val configCategoryIds: Set<String> = linkedSetOf(
+        configCategorySettings,
+        configCategoryTheme,
+        configCategoryCover,
+        configCategoryMainNavigation,
+        configCategoryBookshelf,
+        configCategoryManga,
+    )
+
+    private val themeConfigPreferenceKeys: Set<String> =
+        (themePrefKeys.toSet() + PreferKey.themeMode + PreferKey.fontScale)
+
+    internal val configCategoryPreferenceKeys: Map<String, Set<String>> = linkedMapOf(
+        configCategoryTheme to themeConfigPreferenceKeys,
+        configCategoryCover to coverPrefKeys.toSet(),
+        configCategoryMainNavigation to mainNavigationPrefKeys.toSet(),
+        configCategoryBookshelf to bookshelfPrefKeys.toSet(),
+        configCategoryManga to mangaPrefKeys.toSet(),
+    )
+
+    /** 旧备份的阅读键仍在 XML；新版以独立阅读载荷为准。 */
+    fun configCategoryForKey(key: String, hasReadSettings: Boolean = true): String? = when {
+        key in alwaysIgnoredPreferenceKeys || key == PreferKey.saveTabPosition -> null
+        key in readPrefKeys || key == PreferKey.showBrightnessView || key == PreferKey.brightnessVwPos ->
+            if (hasReadSettings) null else "readSettings"
+        else -> configCategoryPreferenceKeys.entries.firstOrNull { key in it.value }?.key
+            ?: configCategorySettings
+    }
+
+    /** 判断配置键是否属于阅读界面与操作设置，避免与应用设置重复写入。 */
+    fun isReadSettingsKey(key: String): Boolean = key in readPrefKeys
+
+    fun configCategoryIsNotIgnored(category: String, isBackup: Boolean = false): Boolean =
+        when (category) {
+            configCategoryTheme -> if (isBackup) !backupIgnoreThemeConfig else !ignoreThemeConfig
+            configCategoryCover -> if (isBackup) !backupIgnoreCoverConfig else !ignoreCoverConfig
+            configCategoryMainNavigation ->
+                if (isBackup) !backupIgnoreMainNavigation else !ignoreMainNavigation
+            configCategoryBookshelf ->
+                if (isBackup) !backupIgnoreBookshelfLayout else !ignoreBookshelfLayout
+            configCategoryManga -> if (isBackup) !backupIgnoreManga else !ignoreManga
+            else -> true
+        }
     fun keyIsNotIgnore(key: String, isBackup: Boolean = false): Boolean {
         if (key in alwaysIgnoredPreferenceKeys) return false
         if (isBackup) {
