@@ -23,7 +23,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -87,8 +86,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -264,6 +266,7 @@ fun BookInfoScreen(
             sharedCoverKey = sharedCoverKey,
             backdropStyle = backdropStyle,
             usesDefaultCover = usesDefaultCover,
+            isEInkTheme = isEInkTheme,
             onOpenExplore = onOpenExplore,
             onNetworkCoverLoadError = { failedCoverPath ->
                 if (failedCoverPath == state.book?.coverPath) {
@@ -309,6 +312,7 @@ private fun BookInfoScreenContent(
     sharedCoverKey: String?,
     backdropStyle: BookInfoBackdropStyle?,
     usesDefaultCover: Boolean,
+    isEInkTheme: Boolean,
     onNetworkCoverLoadError: (String?) -> Unit,
     onOpenExplore: (title: String, url: String) -> Unit,
 ) {
@@ -357,9 +361,8 @@ private fun BookInfoScreenContent(
         floatingActionButton = {
             // 未验证时不提供"直接开始阅读"的入口，避免绕过验证
             if (!state.privateLocked) {
-                val uiConfig = LocalAppUiConfiguration.current
-                val isEInkTheme = uiConfig.appShell.eInkGlobalMode || uiConfig.theme.appTheme == "4"
                 val fabShape = FloatingActionButtonDefaults.extendedFabShape
+                val fabBorderColor = LegadoTheme.colorScheme.onSurface
                 val fabContainerColor = if (isEInkTheme) {
                     LegadoTheme.colorScheme.surface
                 } else {
@@ -375,11 +378,17 @@ private fun BookInfoScreenContent(
                     modifier = Modifier
                         .then(
                             if (isEInkTheme) {
-                                Modifier.border(
-                                    width = 1.5.dp,
-                                    color = LegadoTheme.colorScheme.onSurface,
-                                    shape = fabShape,
-                                )
+                                // FAB 内部 Surface 会在 user modifier 之后绘制容器色，
+                                // 外层 Modifier.border 的描边内侧会被盖住只剩半宽；
+                                // 这里在内容绘制之后补描边，保证 1.5dp 黑框完整可见。
+                                Modifier.drawWithContent {
+                                    drawContent()
+                                    drawOutline(
+                                        outline = fabShape.createOutline(size, layoutDirection, this),
+                                        color = fabBorderColor,
+                                        style = Stroke(width = 1.5.dp.toPx()),
+                                    )
+                                }
                             } else {
                                 Modifier
                             }
