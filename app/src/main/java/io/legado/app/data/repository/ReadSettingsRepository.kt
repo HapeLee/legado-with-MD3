@@ -491,6 +491,9 @@ class ReadSettingsRepository(
             readMenuBorderColor = compatDsValue(Keys.ReadMenuBorderColor, 0),
             readMenuBorderColorNight = compatDsValue(Keys.ReadMenuBorderColorNight, 0),
             readMenuCustomIcons = compatDsValue(Keys.ReadMenuCustomIcons, ""),
+            titleBarButtons = compatDsValue(Keys.TitleBarButtons, ""),
+            bottomBarButtons = compatDsValue(Keys.BottomBarButtons, ""),
+            titleBarActions = compatDsValue(Keys.TitleBarActions, ""),
             titleBarCustomIcons = compatDsValue(Keys.TitleBarCustomIcons, ""),
             titleBarIconPosition = compatDsValue(Keys.TitleBarIconPosition, 3),
             showTitleBarIcons = compatDsValue(Keys.ShowTitleBarIcons, false),
@@ -617,6 +620,9 @@ class ReadSettingsRepository(
         val ReadMenuBorderColor = intPreferencesKey(PreferKey.readMenuBorderColor)
         val ReadMenuBorderColorNight = intPreferencesKey(PreferKey.readMenuBorderColorNight)
         val ReadMenuCustomIcons = stringPreferencesKey(PreferKey.readMenuCustomIcons)
+        val TitleBarButtons = stringPreferencesKey(PreferKey.titleBarButtons)
+        val BottomBarButtons = stringPreferencesKey(PreferKey.bottomBarButtons)
+        val TitleBarActions = stringPreferencesKey(PreferKey.titleBarActions)
         val TitleBarCustomIcons = stringPreferencesKey(PreferKey.titleBarCustomIcons)
         val TitleBarIconPosition = intPreferencesKey(PreferKey.titleBarIconPosition)
         val ShowTitleBarIcons = booleanPreferencesKey(PreferKey.showTitleBarIcons)
@@ -749,6 +755,9 @@ internal fun ReadSettings.toGatewayPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.readMenuBorderColor to readMenuBorderColor,
     PreferKey.readMenuBorderColorNight to readMenuBorderColorNight,
     PreferKey.readMenuCustomIcons to readMenuCustomIcons,
+    PreferKey.titleBarButtons to titleBarButtons,
+    PreferKey.bottomBarButtons to bottomBarButtons,
+    PreferKey.titleBarActions to titleBarActions,
     PreferKey.titleBarCustomIcons to titleBarCustomIcons,
     PreferKey.titleBarIconPosition to titleBarIconPosition,
     PreferKey.showTitleBarIcons to showTitleBarIcons,

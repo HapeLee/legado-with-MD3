@@ -123,6 +123,9 @@ data class ReadSettings(
     val showMenuIcon: Boolean = false,
     val titleBarCompact: Boolean = false,
     val moreActionsConfig: String = "",
+    val titleBarButtons: String = "",
+    val bottomBarButtons: String = "",
+    val titleBarActions: String = "",
     /** 0 表示使用书源提供的弹窗高度。 */
     val paragraphCommentHeightPercent: Int = 0,
 ) {
