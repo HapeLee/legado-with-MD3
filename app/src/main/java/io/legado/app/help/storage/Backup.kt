@@ -1,19 +1,45 @@
 package io.legado.app.help.storage
 
 import android.content.Context
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import android.net.Uri
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import io.legado.app.domain.model.BackupCategoryResult
+import io.legado.app.domain.model.BackupCategoryStatus
 import io.legado.app.domain.model.BackupOperationResult
+import io.legado.app.domain.model.BackupRestoreProgress
+import io.legado.app.domain.model.BackupRestoreStage
 import io.legado.app.domain.model.WebDavFailureException
 import io.legado.app.domain.model.WebDavFailureKind
 import io.legado.app.BuildConfig
+import io.legado.app.R
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.repository.HttpTtsRepository
 import io.legado.app.data.appDb
+import io.legado.app.data.repository.toGatewayPrefMap
+import io.legado.app.data.repository.toPrefMap
+import io.legado.app.domain.gateway.AppShellSettingsGateway
+import io.legado.app.domain.model.settings.AppShellSettings
+import io.legado.app.domain.model.settings.BackupSettings
+import io.legado.app.domain.model.settings.BookExportSettings
+import io.legado.app.domain.model.settings.ChangeSourceSettings
+import io.legado.app.domain.model.settings.DownloadCacheSettings
+import io.legado.app.domain.model.settings.HomepageSettings
+import io.legado.app.domain.model.settings.ImportBookSettings
+import io.legado.app.domain.model.settings.LabSettings
+import io.legado.app.domain.model.settings.OtherSettings
+import io.legado.app.domain.model.settings.ReadAloudSettings
+import io.legado.app.domain.model.settings.ReadSettings
+import io.legado.app.domain.model.settings.TranslationSettings
+import io.legado.app.domain.model.settings.BookshelfSettings
+import io.legado.app.domain.model.settings.CoverSettings
+import io.legado.app.domain.model.settings.MangaSettings
+import io.legado.app.domain.model.settings.ThemeSettings
 import io.legado.app.domain.gateway.BackupSettingsGateway
+import io.legado.app.domain.gateway.ReadSettingsGateway
 import io.legado.app.domain.gateway.ReadStyleGateway
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.AppWebDav
@@ -38,10 +64,17 @@ import io.legado.app.utils.normalizeFileName
 import io.legado.app.utils.openOutputStream
 import io.legado.app.utils.outputStream
 import io.legado.app.utils.writeToOutputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers.IO
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.collections.immutable.toImmutableList
 import org.koin.core.context.GlobalContext
 import splitties.init.appCtx
 import java.io.File
@@ -50,6 +83,7 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
@@ -69,6 +103,7 @@ object Backup {
     val zipFilePath = "${appCtx.externalFiles.absolutePath}${File.separator}tmp_backup.zip"
 
     private const val TAG = "Backup"
+    private const val RESOURCE_COPY_CONCURRENCY = 4
 
     /** 段评气泡包在备份里的目录名：整棵 `bubblePackages/` 树跟着备份走（与 Legado-Arc 对齐）。 */
     const val bubblePackagesDirName = "bubblePackages"
@@ -96,6 +131,44 @@ object Backup {
     private fun shouldBackup(): Boolean {
         val lastBackup = LocalConfig.lastBackup
         return lastBackup + TimeUnit.DAYS.toMillis(1) < System.currentTimeMillis()
+    }
+
+    private data class ResourceCopyRequest(
+        val target: File,
+        val uri: Uri?,
+        val sourceFile: File?,
+    )
+
+    /** 资源复制失败只影响当前资源，不中断同一批其他文件复制。 */
+    private fun copyResource(request: ResourceCopyRequest): Boolean = runCatching {
+        request.target.parentFile?.mkdirs()
+        val uri = request.uri
+        if (uri != null) {
+            val input = appCtx.contentResolver.openInputStream(uri) ?: return@runCatching false
+            input.use { source ->
+                request.target.outputStream().use { output -> source.copyTo(output) }
+            }
+        } else {
+            val sourceFile = request.sourceFile ?: return@runCatching false
+            sourceFile.copyTo(request.target, overwrite = true)
+        }
+        true
+    }.getOrDefault(false)
+
+    /** 备份资源按有限并发复制，避免大量小文件串行阻塞，也不放开无上限 IO。 */
+    private suspend fun <T, R> copyResourcesConcurrently(
+        resources: List<T>,
+        copy: suspend (T) -> R,
+    ): List<R> = coroutineScope {
+        val semaphore = Semaphore(RESOURCE_COPY_CONCURRENCY)
+        resources.map { resource ->
+            async(IO) {
+                semaphore.withPermit {
+                    currentCoroutineContext().ensureActive()
+                    copy(resource)
+                }
+            }
+        }.awaitAll()
     }
 
     fun autoBack(context: Context) {
@@ -127,9 +200,88 @@ object Backup {
 
     private suspend fun backup(context: Context, path: String?, mode: String = "both"): BackupOperationResult {
         LogUtils.d(TAG, "开始备份 path:$path")
-        LocalConfig.lastBackup = System.currentTimeMillis()
+        val operationId = UUID.randomUUID().toString()
+        var completedProgressStages = 0
+        val totalProgressStages = if (mode == "both") 7 else 6
+        val exportCategoryTotal = 1 + listOf(
+            "bookmark",
+            "bookGroup",
+            "bookSource",
+            "rssSource",
+            "rssStar",
+            "replaceRule",
+            "readRecord",
+            "searchHistory",
+            "sourceSub",
+            "txtTocRule",
+            "httpTTS",
+            "keyboardAssists",
+            "dictRule",
+            "homepageModules",
+            "homepageCustomSets",
+            "highlightRule",
+            "highlightTagRule",
+            "tagGroupRule",
+            "server",
+        ).count { BackupConfig.dbIsNotIgnored(it, true) }
+        var exportCategoryCurrent = 0
+        fun emitBackupProgress(stage: BackupRestoreStage, failures: Int = 0) {
+            completedProgressStages++
+            BackupRestoreProgressBus.emit(
+                BackupRestoreProgress(
+                    operationId = operationId,
+                    stage = stage,
+                    current = completedProgressStages.coerceAtMost(totalProgressStages),
+                    total = totalProgressStages,
+                    failures = failures,
+                )
+            )
+        }
+
+        /** 数据库导出按类别补充当前处理对象，阶段计数保持不变。 */
+        fun emitBackupCategoryProgress(category: String) {
+            exportCategoryCurrent++
+            BackupRestoreProgressBus.emit(
+                BackupRestoreProgress(
+                    operationId = operationId,
+                    stage = BackupRestoreStage.EXPORT_DATABASE,
+                    current = completedProgressStages.coerceAtMost(totalProgressStages),
+                    total = totalProgressStages,
+                    category = category,
+                    categoryCurrent = exportCategoryCurrent.coerceAtMost(exportCategoryTotal),
+                    categoryTotal = exportCategoryTotal,
+                )
+            )
+        }
+        emitBackupProgress(BackupRestoreStage.PREPARE)
+        var webDavFailureKind: WebDavFailureKind? = null
+        var webDavError: String? = null
+        if (mode == "both" || mode == "webdav") {
+            try {
+                AppWebDav.testWebDav()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                webDavFailureKind = (e as? WebDavFailureException)?.kind
+                    ?: WebDavFailureKind.UNKNOWN
+                webDavError = e.localizedMessage ?: e::class.simpleName
+                AppLog.put("备份前 WebDAV 检查失败\n$e", e)
+                if (mode == "webdav") {
+                    return BackupOperationResult(
+                        success = false,
+                        message = appCtx.getString(R.string.backup_fail),
+                        webDavFailureKind = webDavFailureKind,
+                        webDavUploadAttempted = true,
+                        webDavUploadSucceeded = false,
+                        webDavError = webDavError,
+                    )
+                }
+            }
+        }
         val aes = BackupAES()
+        emitBackupProgress(BackupRestoreStage.EXPORT_DATABASE)
         FileUtils.delete(backupPath)
+        emitBackupCategoryProgress("bookshelf")
         writeListToJson(
             appDb.bookDao.all.filterNot { BackupConfig.backupIgnoreLocalBook && it.isLocal },
             "bookshelf.json",
@@ -137,110 +289,157 @@ object Backup {
         )
         // 书签与划线/想法笔记（book_marks）视为一体，统一受既有 bookmark 忽略项控制
         if (BackupConfig.dbIsNotIgnored("bookmark", true)) {
+            emitBackupCategoryProgress("bookmark")
             writeListToJson(appDb.bookmarkDao.all, "bookmark.json", backupPath)
             writeListToJson(appDb.bookMarkingDao.all, "bookMarking.json", backupPath)
         }
         if (BackupConfig.dbIsNotIgnored("bookGroup", true)) {
+            emitBackupCategoryProgress("bookGroup")
             writeListToJson(appDb.bookGroupDao.all, "bookGroup.json", backupPath)
         }
         if (BackupConfig.dbIsNotIgnored("bookSource", true)) {
+            emitBackupCategoryProgress("bookSource")
             writeListToJson(appDb.bookSourceDao.all, "bookSource.json", backupPath)
         }
         if (BackupConfig.dbIsNotIgnored("rssSource", true)) {
+            emitBackupCategoryProgress("rssSource")
             writeListToJson(appDb.rssSourceDao.all, "rssSources.json", backupPath)
         }
         if (BackupConfig.dbIsNotIgnored("rssStar", true)) {
+            emitBackupCategoryProgress("rssStar")
             writeListToJson(appDb.rssStarDao.all, "rssStar.json", backupPath)
         }
         if (BackupConfig.dbIsNotIgnored("replaceRule", true)) {
+            emitBackupCategoryProgress("replaceRule")
             writeListToJson(appDb.replaceRuleDao.all, "replaceRule.json", backupPath)
         }
         if (BackupConfig.dbIsNotIgnored("readRecord", true)) {
+            emitBackupCategoryProgress("readRecord")
             writeListToJson(appDb.readRecordDao.all, "readRecord.json", backupPath)
             writeListToJson(appDb.readRecordDao.allDetail, "readRecordDetail.json", backupPath)
             writeListToJson(appDb.readRecordDao.allSession, "readRecordSession.json", backupPath)
         }
         if (BackupConfig.dbIsNotIgnored("searchHistory", true)) {
+            emitBackupCategoryProgress("searchHistory")
             writeListToJson(appDb.searchKeywordDao.all, "searchHistory.json", backupPath)
         }
         if (BackupConfig.dbIsNotIgnored("sourceSub", true)) {
+            emitBackupCategoryProgress("sourceSub")
             writeListToJson(appDb.ruleSubDao.all, "sourceSub.json", backupPath)
         }
         if (BackupConfig.dbIsNotIgnored("txtTocRule", true)) {
+            emitBackupCategoryProgress("txtTocRule")
             writeListToJson(appDb.txtTocRuleDao.all, "txtTocRule.json", backupPath)
         }
         if (BackupConfig.dbIsNotIgnored("httpTTS", true)) {
+            emitBackupCategoryProgress("httpTTS")
             val snapshot = GlobalContext.get().get<HttpTtsRepository>().backupSnapshot()
             writeListToJson(snapshot.sources, "httpTTS.json", backupPath)
             // 空数组也要写出，用来区分旧备份未保存音色与确实没有音色。
             File(backupPath, "httpTtsVoices.json").writeText(GSON.toJson(snapshot.voices))
         }
         if (BackupConfig.dbIsNotIgnored("keyboardAssists", true)) {
+            emitBackupCategoryProgress("keyboardAssists")
             writeListToJson(appDb.keyboardAssistsDao.all, "keyboardAssists.json", backupPath)
         }
         if (BackupConfig.dbIsNotIgnored("dictRule", true)) {
+            emitBackupCategoryProgress("dictRule")
             writeListToJson(appDb.dictRuleDao.all, "dictRule.json", backupPath)
         }
         if (BackupConfig.dbIsNotIgnored("homepageModules", true)) {
+            emitBackupCategoryProgress("homepageModules")
             writeListToJson(appDb.homepageModuleDao.getAll(), "homepageModules.json", backupPath)
         }
         if (BackupConfig.dbIsNotIgnored("homepageCustomSets", true)) {
+            emitBackupCategoryProgress("homepageCustomSets")
             writeListToJson(
                 appDb.homepageCustomSetDao.getAll(),
                 "homepageCustomSets.json",
                 backupPath
             )
         }
+        var highlightResourceFailures = 0
         if (BackupConfig.dbIsNotIgnored("highlightRule", true)) {
+            emitBackupCategoryProgress("highlightRule")
             writeListToJson(appDb.highlightRuleDao.getAll(), "highlightRule.json", backupPath)
+            highlightResourceFailures += backupHighlightResources(backupPath)
         }
         if (BackupConfig.dbIsNotIgnored("highlightTagRule", true)) {
+            emitBackupCategoryProgress("highlightTagRule")
             writeListToJson(appDb.highlightTagRuleDao.getAll(), "highlightTagRule.json", backupPath)
         }
         if (BackupConfig.dbIsNotIgnored("tagGroupRule", true)) {
+            emitBackupCategoryProgress("tagGroupRule")
             writeListToJson(appDb.tagGroupRuleDao.getAll(), "tagGroupRule.json", backupPath)
         }
         if (BackupConfig.dbIsNotIgnored("server", true)) {
+            emitBackupCategoryProgress("server")
             GSON.toJson(appDb.serverDao.all).let { json ->
-                aes.runCatching {
-                    encryptBase64(json)
-                }.getOrDefault(json).let {
+                // 服务配置属于加密载荷，加密失败时必须终止备份，不能把明文写入备份文件。
+                aes.encryptBase64(json).let {
                     FileUtils.createFileIfNotExist(backupPath + File.separator + "servers.json")
                         .writeText(it)
                 }
             }
         }
         currentCoroutineContext().ensureActive()
+        var readerSettingsWritten = false
         if (!BackupConfig.backupIgnoreReadConfig) {
-            readStyleGateway.exportConfigsJson().let {
-                FileUtils.createFileIfNotExist(backupPath + File.separator + ReadBookConfig.configFileName)
-                    .writeText(it)
+            val readerSettingsJson = JsonObject().apply {
+                addProperty("formatVersion", 1)
+                add(
+                    "settings",
+                    GSON.toJsonTree(GlobalContext.get().get<ReadSettingsGateway>().currentSettings),
+                )
+                add("styles", JsonParser.parseString(readStyleGateway.exportConfigsJson()))
+                add("shareStyle", JsonParser.parseString(readStyleGateway.exportShareConfigJson()))
             }
-            readStyleGateway.exportShareConfigJson().let {
-                FileUtils.createFileIfNotExist(backupPath + File.separator + ReadBookConfig.shareConfigFileName)
-                    .writeText(it)
-            }
-        }
-        if (!BackupConfig.backupIgnoreThemeConfig) {
-            GSON.toJson(ThemeConfigStore.configList).let {
-                FileUtils.createFileIfNotExist(backupPath + File.separator + ThemeConfigStore.configFileName)
-                    .writeText(it)
-            }
+            File(backupPath, BackupRestoreCategoryCatalog.readSettingsFileName)
+                .writeText(readerSettingsJson.toString())
+            readerSettingsWritten = true
         }
         DirectLinkUpload.getConfig()?.let {
             FileUtils.createFileIfNotExist(backupPath + File.separator + DirectLinkUpload.ruleFileName)
                 .writeText(GSON.toJson(it))
         }
-        if (!BackupConfig.backupIgnoreCoverConfig) {
-            BookCover.getConfig()?.let {
-                FileUtils.createFileIfNotExist(backupPath + File.separator + BookCover.configFileName)
-                    .writeText(GSON.toJson(it))
-            }
-        }
         currentCoroutineContext().ensureActive()
         val configMap = AppConfigStore.preferences.asMap()
             .mapKeys { it.key.name }
             .toMutableMap()
+        // 主题模式和字体缩放有明确默认值，备份必须显式写入，
+        // 否则新装应用的默认状态在备份里不可见，按类别恢复无法覆盖后续修改。
+        val shellSettings = GlobalContext.get().get<AppShellSettingsGateway>().currentSettings
+        if (PreferKey.themeMode !in configMap) {
+            configMap[PreferKey.themeMode] = shellSettings.themeMode
+        }
+        if (PreferKey.fontScale !in configMap) {
+            configMap[PreferKey.fontScale] = shellSettings.fontScale
+        }
+        // 默认值也必须写入备份：偏好里未显式设置的键在新装应用上不可见，
+        // 按类别恢复时无法把后续修改回滚到默认状态。
+        val defaultPrefs = buildMap {
+            putAll(AppShellSettings().toPrefMap())
+            putAll(BackupSettings().toPrefMap())
+            putAll(BookExportSettings().toPrefMap())
+            putAll(BookshelfSettings().toPrefMap())
+            putAll(ChangeSourceSettings().toPrefMap())
+            putAll(CoverSettings().toPrefMap())
+            putAll(DownloadCacheSettings().toPrefMap())
+            putAll(ImportBookSettings().toPrefMap())
+            putAll(LabSettings().toPrefMap())
+            putAll(MangaSettings().toPrefMap())
+            putAll(OtherSettings().toPrefMap())
+            putAll(ReadAloudSettings().toPrefMap())
+            putAll(ReadSettings().toGatewayPrefMap())
+            putAll(ThemeSettings().toGatewayPrefMap())
+            putAll(TranslationSettings().toPrefMap())
+            put("homepageSourceHidden", HomepageSettings().hiddenSourceUrlsJson)
+        }
+        defaultPrefs.forEach { (key, value) ->
+            if (key !in configMap && value != null) {
+                configMap[key] = value
+            }
+        }
         if (PreferKey.bookshelfSelectedGroupId !in configMap) {
             (configMap[PreferKey.saveTabPosition] as? Long)?.let {
                 configMap[PreferKey.bookshelfSelectedGroupId] = it
@@ -260,40 +459,116 @@ object Backup {
             }
         }
         backupConfigResources(configMap, backupPath)
-        val xmlBuilder = StringBuilder()
-        xmlBuilder.append("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n")
-        xmlBuilder.append("<map>\n")
-        configMap.forEach { (key, value) ->
-            // 这些旧键在其他 Legado 变体中有不同类型或含义，备份只导出独立键。
-            if (key !in setOf(
-                    PreferKey.saveTabPosition,
-                    PreferKey.showBrightnessView,
-                    PreferKey.brightnessVwPos
-                )
-                && BackupConfig.keyIsNotIgnore(key, true)
-            ) {
+        if (!BackupConfig.backupIgnoreReadConfig) {
+            backupReaderResources(backupPath)
+        }
+        val legacyConfigKeys = setOf(
+            PreferKey.saveTabPosition,
+            PreferKey.showBrightnessView,
+            PreferKey.brightnessVwPos,
+        )
+        val configReportKeys = configMap.keys
+            .filterNot { it in alwaysIgnoredPreferenceKeys }
+            .filterNot { it in legacyConfigKeys }
+            .toSet()
+        val writtenConfigKeys = mutableSetOf<String>()
+        val ignoredConfigKeys = configReportKeys
+            .filterNot { BackupConfig.keyIsNotIgnore(it, true) }
+            .toMutableSet()
+        val unsupportedConfigKeys = mutableSetOf<String>()
+        val failedConfigKeys = mutableSetOf<String>()
+        // 专项偏好写独立 JSON，config.xml 只保留未归类的通用设置。
+        val eligibleConfigValues = configMap.filter { (key, _) ->
+            key !in legacyConfigKeys &&
+                !BackupConfig.isReadSettingsKey(key) &&
+                BackupConfig.keyIsNotIgnore(key, true)
+        }
+        val configValuesByCategory = BackupConfigPayloadCodec.split(
+            values = eligibleConfigValues,
+            categoryForKey = { BackupConfig.configCategoryForKey(it) },
+        )
+        BackupConfig.configCategoryIds
+            .filterNot { it == BackupConfig.configCategorySettings }
+            .filter { BackupConfig.configCategoryIsNotIgnored(it, isBackup = true) }
+            .forEach { category ->
+                val values = configValuesByCategory[category].orEmpty()
+                val fileName = BackupConfigPayloadCodec.preferenceFileByCategory[category]
+                    ?: error("配置类别 $category 没有独立偏好载荷")
+                val extras = when (category) {
+                    BackupConfig.configCategoryTheme -> mapOf(
+                        "themes" to GSON.toJsonTree(ThemeConfigStore.configList),
+                    )
+                    BackupConfig.configCategoryCover -> mapOf(
+                        "rules" to GSON.toJsonTree(BookCover.getCoverRule()),
+                    )
+                    else -> emptyMap()
+                }
+                val encoded = BackupConfigPayloadCodec.encodeCategory(values, extras)
+                unsupportedConfigKeys += encoded.unsupportedKeys
+                val supportedKeys = values.keys - encoded.unsupportedKeys
+                try {
+                    val json = encoded.json ?: error("配置类别 $category 没有可写入内容")
+                    File(backupPath, fileName).writeText(json)
+                    writtenConfigKeys += supportedKeys
+                } catch (e: Exception) {
+                    failedConfigKeys += values.keys
+                    AppLog.put("写入配置载荷 $fileName 失败\n$e", e)
+                }
+        }
+        val configEntries = configValuesByCategory[BackupConfig.configCategorySettings].orEmpty()
+        val configFile = File(backupPath, "config.xml")
+        if (configEntries.isNotEmpty()) {
+            val xmlBuilder = StringBuilder()
+            xmlBuilder.append("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n")
+            xmlBuilder.append("<map>\n")
+            configEntries.forEach { (key, value) ->
+                // WebDAV 密码属于加密配置，加密失败时必须终止备份，不能回退写入明文。
                 val finalValue = if (key == PreferKey.webDavPassword) {
-                    aes.runCatching { encryptBase64(value.toString()) }.getOrDefault(value.toString())
+                    aes.encryptBase64(value.toString())
                 } else value
 
-                when (finalValue) {
-                    is String -> xmlBuilder.append("    <string name=\"$key\">${finalValue.replace("&", "&amp;").replace("<", "&lt;")}</string>\n")
-                    is Int -> xmlBuilder.append("    <int name=\"$key\" value=\"$finalValue\" />\n")
-                    is Long -> xmlBuilder.append("    <long name=\"$key\" value=\"$finalValue\" />\n")
-                    is Float -> xmlBuilder.append("    <float name=\"$key\" value=\"$finalValue\" />\n")
-                    is Boolean -> xmlBuilder.append("    <boolean name=\"$key\" value=\"$finalValue\" />\n")
+                try {
+                    when (finalValue) {
+                        is String -> {
+                            xmlBuilder.append("    <string name=\"$key\">${finalValue.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")}</string>\n")
+                            writtenConfigKeys += key
+                        }
+                        is Int -> {
+                            xmlBuilder.append("    <int name=\"$key\" value=\"$finalValue\" />\n")
+                            writtenConfigKeys += key
+                        }
+                        is Long -> {
+                            xmlBuilder.append("    <long name=\"$key\" value=\"$finalValue\" />\n")
+                            writtenConfigKeys += key
+                        }
+                        is Float -> {
+                            xmlBuilder.append("    <float name=\"$key\" value=\"$finalValue\" />\n")
+                            writtenConfigKeys += key
+                        }
+                        is Boolean -> {
+                            xmlBuilder.append("    <boolean name=\"$key\" value=\"$finalValue\" />\n")
+                            writtenConfigKeys += key
+                        }
+                        else -> unsupportedConfigKeys += key
+                    }
+                } catch (e: Exception) {
+                    failedConfigKeys += key
                 }
             }
+            xmlBuilder.append("</map>")
+            configFile.writeText(xmlBuilder.toString())
+        } else {
+            // 没有可备份的设置时不生成空载荷，避免清单显示一个不存在的配置类别。
+            FileUtils.delete(configFile)
         }
-        xmlBuilder.append("</map>")
-        FileUtils.createFileIfNotExist(backupPath + File.separator + "config.xml")
-            .writeText(xmlBuilder.toString())
 
         currentCoroutineContext().ensureActive()
+        emitBackupProgress(BackupRestoreStage.GENERATE_MANIFEST)
         backupBackgrounds(backupPath)
         backupBubblePackages(backupPath)
         writeBackupManifest(backupPath)
         val zipFileName = getNowZipFileName()
+        emitBackupProgress(BackupRestoreStage.GENERATE_ZIP)
         val paths = (
             backupFileNames.map { File(backupPath, it) } +
                 listOf(File(backupPath, BACKUP_MANIFEST_FILE_NAME)) +
@@ -313,61 +588,117 @@ object Backup {
             zipFileName
         }
         val zipped = ZipUtils.zipFiles(paths, zipFilePath)
-        var webDavFailureKind: WebDavFailureKind? = null
+        var localBackupCreated = false
+        var localBackupError: String? = null
+        var webDavUploadSucceeded = false
         if (zipped) {
             if (mode == "both" || mode == "local") {
-                when {
-                    path.isNullOrBlank() -> {
-                        copyBackup(context.getExternalFilesDir(null)!!, backupFileName)
-                    }
+                emitBackupProgress(BackupRestoreStage.WRITE_LOCAL)
+                try {
+                    when {
+                        path.isNullOrBlank() -> {
+                            copyBackup(context.getExternalFilesDir(null)!!, backupFileName)
+                        }
 
-                    path.isContentScheme() -> {
-                        copyBackup(context, path.toUri(), backupFileName)
-                    }
+                        path.isContentScheme() -> {
+                            copyBackup(context, path.toUri(), backupFileName)
+                        }
 
-                    else -> {
-                        copyBackup(File(path), backupFileName)
+                        else -> {
+                            copyBackup(File(path), backupFileName)
+                        }
                     }
+                    localBackupCreated = true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    localBackupError = e.localizedMessage ?: e::class.simpleName
+                    AppLog.put("写入本地备份失败\n$e", e)
                 }
             }
-            if (mode == "both" || mode == "webdav") {
+            if ((mode == "both" || mode == "webdav") && webDavFailureKind == null) {
+                emitBackupProgress(BackupRestoreStage.UPLOAD_WEBDAV)
                 try {
                     AppWebDav.backUpWebDav(zipFileName)
+                    webDavUploadSucceeded = true
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     AppLog.put("上传备份至webdav失败\n$e", e)
                     webDavFailureKind = (e as? WebDavFailureException)?.kind
                         ?: WebDavFailureKind.UNKNOWN
-                    if (mode == "webdav") throw e
+                    webDavError = e.localizedMessage ?: e::class.simpleName
                 }
             }
         }
         val scan = if (zipped) BackupManifestScanner.scan(File(backupPath)) else null
         val result = if (zipped) {
+            val localBackupAttempted = mode == "both" || mode == "local"
+            val webDavUploadAttempted = mode == "both" || mode == "webdav"
+            val targetSucceeded = localBackupCreated || webDavUploadSucceeded
             BackupOperationResult(
-                success = true,
+                success = targetSucceeded,
                 categories = scan?.categories.orEmpty().map { category ->
                     BackupCategoryResult(
                         categoryId = category.id,
                         itemCount = category.itemCount ?: category.files.size,
+                        status = when (category.status) {
+                            BACKUP_MANIFEST_STATUS_EMPTY -> BackupCategoryStatus.EMPTY
+                            BACKUP_MANIFEST_STATUS_CONFIGURED -> BackupCategoryStatus.CONFIGURED
+                            else -> BackupCategoryStatus.WRITTEN
+                        },
                     )
+                }.toImmutableList(),
+                message = when {
+                    !targetSucceeded -> appCtx.getString(R.string.backup_fail)
+                    highlightResourceFailures > 0 -> appCtx.getString(R.string.backup_resource_warning)
+                    else -> null
                 },
                 webDavFailureKind = webDavFailureKind,
+                localBackupAttempted = localBackupAttempted,
+                localBackupCreated = localBackupCreated,
+                webDavUploadAttempted = webDavUploadAttempted,
+                webDavUploadSucceeded = webDavUploadSucceeded,
+                webDavName = zipFileName.takeIf { webDavUploadAttempted },
+                localBackupError = localBackupError,
+                webDavError = webDavError,
+                configKeys = BackupConfigIntegrityChecker.check(
+                    snapshotKeys = configReportKeys,
+                    written = writtenConfigKeys + ReadSettings().toGatewayPrefMap().keys
+                        .takeIf { readerSettingsWritten }.orEmpty(),
+                    ignored = ignoredConfigKeys,
+                    unsupported = unsupportedConfigKeys,
+                    failed = failedConfigKeys,
+                    requiredKeys = configReportKeys + ReadSettings().toGatewayPrefMap().keys,
+                    defaultKeys = defaultPrefs.keys + ReadSettings().toGatewayPrefMap().keys,
+                ),
             )
         } else {
-            BackupOperationResult(success = false, message = "无法生成备份压缩文件")
+            BackupOperationResult(success = false, message = appCtx.getString(R.string.backup_fail))
+        }
+        if (result.success && (result.localBackupCreated || result.webDavUploadSucceeded)) {
+            // 只有至少一个目标真正完成后，才记录本次备份时间；失败时必须允许下次自动重试。
+            LocalConfig.lastBackup = System.currentTimeMillis()
         }
         FileUtils.delete(backupPath)
         FileUtils.delete(zipFilePath)
         currentCoroutineContext().ensureActive()
-        readStyleGateway.allBackgroundImagePaths().map {
-            if (it.contains(File.separator)) {
-                File(it)
-            } else {
-                appCtx.externalFiles.getFile("bg", it)
+        try {
+            readStyleGateway.allBackgroundImagePaths().map {
+                if (it.contains(File.separator)) {
+                    File(it)
+                } else {
+                    appCtx.externalFiles.getFile("bg", it)
+                }
+            }.let {
+                AppWebDav.upBgs(it.toTypedArray())
             }
-        }.let {
-            AppWebDav.upBgs(it.toTypedArray())
+        } catch (e: Exception) {
+            // 背景同步是附加能力，不能覆盖已经成功生成的本地/主备份结果。
+            currentCoroutineContext().ensureActive()
+            AppLog.put("同步 WebDAV 背景失败\n${e.localizedMessage}", e)
         }
+        emitBackupProgress(BackupRestoreStage.COMPLETE, failures = listOfNotNull(localBackupError, webDavError).size)
         return result
     }
 
@@ -383,10 +714,11 @@ object Backup {
         )
         val targetDir = File(path, configResourceDirName)
         FileUtils.delete(targetDir)
-        var copied = false
-        configMap.entries.toList().forEach { (key, rawValue) ->
-            if (key !in resourceKeys && !key.startsWith("navIcon")) return@forEach
-            val value = (rawValue as? String)?.takeIf { it.isNotBlank() } ?: return@forEach
+        val copies = configMap.entries.mapNotNull { (key, rawValue) ->
+            if ((key !in resourceKeys && !key.startsWith("navIcon")) ||
+                !BackupConfig.keyIsNotIgnore(key, true)
+            ) return@mapNotNull null
+            val value = (rawValue as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val uri = value.takeIf { it.startsWith("content://") }?.let(Uri::parse)
             val sourceFile = uri?.let { null } ?: File(value).takeIf { it.isFile }
             val sourceName = if (uri != null) {
@@ -394,21 +726,118 @@ object Backup {
                     ?: uri.lastPathSegment?.substringAfterLast('/')
             } else {
                 sourceFile?.name
-            }?.takeIf { it.isNotBlank() } ?: return@forEach
+            }?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val targetName = "${key}_${sourceName}"
-            targetDir.mkdirs()
-            val target = File(targetDir, targetName)
-            if (uri != null) {
-                appCtx.contentResolver.openInputStream(uri)?.use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
-                } ?: return@forEach
-            } else {
-                sourceFile?.copyTo(target, overwrite = true) ?: return@forEach
-            }
-            configMap[key] = "backup-resource:$targetName"
-            copied = true
+            Triple(key, targetName, ResourceCopyRequest(File(targetDir, targetName), uri, sourceFile))
         }
-        if (!copied) FileUtils.delete(targetDir)
+        val copied = copyResourcesConcurrently(copies) { (key, targetName, request) ->
+            if (copyResource(request)) key to targetName else null
+        }.filterNotNull()
+        copied.forEach { (key, targetName) ->
+            configMap[key] = "backup-resource:$targetName"
+        }
+        if (copied.isEmpty()) FileUtils.delete(targetDir)
+    }
+
+
+    /** 备份高亮规则实际引用的字体和图片；只复制引用文件，不复制整个字体目录。 */
+    private suspend fun backupHighlightResources(path: String): Int {
+        val file = File(path, "highlightRule.json")
+        if (!file.isFile) return 0
+        val originalJson = file.readText()
+        val requests = linkedMapOf<String, ResourceCopyRequest>()
+
+        fun resolveRequest(
+            field: String,
+            sourcePath: String,
+            index: Int,
+            ruleId: String,
+        ): Pair<String, ResourceCopyRequest>? {
+            val sourceUri = sourcePath.takeIf { it.startsWith("content://") }?.let(Uri::parse)
+            val sourceFile = sourceUri?.let { null } ?: File(sourcePath).takeIf { it.isFile }
+            val sourceName = if (sourceUri != null) {
+                DocumentFile.fromSingleUri(appCtx, sourceUri)?.name
+                    ?: sourceUri.lastPathSegment?.substringAfterLast('/')
+            } else {
+                sourceFile?.name
+            }?.takeIf { it.isNotBlank() } ?: return null
+            val safeRuleId = ruleId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+                .ifBlank { "rule$index" }
+            val safeFileName = sourceName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val relativePath = "highlightRule/${safeRuleId}_${field}_$safeFileName"
+            return relativePath to ResourceCopyRequest(
+                target = File(File(path, configResourceDirName), relativePath),
+                uri = sourceUri,
+                sourceFile = sourceFile,
+            )
+        }
+
+        val collected = runCatching {
+            BackupResourceMarkerPolicy.rewriteHighlightRuleResources(originalJson) { field, sourcePath, index, ruleId ->
+                val (relativePath, request) = resolveRequest(field, sourcePath, index, ruleId)
+                    ?: return@rewriteHighlightRuleResources null
+                if (relativePath !in requests) requests[relativePath] = request
+                null
+            }
+        }.isSuccess
+        if (!collected) {
+            AppLog.put("备份高亮规则资源失败")
+            return 1
+        }
+
+        val copied = copyResourcesConcurrently(requests.entries.toList()) { (relativePath, request) ->
+            relativePath.takeIf { copyResource(request) }
+        }.filterNotNull().toSet()
+        val failures = requests.size - copied.size
+        val rewritten = runCatching {
+            BackupResourceMarkerPolicy.rewriteHighlightRuleResources(originalJson) { field, sourcePath, index, ruleId ->
+                resolveRequest(field, sourcePath, index, ruleId)
+                    ?.first
+                    ?.takeIf { it in copied }
+            }
+        }.getOrElse { error ->
+            AppLog.put("备份高亮规则资源失败", error)
+            return failures + 1
+        }
+        file.writeText(rewritten)
+        return failures
+    }
+
+    /** 复制阅读菜单、顶栏和书签徽标引用的本地资源，并把备份内的引用改成稳定标记。 */
+    private suspend fun backupReaderResources(path: String) {
+        val settingsFile = File(path, BackupRestoreCategoryCatalog.readSettingsFileName)
+        if (!settingsFile.isFile) return
+        val references = buildList {
+            ReadBookConfig.readMenuCustomIcons.forEach { (id, value) ->
+                add("read_menu_icons/$id" to value)
+            }
+            ReadBookConfig.titleBarCustomIcons.forEach { (id, value) ->
+                add("title_bar_icons/$id" to value)
+            }
+            GlobalContext.get().get<ReadSettingsGateway>().currentSettings.bookmarkBadgeImage
+                .takeIf { it.isNotBlank() }
+                ?.let { add("bookmark_badge/${File(it).name}" to it) }
+        }
+        if (references.isEmpty()) return
+        val resourceRoot = File(path, configResourceDirName)
+        val copied = copyResourcesConcurrently(references) { (relativePath, sourcePath) ->
+            val sourceUri = sourcePath.takeIf { it.startsWith("content://") }?.let(Uri::parse)
+            val sourceFile = sourceUri?.let { null } ?: File(sourcePath).takeIf { it.isFile }
+            val target = File(resourceRoot, relativePath)
+            if (copyResource(ResourceCopyRequest(target, sourceUri, sourceFile))) {
+                relativePath to sourcePath
+            } else {
+                null
+            }
+        }.filterNotNull()
+        if (copied.isEmpty()) return
+        var json = settingsFile.readText()
+        copied.forEach { (relativePath, sourcePath) ->
+            val marker = "backup-resource:$relativePath"
+            json = json.replace(sourcePath, marker)
+                .replace(sourcePath.replace("\\", "\\\\"), marker)
+        }
+        settingsFile.writeText(json)
     }
 
     /**
@@ -416,35 +845,39 @@ object Backup {
      * 旧备份没有该文件时，恢复扫描仍应按 [BackupRestoreCategoryCatalog] 做兼容判断。
      */
     private fun writeBackupManifest(path: String) {
+        val root = File(path)
         val categories = BackupRestoreCategoryCatalog.filesByCategory.mapNotNull { (category, files) ->
-            val payloads = files.map { File(path, it) }.filter(File::isFile)
+            if (category in BackupConfig.configCategoryIds) return@mapNotNull null
+            val payloads = files.map { File(root, it) }.filter(File::isFile)
             if (payloads.isEmpty()) return@mapNotNull null
-
-            val isConfig = category in setOf(
-                "directLinkUploadRule",
-                "readConfig",
-                "themeConfig",
-                "coverConfig",
-                "settings",
-            )
-            val isEmpty = !isConfig && payloads.all { file ->
-                file.readText().trim().let { text -> text.isEmpty() || text == "[]" || text == "{}" }
+            val isConfig = category in setOf("directLinkUploadRule", "readConfig", "readSettings")
+            val counts = payloads.map(BackupManifestScanner::countPayloadItems)
+            val count = if (counts.any { it == null }) null else if (isConfig) {
+                counts.count { it != 0 }
+            } else {
+                counts.filterNotNull().sum()
             }
             BackupManifestCategory(
                 id = category,
-                status = if (isEmpty) BACKUP_MANIFEST_STATUS_EMPTY else if (isConfig) {
-                    BACKUP_MANIFEST_STATUS_CONFIGURED
-                } else {
-                    BACKUP_MANIFEST_STATUS_DATA
+                status = when {
+                    count == 0 -> BACKUP_MANIFEST_STATUS_EMPTY
+                    isConfig -> BACKUP_MANIFEST_STATUS_CONFIGURED
+                    else -> BACKUP_MANIFEST_STATUS_DATA
                 },
+                itemCount = count,
             )
+        } + BackupManifestScanner.scanConfigCategories(root).map { category ->
+            check(category.status != BACKUP_MANIFEST_STATUS_MISSING) { "无法读取已生成的配置载荷" }
+            BackupManifestCategory(category.id, category.status, category.itemCount, category.configKeys)
         }
+
         val resourceCategories = buildList {
             if (File(path, backgroundDirName).isDirectory) {
                 add(
                     BackupManifestCategory(
                         id = "backgroundResources",
                         status = BACKUP_MANIFEST_STATUS_DATA,
+                        itemCount = File(path, backgroundDirName).walkTopDown().count { it.isFile },
                     )
                 )
             }
@@ -453,6 +886,7 @@ object Backup {
                     BackupManifestCategory(
                         id = "configResources",
                         status = BACKUP_MANIFEST_STATUS_DATA,
+                        itemCount = File(path, configResourceDirName).walkTopDown().count { it.isFile },
                     )
                 )
             }
@@ -460,7 +894,7 @@ object Backup {
         val manifest = BackupManifestDocument(
             appVersion = BuildConfig.VERSION_NAME,
             createdAt = System.currentTimeMillis(),
-            categories = categories + resourceCategories,
+            categories = (categories + resourceCategories).distinctBy { it.id },
         )
         FileUtils.createFileIfNotExist(path + File.separator + BACKUP_MANIFEST_FILE_NAME)
             .writeText(GSON.toJson(manifest))
@@ -470,10 +904,7 @@ object Backup {
     private suspend fun backupBackgrounds(path: String) = withContext(IO) {
         val target = File(path, backgroundDirName)
         FileUtils.delete(target)
-        val values = readStyleGateway.allBackgroundImagePaths().distinct()
-        if (values.isEmpty()) return@withContext
-        var copied = false
-        values.forEach { value ->
+        val copies = readStyleGateway.allBackgroundImagePaths().distinct().mapNotNull { value ->
             val uri = value.takeIf { it.startsWith("content://") }?.let(Uri::parse)
             val sourceFile = if (uri == null) {
                 if (value.contains(File.separator)) File(value) else appCtx.externalFiles.getFile("bg", value)
@@ -485,20 +916,11 @@ object Backup {
                     ?: uri.lastPathSegment?.substringAfterLast('/')
             } else {
                 sourceFile?.name
-            }?.takeIf { it.isNotBlank() } ?: return@forEach
-            val targetFile = File(target, name)
-            if (uri != null) {
-                appCtx.contentResolver.openInputStream(uri)?.use { input ->
-                    target.mkdirs()
-                    targetFile.outputStream().use { output -> input.copyTo(output) }
-                    copied = true
-                }
-            } else if (sourceFile?.isFile == true) {
-                target.mkdirs()
-                sourceFile.copyTo(targetFile, overwrite = true)
-                copied = true
-            }
-        }
+            }?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            ResourceCopyRequest(File(target, name), uri, sourceFile)
+        }.associateBy { it.target.name }.values.toList()
+        if (copies.isEmpty()) return@withContext
+        val copied = copyResourcesConcurrently(copies) { copyResource(it) }.any { it }
         if (!copied) FileUtils.delete(target)
     }
 
@@ -514,7 +936,7 @@ object Backup {
             val dirs = BubblePackageManager.localPackageDirs()
             if (dirs.isEmpty()) return@withContext
             target.mkdirs()
-            dirs.forEach { dir ->
+            copyResourcesConcurrently(dirs) { dir ->
                 check(dir.copyRecursively(File(target, dir.name), overwrite = true)) {
                     "failed to copy ${dir.name}"
                 }

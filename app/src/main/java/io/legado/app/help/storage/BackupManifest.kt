@@ -25,9 +25,13 @@ data class BackupManifestDocument(
 data class BackupManifestCategory(
     val id: String,
     val status: String,
+    /** 按类别定义统计的用户数据数量，无法解析时为空。 */
     val itemCount: Int? = null,
+    /** 该逻辑类别的偏好配置键；来自独立偏好载荷或旧 config.xml 归一化。 */
+    val configKeys: List<String> = emptyList(),
 )
 
 const val BACKUP_MANIFEST_STATUS_DATA = "data"
 const val BACKUP_MANIFEST_STATUS_EMPTY = "empty"
 const val BACKUP_MANIFEST_STATUS_CONFIGURED = "configured"
+const val BACKUP_MANIFEST_STATUS_MISSING = "missing"

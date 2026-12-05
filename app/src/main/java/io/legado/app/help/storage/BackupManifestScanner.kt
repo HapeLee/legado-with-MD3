@@ -3,6 +3,9 @@ package io.legado.app.help.storage
 import com.google.gson.JsonParser
 import io.legado.app.utils.GSON
 import java.io.File
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
+import java.io.FileInputStream
 
 /** 扫描结果中的技术信息，不写回 manifest.json。 */
 data class BackupScanCategory(
@@ -10,6 +13,7 @@ data class BackupScanCategory(
     val status: String,
     val itemCount: Int? = null,
     val files: List<String> = emptyList(),
+    val configKeys: List<String> = emptyList(),
 )
 
 data class BackupScanResult(
@@ -27,52 +31,134 @@ data class BackupScanResult(
  */
 object BackupManifestScanner {
 
+    private val directoryCategories = listOf(
+        "bubblePackages",
+        "backgroundResources",
+        "configResources",
+    )
+
     fun scan(root: File): BackupScanResult {
         val manifest = readManifest(root)
         val categories = if (manifest != null) {
-            manifest.categories.mapNotNull { category ->
-                scanCategory(root, category.id, category.status)
-            }
-        } else {
-            BackupRestoreCategoryCatalog.filesByCategory.keys.mapNotNull { category ->
-                scanCategory(root, category, null)
-            }
-        }.toMutableList()
-
-        val bubbleDir = File(root, Backup.bubblePackagesDirName)
-        val legacyBubbleFile = File(root, Backup.legacyBubblePackagesFileName)
-        if (bubbleDir.isDirectory || legacyBubbleFile.isFile) {
-            categories += BackupScanCategory(
-                id = "bubblePackages",
-                status = BACKUP_MANIFEST_STATUS_DATA,
-                itemCount = if (bubbleDir.isDirectory) {
-                    bubbleDir.listFiles()?.count { it.isDirectory } ?: 0
+            manifest.categories.filterNot { it.id in BackupConfig.configCategoryIds }.mapNotNull { category ->
+                val id = if (category.id == "readConfig") "readSettings" else category.id
+                if (id in directoryCategories) {
+                    scanDirectoryCategory(root, id, category.status)
                 } else {
-                    1
-                },
-                files = listOfNotNull(
-                    Backup.bubblePackagesDirName.takeIf { bubbleDir.isDirectory },
-                    Backup.legacyBubblePackagesFileName.takeIf { legacyBubbleFile.isFile },
-                ),
-            )
+                    scanCategory(root, id, category.status)
+                }
+            }.distinctBy { it.id }.toMutableList()
+        } else {
+            BackupRestoreCategoryCatalog.filesByCategory.keys.filterNot { it in BackupConfig.configCategoryIds }.mapNotNull { category ->
+                scanCategory(root, category, null)
+            }.distinctBy { it.id }.toMutableList()
         }
-        if (File(root, Backup.backgroundDirName).isDirectory) {
-            categories += BackupScanCategory(
-                id = "backgroundResources",
-                status = BACKUP_MANIFEST_STATUS_DATA,
-                files = listOf(Backup.backgroundDirName),
-            )
+
+        // 旧备份没有 manifest，或 manifest 没有记录目录类别时，按实际目录补充。
+        directoryCategories.forEach { category ->
+            if (categories.none { it.id == category }) {
+                scanDirectoryCategory(root, category, null)?.let(categories::add)
+            }
         }
-        if (File(root, Backup.configResourceDirName).isDirectory) {
-            categories += BackupScanCategory(
-                id = "configResources",
-                status = BACKUP_MANIFEST_STATUS_DATA,
-                files = listOf(Backup.configResourceDirName),
-            )
+        scanConfigCategories(root, manifest).forEach { category ->
+            if (categories.none { it.id == category.id }) categories += category
         }
         return BackupScanResult(manifest = manifest, categories = categories)
     }
 
+    /** 配置清单和恢复使用同一解析入口；只有实际载荷可以参与清空判断。 */
+    internal fun scanConfigCategories(
+        root: File,
+        manifest: BackupManifestDocument? = null,
+    ): List<BackupScanCategory> {
+        val configFile = File(root, "config.xml")
+        val hasReadSettings = File(root, BackupRestoreCategoryCatalog.readSettingsFileName).isFile
+        val xmlResult = configFile.takeIf(File::isFile)
+            ?.let { runCatching { readBackupConfigXml(it) } }
+        val legacyValues = xmlResult?.getOrNull().orEmpty()
+        val declared = manifest?.categories.orEmpty().associateBy { it.id }
+        val ids = BackupConfig.configCategoryIds + if (hasReadSettings) {
+            emptySet()
+        } else {
+            setOf("readSettings")
+        }
+        return ids.mapNotNull { id ->
+            val preferenceFileName = BackupConfigPayloadCodec.preferenceFileByCategory[id]
+            val categoryPayloadResult = preferenceFileName
+                ?.let { runCatching { BackupConfigPayloadCodec.readCategoryPayload(root, it) } }
+            val independentValuesResult = categoryPayloadResult
+            val independentValues = categoryPayloadResult?.getOrNull()?.values
+            val categoryValues = when {
+                id == "readSettings" -> legacyValues.filterKeys {
+                    BackupConfig.configCategoryForKey(it, hasReadSettings = false) == id
+                }
+                independentValues != null -> independentValues.filterKeys {
+                    BackupConfig.configCategoryForKey(it) == id
+                }
+                else -> legacyValues.filterKeys {
+                    BackupConfig.configCategoryForKey(it) == id
+                }
+            }
+            val keys = categoryValues.keys
+            val source = declared[id].takeUnless { id == "readSettings" }
+            val expectedFiles = BackupRestoreCategoryCatalog.payloadFiles(root, id)
+            val independentFiles = expectedFiles
+                .filterNot { it == "config.xml" }
+                .filter { File(root, it).isFile }
+            val declaredExpectedMissing = source != null &&
+                source.status != BACKUP_MANIFEST_STATUS_EMPTY &&
+                expectedFiles.any { !File(root, it).isFile }
+            val legacyConfigUsed = id == BackupConfig.configCategorySettings ||
+                id == "readSettings" ||
+                (independentValues == null && keys.isNotEmpty())
+            val files = independentFiles + if (legacyConfigUsed && configFile.isFile) {
+                listOf("config.xml")
+            } else {
+                emptyList()
+            }
+            val extraCount = categoryPayloadResult?.getOrNull()?.extras?.values?.sumOf { element ->
+                when {
+                    element.isJsonArray -> element.asJsonArray.size()
+                    element.isJsonObject -> if (element.asJsonObject.entrySet().isEmpty()) 0 else 1
+                    element.isJsonPrimitive -> 1
+                    else -> 0
+                }
+            } ?: 0
+            val nonPreferenceCounts = independentFiles
+                .filterNot { it == preferenceFileName }
+                .map { countPayloadItems(File(root, it)) }
+            val invalidXml = xmlResult?.isFailure == true &&
+                (source?.configKeys.orEmpty().isNotEmpty() ||
+                    keys.isNotEmpty() ||
+                    (manifest == null && id == BackupConfig.configCategorySettings))
+            val invalidPayload = independentValuesResult?.isFailure == true ||
+                nonPreferenceCounts.any { it == null }
+            val count = when {
+                invalidPayload -> null
+                else -> keys.size + extraCount + nonPreferenceCounts.filterNotNull().sum()
+            }
+            if (!invalidXml && source == null && files.isEmpty()) return@mapNotNull null
+            val missing = invalidXml ||
+                invalidPayload ||
+                declaredExpectedMissing ||
+                (source != null && source.status != BACKUP_MANIFEST_STATUS_EMPTY &&
+                    (files.isEmpty() ||
+                        !keys.containsAll(source.configKeys.orEmpty()) ||
+                        (count != null && source.itemCount?.let { count < it } == true)))
+            val status = when {
+                missing -> BACKUP_MANIFEST_STATUS_MISSING
+                count == 0 -> BACKUP_MANIFEST_STATUS_EMPTY
+                else -> BACKUP_MANIFEST_STATUS_CONFIGURED
+            }
+            BackupScanCategory(
+                id = id,
+                status = status,
+                itemCount = if (missing) null else count,
+                files = if (invalidXml) listOf("config.xml") else files,
+                configKeys = keys.sorted(),
+            )
+        }
+    }
     private fun readManifest(root: File): BackupManifestDocument? {
         val file = File(root, BACKUP_MANIFEST_FILE_NAME)
         if (!file.isFile) return null
@@ -82,11 +168,58 @@ object BackupManifestScanner {
     }
 
     private fun scanCategory(root: File, id: String, manifestStatus: String?): BackupScanCategory? {
-        val files = BackupRestoreCategoryCatalog.filesByCategory[id].orEmpty()
-            .filter { File(root, it).isFile }
-        if (files.isEmpty()) return null
+        val expectedFiles = BackupRestoreCategoryCatalog.payloadFiles(root, id)
+        val files = expectedFiles.filter { File(root, it).isFile }
+        if (files.isEmpty()) {
+            // 新版清单明确记录为空的类别也要保留，避免预览和结果把“明确为空”误当成“未备份”。
+            return if (manifestStatus == BACKUP_MANIFEST_STATUS_EMPTY) {
+                BackupScanCategory(
+                    id = id,
+                    status = BACKUP_MANIFEST_STATUS_EMPTY,
+                    itemCount = 0,
+                    files = emptyList(),
+                )
+            } else if (manifestStatus != null) {
+                // 只有新版 manifest 能声明“应该存在但实际缺失”的类别；旧备份没有该信息，
+                // 仍按实际文件扫描，避免把历史备份误报为损坏。
+                BackupScanCategory(
+                    id = id,
+                    status = BACKUP_MANIFEST_STATUS_MISSING,
+                    itemCount = null,
+                    files = expectedFiles,
+                )
+            } else {
+                null
+            }
+        }
 
-        val counts = files.mapNotNull { countJsonArray(File(root, it)) }
+        // 新版清单声明了一个由多个文件组成的类别时，任一载荷缺失都应报告缺失，
+        // 不能只按剩余文件数量继续恢复并显示为完整类别。
+        val missingFile = manifestStatus != null &&
+            manifestStatus != BACKUP_MANIFEST_STATUS_EMPTY &&
+            files.size < expectedFiles.size
+        if (missingFile) {
+            return BackupScanCategory(
+                id = id,
+                status = BACKUP_MANIFEST_STATUS_MISSING,
+                itemCount = null,
+                files = files,
+            )
+        }
+
+        val countsByFile = files.associateWith { countPayloadItems(File(root, it)) }
+        val invalidPayload = countsByFile.any { (file, count) ->
+            count == null && !(id == "server" && File(root, file).length() > 0)
+        }
+        if (invalidPayload) {
+            return BackupScanCategory(
+                id = id,
+                status = BACKUP_MANIFEST_STATUS_MISSING,
+                itemCount = null,
+                files = files,
+            )
+        }
+        val counts = countsByFile.values.filterNotNull()
         val itemCount = counts.takeIf { it.size == files.size }?.sum()
         val status = manifestStatus ?: if (itemCount == 0) {
             BACKUP_MANIFEST_STATUS_EMPTY
@@ -96,7 +229,89 @@ object BackupManifestScanner {
         return BackupScanCategory(id = id, status = status, itemCount = itemCount, files = files)
     }
 
-    private fun countJsonArray(file: File): Int? = runCatching {
-        JsonParser.parseString(file.readText()).takeIf { it.isJsonArray }?.asJsonArray?.size()
+    private fun scanDirectoryCategory(
+        root: File,
+        id: String,
+        manifestStatus: String?,
+    ): BackupScanCategory? {
+        val directory = when (id) {
+            "bubblePackages" -> File(root, Backup.bubblePackagesDirName)
+                .takeIf { it.isDirectory }
+                ?: File(root, Backup.legacyBubblePackagesFileName).takeIf { it.isFile }
+            "backgroundResources" -> File(root, Backup.backgroundDirName).takeIf { it.isDirectory }
+            "configResources" -> File(root, Backup.configResourceDirName).takeIf { it.isDirectory }
+            else -> null
+        }
+        if (directory == null) {
+            return if (manifestStatus != null && manifestStatus != BACKUP_MANIFEST_STATUS_EMPTY) {
+                BackupScanCategory(id, BACKUP_MANIFEST_STATUS_MISSING, null, emptyList())
+            } else {
+                null
+            }
+        }
+        val itemCount = if (directory.isFile) {
+            1
+        } else {
+            directory.walkTopDown().count { it.isFile }
+        }
+        val status = manifestStatus ?: if (itemCount == 0) {
+            BACKUP_MANIFEST_STATUS_EMPTY
+        } else {
+            BACKUP_MANIFEST_STATUS_DATA
+        }
+        return BackupScanCategory(
+            id = id,
+            status = status,
+            itemCount = itemCount,
+            files = listOf(directory.relativeTo(root).path),
+        )
+    }
+
+    internal fun countPayloadItems(file: File): Int? = runCatching {
+        val text = file.readText()
+        val json = JsonParser.parseString(text)
+        when {
+            json.isJsonArray -> json.asJsonArray.size()
+            json.isJsonObject -> if (json.asJsonObject.entrySet().isEmpty()) 0 else 1
+            else -> null
+        }
     }.getOrNull()
+}
+
+internal fun readBackupConfigXml(file: File): Map<String, Any?> {
+    val map = mutableMapOf<String, Any?>()
+    val factory = XmlPullParserFactory.newInstance()
+    val parser = factory.newPullParser()
+    FileInputStream(file).use { fis ->
+        parser.setInput(fis, "UTF-8")
+        var eventType = parser.eventType
+        while (eventType != XmlPullParser.END_DOCUMENT) {
+            if (eventType == XmlPullParser.START_TAG) {
+                val tagName = parser.name
+                val name = parser.getAttributeValue(null, "name")
+                if (name != null) {
+                    when (tagName) {
+                        "string" -> map[name] = parser.nextText()
+                        "int" -> map[name] = parser.getAttributeValue(null, "value")
+                            ?.toInt() ?: error("配置 $name 缺少有效 int 值")
+                        "long" -> map[name] = parser.getAttributeValue(null, "value")
+                            ?.toLong() ?: error("配置 $name 缺少有效 long 值")
+                        "float" -> map[name] = parser.getAttributeValue(null, "value")
+                            ?.toFloat() ?: error("配置 $name 缺少有效 float 值")
+                        "boolean" -> {
+                            val value = parser.getAttributeValue(null, "value")
+                                ?: error("配置 $name 缺少有效 boolean 值")
+                            require(value == "true" || value == "false") {
+                                "配置 $name 的 boolean 值无效"
+                            }
+                            map[name] = value.toBoolean()
+                        }
+                        else -> error("不支持的配置类型: $tagName")
+                    }
+                }
+            }
+            eventType = parser.next()
+        }
+    }
+    return map
 }
