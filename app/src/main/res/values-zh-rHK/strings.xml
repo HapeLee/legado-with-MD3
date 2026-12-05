@@ -11,7 +11,211 @@
     <string name="menu_import_old">導入閲讀數據</string>
     <string name="webdav_cache_backup">離線緩存書籍備份</string>
     <string name="webdav_cache_backup_s">導出本地同時備份到legado文件夾下exports目錄</string>
+
+    <!-- 备份与恢复入口 -->
+
+    <!-- 备份与恢复资源：按入口、预览、清单、结果、进度和失败原因分组 -->
+    <string name="backup_restore">備份與還原</string>
+    <string name="backup_restore_progress_preparing">正在準備操作…</string>
+
+    <!-- 进度与清空确认 -->
+    <string name="backup_restore_progress_summary">已處理 %1$d/%2$d</string>
+    <string name="backup_restore_progress_summary_with_category">目前類別：%3$s\n已處理 %1$d/%2$d</string>
+    <string name="backup_restore_progress_category_summary">目前類別：%1$s（%2$d/%3$d）</string>
     <string name="backup_path">備份路徑</string>
+    <string name="backup_directory_not_selected">未選擇備份目錄，備份已取消</string>
+    <string name="restore_file_not_selected">未選擇還原檔案，還原已取消</string>
+    <string name="backup_error">備份失敗</string>
+    <string name="restore_error">還原失敗</string>
+    <string name="restore_confirmation">確認還原嗎？</string>
+    <string name="backup_fail">備份失敗</string>
+    <string name="backup_resource_warning">部分引用資源未能備份，復原後可能無法使用。</string>
+    <string name="backup_success">備份成功</string>
+    <string name="restore_fail">還原失敗</string>
+    <string name="restore_fail_with_error">復原失敗</string>
+    <string name="restore_failure_config">設定未能復原</string>
+    <string name="restore_failure_database">資料未能復原</string>
+    <string name="restore_failure_file_access">無法存取備份檔案</string>
+
+    <!-- 失败与 WebDAV 原因 -->
+    <string name="restore_failure_invalid_backup">無法識別此備份檔案</string>
+    <string name="restore_warning_missing_resource">部分引用資源缺失，其餘內容已復原。</string>
+    <string name="restore_failure_missing_payload">備份內容不完整</string>
+    <string name="restore_failure_resource">資源未能復原</string>
+    <string name="restore_failure_storage">無法讀寫備份檔案</string>
+    <string name="restore_failure_unknown">復原失敗，請稍後重試</string>
+    <string name="restore_success">還原成功</string>
+    <string name="restore_from_local">從本機還原</string>
+    <string name="webdav_restore_fallback_message">%1$s\n將從本機備份還原</string>
+    <string name="backup_summary">本地和WebDav壹起備份</string>
+    <string name="backup_sync_mode">自動備份同步</string>
+    <string name="backup_sync_mode_summary">選擇自動備份時的同步行為</string>
+    <string name="backup_to_both_desc">本機儲存並上傳至 WebDAV（若 WebDAV 失敗，本機副本仍保留）</string>
+    <string name="backup_to_local">備份至本地</string>
+    <string name="backup_to_local_and_network">備份至本地與網絡</string>
+    <string name="backup_to_local_desc">僅將備份檔案儲存至裝置</string>
+    <string name="backup_to_network">備份至網絡</string>
+    <string name="backup_to_network_desc">將備份上傳至 WebDAV 伺服器（需先設定 WebDAV）</string>
+    <string name="restore_summary">選擇從本地或網絡恢復備份</string>
+    <string name="backup_ignore">備份忽略列表</string>
+    <string name="backup_ignore_summary">備份時忽略一些內容不備份</string>
+    <string name="restore_ignore">恢復忽略列表</string>
+    <string name="restore_ignore_summary">恢復時忽略一些內容不恢復,方便不同手機配置不同</string>
+    <string name="restore_last_book_process">是否恢复到跳转前的阅读进度？</string>
+    <string name="restore_progress">恢復進度</string>
+    <string name="restore_delete_confirmation">恢復刪除確認</string>
+    <string name="restore_delete_confirmation_summary">刪除閱讀記錄前再次進行確認</string>
+    <string name="restore_choose_source">選擇備份來源</string>
+    <string name="backup_source_local">從本機檔案復原</string>
+    <string name="restore_source_local_desc">從裝置上的備份檔案恢復</string>
+    <string name="restore_source_webdav">從 WebDAV 復原</string>
+    <string name="restore_source_webdav_desc">從 WebDAV 伺服器下載並恢復</string>
+    <string name="restore_preview_contents_title">選擇還原內容</string>
+    <string name="restore_preview_missing_category_short">備份中沒有</string>
+    <string name="restore_preview_mode">還原方式：%1$s</string>
+    <string name="restore_preview_selected_summary">已選擇 %1$d/%2$d 個類別</string>
+
+    <!-- 恢复预览 -->
+    <string name="restore_preview_title">復原預覽</string>
+    <string name="restore_preview_clear_all">全不選類別</string>
+    <string name="restore_preview_legacy">舊版備份，檔案中沒有清單</string>
+    <string name="restore_preview_select_all">全選類別</string>
+    <string name="restore_preview_summary">備份包含 %1$d 個類別、%2$d 項資料</string>
+    <string name="restore_mode_clear_then_restore">清空所選資料後復原</string>
+    <string name="restore_mode_keep_application">保留應用內容</string>
+    <string name="backup_result_webdav_failed">本地備份已完成，但 WebDAV 上傳失敗（%1$d 個類別）</string>
+    <string name="restore_background_resources">閱讀背景圖</string>
+    <string name="restore_category_counts">本機：%1$d 項　備份：%2$d 項</string>
+    <string name="restore_category_keep_application">應用優先</string>
+
+    <!-- 恢复方式与类别选择 -->
+    <string name="restore_category_use_backup">備份優先</string>
+    <string name="restore_mode_batch_title">批量復原方式</string>
+    <string name="restore_mode_clear_then_restore_desc">先清空選取的類別，再使用備份內容完整還原。</string>
+    <string name="restore_mode_keep_application_desc">應用優先：保留目前現有項目，只補上本機缺少的項目。</string>
+    <string name="restore_mode_title">還原方式</string>
+    <string name="restore_mode_use_backup_desc">備份優先：用備份內容更新現有項目，補上缺少的項目；只在本機存在的項目會保留。</string>
+    <string name="restore_strategy_by_category">按類別選擇</string>
+    <string name="restore_strategy_merge">合併復原</string>
+    <string name="restore_change_mode">更改復原方式</string>
+    <string name="restore_merge_desc">更新現有項目，補上缺少項目，只在本機存在的項目會保留。</string>
+    <string name="restore_custom_desc">按類別選擇應用優先或備份優先。</string>
+    <string name="restore_strategy_replace_desc">清空復原：確認後刪除所選類別的目前資料，再復原為備份內容。</string>
+    <string name="restore_start_merge">開始合併復原</string>
+    <string name="restore_custom_content">自訂復原</string>
+    <string name="restore_clear_restore">清空復原</string>
+    <string name="restore_selected_contents">復原所選內容</string>
+    <string name="backup_manifest_category_count">已備份 %1$d 項</string>
+    <string name="backup_manifest_collapse_all">收起全部分組</string>
+    <string name="backup_manifest_config_title">設定內容</string>
+    <string name="backup_manifest_data_title">資料內容</string>
+    <string name="backup_manifest_expand_all">展開全部分組</string>
+    <string name="backup_manifest_hide_empty">隱藏沒有內容的類別</string>
+    <string name="backup_manifest_no_issues">沒有需要處理的項目</string>
+    <string name="backup_manifest_non_empty_categories_title">已備份內容</string>
+    <string name="backup_manifest_only_issues">只看需要處理的項目</string>
+    <string name="backup_manifest_resource_title">資源檔案</string>
+    <string name="restore_resource_title">獨立資源</string>
+    <string name="backup_manifest_show_empty">顯示沒有內容的類別</string>
+    <string name="backup_manifest_show_normal">查看全部項目</string>
+    <string name="backup_manifest_status_configured">已設定</string>
+    <string name="backup_manifest_status_empty">無內容</string>
+    <string name="backup_category_status_backed_up">已備份</string>
+
+    <string name="restore_result_empty_after_count">備份為空，復原後 %1$d 項</string>
+    <string name="restore_result_failed_kept_count">復原失敗，目前仍保留 %1$d 項</string>
+    <string name="restore_result_kept_count">保持 %1$d 項</string>
+
+    <!-- 备份清单 -->
+    <string name="backup_manifest_title">備份清單</string>
+    <string name="backup_manifest_view">查看備份清單</string>
+    <string name="backup_result_failed">備份失敗</string>
+    <string name="backup_result_partial">備份部分完成</string>
+    <string name="backup_result_summary">已寫入 %1$d 個類別</string>
+    <string name="backup_result_targets_title">備份目標</string>
+    <string name="backup_result_warning">備份完成，但有警告</string>
+    <string name="backup_local_result_failed">本機備份：失敗</string>
+    <string name="backup_local_result_success">本機備份：成功</string>
+    <string name="backup_webdav_result_failed">WebDAV 上傳：失敗</string>
+    <string name="backup_webdav_result_success">WebDAV 上傳：成功</string>
+    <string name="backup_webdav_result_success_named">WebDAV：%1$s，上傳成功</string>
+    <string name="backup_webdav_result_failed_named">WebDAV：%1$s，上傳失敗</string>
+    <string name="backup_app_settings">一般應用程式設定</string>
+    <string name="backup_app_settings_detail">已備份 %1$d 項設定</string>
+    <string name="backup_bubble_packages">段評氣泡包</string>
+    <string name="backup_theme_settings">主題與外觀設定</string>
+    <string name="backup_cover_settings">封面生成與顯示設定</string>
+    <string name="backup_main_navigation_settings">主畫面導覽與底欄設定</string>
+    <string name="backup_bookshelf_settings">書架版面與顯示設定</string>
+    <string name="backup_manga_settings">漫畫閱讀與顯示設定</string>
+    <string name="restore_result_after_count">復原後 %1$d 項</string>
+    <string name="restore_result_unchanged_count">無變化，保持 %1$d 項</string>
+    <string name="restore_result_added_count">新增 %1$d 項</string>
+    <string name="restore_result_updated_count">更新 %1$d 項</string>
+    <string name="restore_result_deleted_count">刪除 %1$d 項</string>
+    <string name="restore_result_collapse_all">收起全部</string>
+    <string name="restore_result_details">復原詳情</string>
+    <string name="restore_result_empty_categories_title">備份中為空的類別</string>
+    <string name="restore_result_expand_all">展開全部</string>
+    <string name="restore_result_failed_summary">復原失敗</string>
+    <string name="restore_result_failures_title">還原失敗</string>
+    <string name="restore_result_group_title">%1$s（%2$d 個類別）</string>
+    <string name="restore_result_ignored_categories_count">跳過類別</string>
+    <string name="restore_result_not_selected_title">未復原類別</string>
+    <string name="restore_result_partial">部分復原</string>
+    <string name="restore_result_precondition_failed">未能開始復原</string>
+    <string name="restore_result_source">還原來源：%1$s</string>
+    <string name="restore_result_source_local">本機備份</string>
+    <string name="restore_result_source_webdav">WebDAV</string>
+    <string name="restore_result_source_webdav_detail">WebDAV：%1$s</string>
+    <string name="restore_result_status_empty">備份中為空</string>
+    <string name="restore_result_status_failed">失敗</string>
+    <string name="restore_result_status_ignored">已跳過</string>
+    <string name="restore_result_status_not_selected">未復原</string>
+    <string name="restore_result_status_success">已還原</string>
+    <string name="restore_result_status_unchanged">無變更</string>
+    <string name="restore_result_success_categories">已還原內容</string>
+    <string name="restore_result_unchanged_categories_title">無變更類別</string>
+    <string name="restore_clear_confirm_action">清空復原</string>
+    <string name="restore_clear_confirm_collapse">收起清空範圍</string>
+    <string name="restore_clear_confirm_collapsed_hint">已選擇清空範圍，可展開查看類別清單。</string>
+    <string name="restore_clear_confirm_count">將清空 %1$d 個類別</string>
+    <string name="restore_clear_confirm_message">所選類別將先刪除本機資料，再復原為備份內容。</string>
+    <string name="restore_clear_confirm_title">清空後復原確認</string>
+    <string name="restore_clear_confirm_view_all">查看清空範圍</string>
+    <string name="backup_stage_database">匯出資料庫</string>
+    <string name="backup_stage_local">寫入本機備份</string>
+    <string name="backup_stage_manifest">產生清單</string>
+    <string name="backup_stage_prepare">準備資料</string>
+    <string name="backup_stage_webdav">上傳 WebDAV</string>
+    <string name="backup_stage_zip">產生 ZIP</string>
+    <string name="restore_stage_complete">完成</string>
+    <string name="restore_stage_config">還原設定</string>
+    <string name="restore_stage_database">還原資料庫</string>
+    <string name="restore_stage_read">讀取備份</string>
+    <string name="restore_stage_refresh">重新整理執行時狀態</string>
+    <string name="restore_stage_resources">還原資源</string>
+    <string name="webdav_restore_reason_account_missing">WebDAV 帳號尚未設定。</string>
+    <string name="webdav_restore_reason_auth_failed">WebDAV 驗證失敗，請檢查帳戶及密碼。</string>
+    <string name="webdav_restore_reason_credentials_missing">WebDAV 帳號及密碼尚未設定。</string>
+    <string name="webdav_restore_reason_invalid_url">WebDAV 位址為空或格式不正確。</string>
+    <string name="webdav_restore_reason_network">無法連線至 WebDAV 伺服器，請檢查網絡連線。</string>
+    <string name="webdav_restore_reason_not_configured">WebDAV 帳戶或密碼尚未設定。</string>
+    <string name="webdav_restore_reason_password_missing">WebDAV 密碼尚未設定。</string>
+    <string name="webdav_restore_reason_server">WebDAV 伺服器不支援目前操作或暫時無法處理請求，請檢查服務商設定。</string>
+    <string name="webdav_restore_reason_unknown">無法讀取 WebDAV 備份清單</string>
+    <string name="backup_result">備份結果</string>
+    <string name="backup_webdav_precondition_failed">WebDAV 備份未完成，請檢查網址、帳號、密碼和網絡。</string>
+    <string name="restore_config_resources">主題與界面資源</string>
+    <string name="restore_default">恢復默認</string>
+    <string name="restore_read_settings">閱讀介面、選單與操作設定</string>
+
+    <!-- 恢复结果 -->
+    <string name="restore_result">還原結果</string>
+    <string name="restore_mode_batch_mixed_hint">選擇上方的復原方式，查看它會怎樣改變結果。</string>
+    <string name="restore_mode_keep_application_example">例：目前有 A，備份有 A′、B → 保留 A，加入 B。</string>
+    <string name="restore_mode_use_backup_example">例：目前有 A，備份有 A′、B → 使用 A′，加入 B。</string>
+    <string name="restore_mode_clear_then_restore_example">例：所選類別目前有 A、C，備份有 A′、B → 刪除 A、C，再復原 A′、B。</string>
     <string name="menu_import_old_version">導入舊版數據</string>
     <string name="menu_import_github">導入 Github 數據</string>
     <string name="menu_replace_rule">淨化替換</string>
@@ -38,7 +242,7 @@
     <string name="custom_export_section">自定義Epub導出章節</string>
     <string name="bookshelf">書架</string>
     <string name="home">主頁</string>
-    <string name="homepage_modules">首頁模塊 (JSON)</string>
+    <string name="homepage_modules">首頁模組</string>
     <string name="favorites">收藏夾</string>
     <string name="favorite">收藏</string>
     <string name="in_favorites">已收藏</string>
@@ -109,24 +313,13 @@
     <string name="ps_auto_refresh">打開程式時自動更新書輯</string>
     <string name="pt_auto_download">自動下載最新章節</string>
     <string name="ps_auto_download">更新書輯時自動下載最新章節</string>
-    <string name="backup_restore">備份與還原</string>
     <string name="web_dav_set">WebDav 設定</string>
     <string name="web_dav_set_import_old">WebDav 設定/還原舊版本數據</string>
     <string name="backup">備份</string>
     <string name="restore">還原</string>
-    <string name="backup_permission">備份請給予存儲權限</string>
-    <string name="restore_permission">還原請給予存儲權限</string>
     <string name="ok">確認</string>
     <string name="cancel">取消</string>
-    <string name="backup_confirmation">確認備份嗎？</string>
-    <string name="backup_message">新備份會覆蓋原有備份。\n備份路徑YueDu</string>
-    <string name="restore_confirmation">確認還原嗎？</string>
-    <string name="restore_message">還原成功會覆蓋原有書架。</string>
-    <string name="backup_success">備份成功</string>
-    <string name="backup_fail">備份失敗\n%s</string>
     <string name="on_restore">正在還原</string>
-    <string name="restore_success">還原成功</string>
-    <string name="restore_fail">還原失敗</string>
     <string name="screen_direction">屏幕方向</string>
     <string name="screen_sensor">跟隨傳感器</string>
     <string name="screen_landscape">橫向</string>
@@ -220,7 +413,7 @@
     <string name="import_on_line">網絡導入</string>
     <string name="replace_rule_title">替換淨化</string>
     <string name="replace_rule_edit">替換規則編輯</string>
-    <string name="replace_rule">替換規則</string>
+    <string name="replace_rule">取代規則</string>
     <string name="replace_to">替換為</string>
     <string name="img_cover">封面</string>
     <string name="book">書</string>
@@ -296,7 +489,7 @@
     <string name="loading">加載中…</string>
     <string name="group_zg">追更區</string>
     <string name="group_yf">養肥區</string>
-    <string name="bookmark">書籤</string>
+    <string name="bookmark">書籤與劃線</string>
     <string name="bookmark_add">添加書籤</string>
     <string name="bookmark_added">已添加書籤</string>
     <string name="bookmark_removed">已取消書籤</string>
@@ -636,7 +829,6 @@
     <string name="select_folder">選擇文件夾</string>
     <string name="select_file">選擇文件</string>
     <string name="no_find">沒有發現，可以在書源裏添加。</string>
-    <string name="restore_default">恢復默認</string>
     <string name="set_download_per">自定義緩存路徑需要存儲權限</string>
     <string name="black">黑色</string>
     <string name="content_empty">文章內容為空</string>
@@ -736,7 +928,7 @@
     <string name="tts">TTS</string>
     <string name="web_dav_pw">WebDav 密碼</string>
     <string name="web_dav_pw_s">輸入你的 WebDav 授權密碼</string>
-    <string name="web_dav_url_s">輸入你的服務器地址</string>
+    <string name="web_dav_url_s">輸入你的 WebDav 服務器地址，預設：https://dav.jianguoyun.com/dav/</string>
     <string name="web_dav_url">WebDav 服務器地址</string>
     <string name="web_dav_account">WebDav 賬號</string>
     <string name="web_dav_account_d">輸入你的 WebDav 賬號</string>
@@ -869,13 +1061,6 @@
     <string name="select_backup_path">請選擇備份路徑</string>
     <string name="other">其它</string>
     <string name="official_account">legado-top</string>
-    <string name="backup_summary">本地和WebDav壹起備份</string>
-    <string name="backup_sync_mode">自動備份同步</string>
-    <string name="backup_sync_mode_summary">選擇自動備份時的同步行為</string>
-    <string name="backup_to_local_and_network">備份至本地與網絡</string>
-    <string name="backup_to_local">備份至本地</string>
-    <string name="backup_to_network">備份至網絡</string>
-    <string name="restore_summary">選擇從本地或網絡恢復備份</string>
     <string name="import_old_summary">選擇舊版備份文件夾</string>
     <string name="enabled">已啓用</string>
     <string name="disabled">已禁用</string>
@@ -896,10 +1081,6 @@
     <string name="contributors_summary">gedoor,Invinciblelee,Xwite等,詳情請在github中查看</string>
     <string name="clear_cache_summary">清除已下載書籍和字體緩存</string>
     <string name="default_cover">默認封面</string>
-    <string name="restore_ignore">恢復忽略列表</string>
-    <string name="restore_ignore_summary">恢復時忽略一些內容不恢復,方便不同手機配置不同</string>
-    <string name="backup_ignore">備份忽略列表</string>
-    <string name="backup_ignore_summary">備份時忽略一些內容不備份</string>
     <string name="read_config">閱讀界面設置</string>
     <string name="rule_image_style">圖片樣式 (imageStyle)</string>
     <string name="rule_replace_regex">替換規則 (replaceRegex)</string>
@@ -1222,7 +1403,6 @@
     <string name="progress_bar_behavior">进度条行为</string>
     <string name="source_edit_text_max_line">源编辑框最大行数</string>
     <string name="source_edit_max_line_summary">%s,设置行数小于屏幕可显示的最大行数可以更方便的滑动到其他的字段进行编辑</string>
-    <string name="restore_last_book_process">是否恢复到跳转前的阅读进度？</string>
     <string name="return_reading_position">返回原閱讀位置</string>
     <string name="dismiss_reading_anchor">關閉</string>
     <string name="content_quality_detection">內容質量檢測</string>
@@ -1767,7 +1947,6 @@
     <string name="autobackup_fail">自動備份失敗
 %s</string>
     <string name="background_permission">背景權限</string>
-    <string name="backup_error">備份失敗</string>
     <string name="be_swiped">頁面仍可滑動</string>
     <string name="bg_fit_crop">中央裁剪</string>
     <string name="bg_fit_nine_patch">九宮格</string>
@@ -2249,11 +2428,6 @@
     <string name="restart_later_message">稍後重啟</string>
     <string name="restart_required_message">更改此選項需要重啟</string>
     <string name="restart_to_apply">重啟以套用</string>
-    <string name="restore_error">還原失敗</string>
-    <string name="restore_fail_with_error">還原失敗：%1$s</string>
-    <string name="restore_from_local">從本機還原</string>
-    <string name="restore_from_network">從網路還原</string>
-    <string name="restore_progress">恢復進度</string>
     <string name="retranslate_chapter">重新翻譯章節</string>
     <string name="retranslate_confirm">這將刪除現有翻譯並重新翻譯。是否繼續？</string>
     <string name="retranslate_in_progress">本章仍在翻譯中，請稍後再試</string>
@@ -2540,8 +2714,7 @@
     <string name="use_underline">始終使用底線強調文字</string>
     <string name="volume_management">卷管理</string>
     <string name="web_service_auto_start">開啟應用時啟動 Web 服務</string>
-    <string name="webdav_restore_fail">WebDAV 還原失敗\n%1$s</string>
-    <string name="webdav_restore_fallback_message">WebDAV 錯誤\n%1$s\n改為從本機備份還原。</string>
+    <string name="webdav_no_backup_file">WebDAV 上找不到備份檔案。</string>
     <string name="website_disabled">網站已禁用</string>
     <string name="webtoon">條漫</string>
     <string name="weekday_fri">週五</string>
@@ -2673,8 +2846,6 @@
     <string name="operation_failed">操作失敗</string>
     <string name="do_not_remind_again_this_page">本次開啟不再提示</string>
     <string name="do_not_remind_again_long_term">今後不再提醒</string>
-    <string name="restore_delete_confirmation">恢復刪除確認</string>
-    <string name="restore_delete_confirmation_summary">刪除閱讀記錄前再次進行確認</string>
     <string name="delete_confirmation_restored">已恢復刪除確認</string>
     <string name="read_record_deleted">已刪除閱讀記錄</string>
     <string name="read_records_cleared">已清空閱讀記錄</string>
@@ -2757,7 +2928,7 @@
     <string name="voice_unavailable_named">%1$s（不可用）</string>
     <string name="no_available_voices">暫無可用聲音，請先新增或啟用朗讀引擎。</string>
     <string name="clear_voice_binding">清除聲音綁定</string>
-    <string name="http_tts">HTTP TTS</string>
+    <string name="http_tts">HTTP 朗讀來源與音色</string>
     <string name="show_read_aloud_capsule">顯示朗讀膠囊</string>
     <string name="show_read_aloud_capsule_summary">在應用內顯示朗讀控制，授權懸浮視窗後可在其他應用程式上使用。</string>
     <string name="read_aloud_keep_on_exit">離開閱讀時繼續朗讀</string>
@@ -3120,22 +3291,7 @@
     <string name="hyper_os4_components">HyperOS 4 風格元件</string>
     <string name="hyper_os4_components_summary">在 Miuix 主題下使用玻璃頂欄、標籤頁與下拉選單。需要 Android 13 與系統模糊支援。</string>
     <string name="paragraph_comment_height_percent">%1$d%%</string>
-    <string name="restore_result">還原結果</string>
-    <string name="backup_result">備份結果</string>
-    <string name="backup_result_summary">已寫入 %1$d 個類別</string>
-    <string name="backup_result_failed">備份失敗：%1$s</string>
-    <string name="backup_result_category">%1$s</string>
-    <string name="backup_result_count">已寫入 %1$d 項</string>
-    <string name="restore_result_summary">本次處理 %1$d 個類別</string>
-    <string name="restore_result_failed_summary">還原失敗：%1$s</string>
-    <string name="restore_result_expand_all">全部展開</string>
-    <string name="restore_result_collapse_all">全部收起</string>
-    <string name="restore_result_category_title">%1$s —— %2$s</string>
-    <string name="restore_result_category_detail">備份 %1$d 項，還原前 %2$d 項，還原後 %3$d 項</string>
-    <string name="restore_result_restored">已還原</string>
-    <string name="restore_result_unchanged">沒有變化</string>
-    <string name="restore_result_empty">備份為空</string>
-    <string name="restore_result_not_selected">未選取</string>
-    <string name="restore_result_ignored">已忽略</string>
-    <string name="restore_result_failed">失敗</string>
+
+    <!-- Backup and restore -->
+
 </resources>

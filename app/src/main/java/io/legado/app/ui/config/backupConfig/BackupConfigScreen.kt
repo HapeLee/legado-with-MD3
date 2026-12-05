@@ -10,11 +10,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -25,6 +29,9 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -34,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -43,10 +51,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
-import io.legado.app.domain.model.RestoreCategoryStatus
+import io.legado.app.domain.model.BackupRestoreStage
 import io.legado.app.help.storage.ImportOldData
 import io.legado.app.lib.permission.Permissions
 import io.legado.app.lib.permission.PermissionsCompat
@@ -60,7 +70,9 @@ import io.legado.app.ui.widget.components.button.series.MediumTonalButton
 import io.legado.app.ui.widget.components.card.SelectionItemCard
 import io.legado.app.ui.widget.components.checkBox.CheckboxItem
 import io.legado.app.ui.widget.components.filePicker.FilePickerSheet
+import io.legado.app.ui.widget.components.lazylist.FastScrollLazyColumn
 import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
+import io.legado.app.ui.widget.components.progressIndicator.AppLinearProgressIndicator
 import io.legado.app.ui.widget.components.settingItem.ClickableSettingItem
 import io.legado.app.ui.widget.components.settingItem.DropdownListSettingItem
 import io.legado.app.ui.widget.components.settingItem.InputSettingItem
@@ -83,10 +95,14 @@ fun BackupConfigRouteScreen(
     val context = LocalContext.current
     val state = viewModel.uiState.collectAsStateWithLifecycle().value
     val snackbarHostState = remember { SnackbarHostState() }
+    val backupRestoreListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     val selectBackupPathLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
-        uri ?: return@rememberLauncherForActivityResult
+        uri ?: run {
+            viewModel.onIntent(BackupConfigIntent.BackupDirectorySelectionCancelled)
+            return@rememberLauncherForActivityResult
+        }
         uri.takePersistablePermissionSafely(context)
         val path = if (uri.isContentScheme()) uri.toString() else uri.path.orEmpty()
         viewModel.onIntent(BackupConfigIntent.BackupDirectorySelected(path, runBackup = false))
@@ -94,24 +110,50 @@ fun BackupConfigRouteScreen(
     val backupAndSelectLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
-        uri ?: return@rememberLauncherForActivityResult
+        uri ?: run {
+            viewModel.onIntent(BackupConfigIntent.BackupDirectorySelectionCancelled)
+            return@rememberLauncherForActivityResult
+        }
         uri.takePersistablePermissionSafely(context)
         val path = if (uri.isContentScheme()) uri.toString() else uri.path.orEmpty()
         viewModel.onIntent(BackupConfigIntent.BackupDirectorySelected(path, runBackup = true))
     }
     val restoreFileLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
-    ) { uri -> uri?.let { viewModel.onIntent(BackupConfigIntent.RestoreLocal(it.toString())) } }
+    ) { uri ->
+        if (uri == null) {
+            viewModel.onIntent(BackupConfigIntent.RestoreFileSelectionCancelled)
+        } else {
+            viewModel.onIntent(BackupConfigIntent.RestoreLocal(uri.toString()))
+        }
+    }
     val importOldLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let { ImportOldData.importUri(context, it) } }
 
+    // Host Effect 生命周期：effects 是选择文件、权限、提示等一次性宿主动作。
+    // 当前宿主进入组合时开始收集，离开组合后协程取消；未消费的 Effect 由 SharedFlow
+    // 缓冲，下次进入继续处理，避免跨页面泄漏或重复弹出。
     LaunchedEffect(Unit) {
         viewModel.effects.collectLatest { effect ->
             when (effect) {
                 BackupConfigEffect.LaunchBackupDirectoryPicker -> selectBackupPathLauncher.launch(null)
                 BackupConfigEffect.LaunchBackupAndRunDirectoryPicker ->
                     backupAndSelectLauncher.launch(null)
+                BackupConfigEffect.BackupDirectorySelectionCancelled ->
+                    snackbarHostState.showSnackbar(
+                        BackupConfigSnackbarVisuals(
+                            message = context.getString(R.string.backup_directory_not_selected),
+                            severity = BackupConfigMessageSeverity.INFO,
+                        )
+                    )
+                BackupConfigEffect.RestoreFileSelectionCancelled ->
+                    snackbarHostState.showSnackbar(
+                        BackupConfigSnackbarVisuals(
+                            message = context.getString(R.string.restore_file_not_selected),
+                            severity = BackupConfigMessageSeverity.INFO,
+                        )
+                    )
                 BackupConfigEffect.LaunchRestoreFilePicker ->
                     restoreFileLauncher.launch(arrayOf("application/zip"))
                 BackupConfigEffect.LaunchImportOldDataPicker -> importOldLauncher.launch(arrayOf("*/*"))
@@ -130,24 +172,60 @@ fun BackupConfigRouteScreen(
                     val message = effect.argument?.let {
                         context.getString(effect.messageRes, it)
                     } ?: context.getString(effect.messageRes)
-                    snackbarHostState.showSnackbar(message)
+                    snackbarHostState.showSnackbar(
+                        BackupConfigSnackbarVisuals(
+                            message = message,
+                            severity = effect.severity,
+                        )
+                    )
                 }
             }
         }
     }
 
-    BackupConfigScreen(
-        state = state,
-        onIntent = viewModel::onIntent,
-        onBackClick = onBackClick,
-        snackbarHostState = snackbarHostState,
-    )
+    val onIntent = viewModel::onIntent
+    when {
+        state.showBackupManifest && state.backupResult != null -> BackupManifestScreen(
+            result = state.backupResult,
+            onBackClick = { onIntent(BackupConfigIntent.CloseBackupManifest) },
+        )
+        state.showRestoreDetails && state.restoreResult != null -> RestoreResultScreen(
+            result = state.restoreResult,
+            source = state.restoreSource,
+            onBackClick = { onIntent(BackupConfigIntent.CloseRestoreDetails) },
+        )
+        state.showRestorePreview && state.restorePreview != null -> RestorePreviewScreen(
+            state = state.restorePreview,
+            onIntent = onIntent,
+        )
+        else -> BackupConfigScreen(
+            state = state,
+            listState = backupRestoreListState,
+            onIntent = onIntent,
+            onBackClick = onBackClick,
+            snackbarHostState = snackbarHostState,
+        )
+    }
+    // 选择页、结果弹窗和确认/加载弹窗属于宿主层，页面切换时也必须继续显示。
+    BackupConfigSheets(state, onIntent)
+    BackupConfigDialogs(state, onIntent)
+    BackupResultDialog(state, onIntent)
+    RestoreResultDialog(state, onIntent)
 }
+
+private data class BackupConfigSnackbarVisuals(
+    override val message: String,
+    val severity: BackupConfigMessageSeverity,
+    override val actionLabel: String? = null,
+    override val withDismissAction: Boolean = false,
+    override val duration: SnackbarDuration = SnackbarDuration.Short,
+) : SnackbarVisuals
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BackupConfigScreen(
     state: BackupConfigUiState,
+    listState: LazyListState,
     onIntent: (BackupConfigIntent) -> Unit,
     onBackClick: () -> Unit,
     snackbarHostState: SnackbarHostState,
@@ -156,7 +234,25 @@ fun BackupConfigScreen(
     val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
     AppScaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(hostState = snackbarHostState) { snackbarData ->
+                val severity = (snackbarData.visuals as? BackupConfigSnackbarVisuals)?.severity
+                    ?: BackupConfigMessageSeverity.INFO
+                val colors = when (severity) {
+                    BackupConfigMessageSeverity.INFO ->
+                        LegadoTheme.colorScheme.inverseSurface to LegadoTheme.colorScheme.inverseOnSurface
+                    BackupConfigMessageSeverity.SUCCESS ->
+                        LegadoTheme.colorScheme.tertiaryContainer to LegadoTheme.colorScheme.onTertiaryContainer
+                    BackupConfigMessageSeverity.ERROR ->
+                        LegadoTheme.colorScheme.errorContainer to LegadoTheme.colorScheme.onErrorContainer
+                }
+                Snackbar(
+                    snackbarData = snackbarData,
+                    containerColor = colors.first,
+                    contentColor = colors.second,
+                )
+            }
+        },
         topBar = {
             GlassMediumFlexibleTopAppBar(
                 title = stringResource(R.string.backup_restore),
@@ -167,6 +263,7 @@ fun BackupConfigScreen(
     ) { paddingValues ->
         SearchableSettingsList(
             modifier = Modifier.fillMaxSize(),
+            state = listState,
             contentPadding = adaptiveContentPadding(
                 top = paddingValues.calculateTopPadding(),
                 bottom = 120.dp,
@@ -316,11 +413,6 @@ fun BackupConfigScreen(
         }
     }
 
-    BackupConfigSheets(state, onIntent)
-    BackupConfigDialogs(state, onIntent)
-    RestorePreviewDialog(state, onIntent)
-    RestoreResultDialog(state, onIntent)
-    BackupResultDialog(state, onIntent)
 }
 
 @Composable
@@ -348,26 +440,40 @@ private fun BackupConfigSheets(
     RestoreOptionSheet(
         show = state.activeSheet == BackupConfigSheet.RestoreOptions,
         onDismissRequest = { onIntent(BackupConfigIntent.DismissSheet) },
-        onRestoreFromLocal = { onIntent(BackupConfigIntent.RequestLocalRestore) },
-        onRestoreFromNetwork = { onIntent(BackupConfigIntent.RequestNetworkRestore) },
+        onRestoreFromLocal = {
+            onIntent(BackupConfigIntent.RequestLocalRestore())
+        },
+        onRestoreFromNetwork = {
+            onIntent(BackupConfigIntent.RequestNetworkRestore())
+        },
     )
     AppModalBottomSheet(
-        show = state.activeSheet == BackupConfigSheet.RestoreFiles && state.backupNames.isNotEmpty(),
+        show = state.activeSheet == BackupConfigSheet.RestoreFiles,
         onDismissRequest = { onIntent(BackupConfigIntent.DismissSheet) },
         title = stringResource(R.string.select_restore_file),
     ) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(state.backupNames, key = { it }) { name ->
-                SelectionItemCard(
-                    title = name,
-                    containerColor = LegadoTheme.colorScheme.surface,
-                    onToggleSelection = { onIntent(BackupConfigIntent.RestoreNetwork(name)) },
-                )
+        if (state.backupNames.isEmpty()) {
+            Text(
+                text = stringResource(R.string.webdav_no_backup_file),
+                color = LegadoTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 24.dp),
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(state.backupNames, key = { it }) { name ->
+                    SelectionItemCard(
+                        title = name,
+                        containerColor = LegadoTheme.colorScheme.surface,
+                        onToggleSelection = { onIntent(BackupConfigIntent.RestoreNetwork(name)) },
+                    )
+                }
             }
         }
     }
@@ -486,263 +592,8 @@ private fun IgnoreItemsSheet(
 }
 
 @Composable
-private fun RestorePreviewDialog(
-    state: BackupConfigUiState,
-    onIntent: (BackupConfigIntent) -> Unit,
-) {
-    val previewState = state.restorePreview ?: return
-    val preview = previewState.preview
-    val selectedCount = previewState.selectedCategories.size
-    val totalCount = preview.categories.size
-    AppAlertDialog(
-        show = true,
-        onDismissRequest = { onIntent(BackupConfigIntent.DismissRestorePreview) },
-        title = stringResource(R.string.restore_preview),
-        text = buildString {
-            append(stringResource(R.string.restore_preview_summary, totalCount, preview.categories.values.sum()))
-            append("\n")
-            append(stringResource(R.string.restore_preview_selected, selectedCount, totalCount))
-            if (preview.legacyFormat) {
-                append("\n")
-                append(stringResource(R.string.restore_preview_legacy))
-            }
-        },
-        content = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(
-                        when (previewState.mode) {
-                            io.legado.app.domain.model.RestoreMode.USE_BACKUP -> R.string.restore_mode_use_backup
-                            io.legado.app.domain.model.RestoreMode.KEEP_APPLICATION -> R.string.restore_mode_keep_application
-                            io.legado.app.domain.model.RestoreMode.CLEAR_THEN_RESTORE -> R.string.restore_mode_clear_then_restore
-                        }
-                    ),
-                    color = LegadoTheme.colorScheme.primary,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MediumTonalButton(
-                        text = stringResource(R.string.restore_preview_select_all),
-                        onClick = { onIntent(BackupConfigIntent.SelectAllRestoreCategories) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    MediumTonalButton(
-                        text = stringResource(R.string.restore_preview_clear_all),
-                        onClick = { onIntent(BackupConfigIntent.ClearRestoreCategories) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MediumTonalButton(
-                        text = stringResource(R.string.restore_mode_use_backup),
-                        onClick = {
-                            onIntent(BackupConfigIntent.SetRestoreMode(io.legado.app.domain.model.RestoreMode.USE_BACKUP))
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    MediumTonalButton(
-                        text = stringResource(R.string.restore_mode_keep_application),
-                        onClick = {
-                            onIntent(BackupConfigIntent.SetRestoreMode(io.legado.app.domain.model.RestoreMode.KEEP_APPLICATION))
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                MediumTonalButton(
-                    text = stringResource(R.string.restore_mode_clear_then_restore),
-                    onClick = {
-                        onIntent(BackupConfigIntent.SetRestoreMode(io.legado.app.domain.model.RestoreMode.CLEAR_THEN_RESTORE))
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                preview.categories.toSortedMap().forEach { (categoryId, count) ->
-                    CheckboxItem(
-                        title = restorePreviewCategoryTitle(categoryId, count),
-                        checked = categoryId in previewState.selectedCategories,
-                        onCheckedChange = { selected ->
-                            onIntent(BackupConfigIntent.ToggleRestoreCategory(categoryId, selected))
-                        },
-                    )
-                }
-            }
-        },
-        confirmText = stringResource(R.string.restore),
-        confirmEnabled = selectedCount > 0,
-        onConfirm = { onIntent(BackupConfigIntent.ConfirmRestorePreview) },
-        dismissText = stringResource(R.string.close),
-        onDismiss = { onIntent(BackupConfigIntent.DismissRestorePreview) },
-    )
-}
-
-@Composable
-private fun restorePreviewCategoryTitle(categoryId: String, count: Int): String =
-    stringResource(R.string.restore_preview_category, restoreCategoryName(categoryId), count)
-
-@Composable
-private fun RestoreResultDialog(
-    state: BackupConfigUiState,
-    onIntent: (BackupConfigIntent) -> Unit,
-) {
-    val result = state.restoreResult ?: return
-    var expandedIds by remember(result) { mutableStateOf(result.categories.map { it.categoryId }.toSet()) }
-    AppAlertDialog(
-        show = true,
-        onDismissRequest = { onIntent(BackupConfigIntent.DismissRestoreResult) },
-        title = stringResource(R.string.restore_result),
-        text = if (result.success) {
-            stringResource(R.string.restore_result_summary, result.categories.size)
-        } else {
-            stringResource(R.string.restore_result_failed_summary, result.message.orEmpty())
-        },
-        content = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (!result.success) {
-                    Text(
-                        text = stringResource(R.string.restore_result_failed),
-                        color = LegadoTheme.colorScheme.error,
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MediumTonalButton(
-                        text = stringResource(R.string.restore_result_expand_all),
-                        onClick = { expandedIds = result.categories.map { it.categoryId }.toSet() },
-                        modifier = Modifier.weight(1f),
-                    )
-                    MediumTonalButton(
-                        text = stringResource(R.string.restore_result_collapse_all),
-                        onClick = { expandedIds = emptySet() },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                result.categories.forEach { item ->
-                    val title = restoreCategoryName(item.categoryId)
-                    val statusText = when (item.status) {
-                        RestoreCategoryStatus.RESTORED -> stringResource(R.string.restore_result_restored)
-                        RestoreCategoryStatus.UNCHANGED -> stringResource(R.string.restore_result_unchanged)
-                        RestoreCategoryStatus.EMPTY -> stringResource(R.string.restore_result_empty)
-                        RestoreCategoryStatus.NOT_SELECTED -> stringResource(R.string.restore_result_not_selected)
-                        RestoreCategoryStatus.IGNORED -> stringResource(R.string.restore_result_ignored)
-                        RestoreCategoryStatus.FAILED -> stringResource(R.string.restore_result_failed)
-                    }
-                    val statusColor = if (item.status == RestoreCategoryStatus.FAILED) {
-                        LegadoTheme.colorScheme.error
-                    } else {
-                        LegadoTheme.colorScheme.onSurface
-                    }
-                    val expanded = item.categoryId in expandedIds
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                expandedIds = expandedIds.toMutableSet().apply {
-                                    if (expanded) remove(item.categoryId) else add(item.categoryId)
-                                }
-                            }
-                            .padding(vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.restore_result_category_title, title, statusText),
-                            color = statusColor,
-                        )
-                        if (expanded) {
-                            Text(
-                                text = stringResource(
-                                    R.string.restore_result_category_detail,
-                                    item.backupCount,
-                                    item.beforeCount,
-                                    item.afterCount,
-                                ),
-                                color = LegadoTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmText = stringResource(R.string.close),
-        onConfirm = { onIntent(BackupConfigIntent.DismissRestoreResult) },
-        dismissText = stringResource(R.string.close),
-        onDismiss = { onIntent(BackupConfigIntent.DismissRestoreResult) },
-    )
-}
-
-@Composable
-private fun BackupResultDialog(
-    state: BackupConfigUiState,
-    onIntent: (BackupConfigIntent) -> Unit,
-) {
-    val result = state.backupResult ?: return
-    var expandedIds by remember(result) { mutableStateOf(result.categories.map { it.categoryId }.toSet()) }
-    AppAlertDialog(
-        show = true,
-        onDismissRequest = { onIntent(BackupConfigIntent.DismissBackupResult) },
-        title = stringResource(R.string.backup_result),
-        text = when {
-            !result.success -> stringResource(R.string.backup_result_failed, result.message.orEmpty())
-            result.webDavFailureKind != null -> stringResource(
-                R.string.backup_result_webdav_failed,
-                result.categories.size,
-            )
-            else -> stringResource(R.string.backup_result_summary, result.categories.size)
-        },
-        content = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MediumTonalButton(
-                        text = stringResource(R.string.restore_result_expand_all),
-                        onClick = { expandedIds = result.categories.map { it.categoryId }.toSet() },
-                        modifier = Modifier.weight(1f),
-                    )
-                    MediumTonalButton(
-                        text = stringResource(R.string.restore_result_collapse_all),
-                        onClick = { expandedIds = emptySet() },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                result.categories.forEach { item ->
-                    val title = restoreCategoryName(item.categoryId)
-                    val expanded = item.categoryId in expandedIds
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                expandedIds = expandedIds.toMutableSet().apply {
-                                    if (expanded) remove(item.categoryId) else add(item.categoryId)
-                                }
-                            }
-                            .padding(vertical = 4.dp),
-                    ) {
-                        Text(text = stringResource(R.string.backup_result_category, title))
-                        if (expanded) {
-                            Text(
-                                text = stringResource(R.string.backup_result_count, item.itemCount),
-                                color = LegadoTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmText = stringResource(R.string.close),
-        onConfirm = { onIntent(BackupConfigIntent.DismissBackupResult) },
-        dismissText = stringResource(R.string.close),
-        onDismiss = { onIntent(BackupConfigIntent.DismissBackupResult) },
-    )
-}
-
-@Composable
-private fun restoreCategoryName(categoryId: String): String = when (categoryId) {
-    "bookshelf" -> stringResource(R.string.bookshelf)
-    "bookmark" -> stringResource(R.string.bookmark)
-    "bookSource" -> stringResource(R.string.book_source)
-    "rssSource" -> stringResource(R.string.rss_source)
-    "readRecord" -> stringResource(R.string.read_record)
-    "themeConfig" -> stringResource(R.string.theme)
-    "backgroundResources" -> stringResource(R.string.restore_background_resources)
-    "configResources" -> stringResource(R.string.restore_config_resources)
-    else -> categoryId
-}
-
-@Composable
+// AppTextField 兼容 Miuix 和 COUI，当前仍通过 VisualTransformation 统一处理密码显示。
+@Suppress("DEPRECATION")
 private fun BackupConfigDialogs(
     state: BackupConfigUiState,
     onIntent: (BackupConfigIntent) -> Unit,
@@ -806,8 +657,9 @@ private fun BackupConfigDialogs(
     )
 
     val fallback = dialog as? BackupConfigDialog.ConfirmLocalRestoreFallback
-    ConfirmDialog(
+    AppAlertDialog(
         show = fallback != null,
+        onDismissRequest = { onIntent(BackupConfigIntent.DismissDialog) },
         title = stringResource(R.string.restore),
         text = fallback?.let {
             stringResource(
@@ -815,16 +667,98 @@ private fun BackupConfigDialogs(
                 stringResource(it.reasonRes),
             )
         }.orEmpty(),
+        confirmText = stringResource(R.string.restore_from_local),
         onConfirm = { onIntent(BackupConfigIntent.ConfirmLocalRestoreFallback) },
+        dismissText = stringResource(R.string.cancel),
         onDismiss = { onIntent(BackupConfigIntent.DismissDialog) },
     )
 
     val clearRestore = dialog as? BackupConfigDialog.ConfirmClearRestore
-    ConfirmDialog(
+    var clearCategoriesExpanded by remember(clearRestore?.selectedCategories) {
+        mutableStateOf(false)
+    }
+    val clearCategories = clearRestore?.selectedCategories.orEmpty().toList().sorted()
+    AppAlertDialog(
         show = clearRestore != null,
-        title = stringResource(R.string.restore_mode_clear_then_restore),
-        text = stringResource(R.string.restore_clear_confirm),
+        contentMaxHeight = adaptiveBackupDialogHeight(fraction = 0.45f),
+        fixedContentHeight = true,
+        actionTopPadding = 8.dp,
+        onDismissRequest = { onIntent(BackupConfigIntent.DismissDialog) },
+        title = stringResource(R.string.restore_clear_confirm_title),
+        text = null,
+        content = {
+            val clearListState = rememberLazyListState()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+            ) {
+                Text(
+                    text = stringResource(R.string.restore_clear_confirm_message),
+                    color = LegadoTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+                Text(
+                    text = stringResource(R.string.restore_clear_confirm_count, clearCategories.size),
+                    color = LegadoTheme.colorScheme.error,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+                // 列表按内容高度收缩，展开/收起按钮紧跟收起提示或类别列表。
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                ) {
+                    FastScrollLazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
+                        state = clearListState,
+                        contentPadding = PaddingValues(vertical = 2.dp),
+                    ) {
+                        if (clearCategoriesExpanded) {
+                            items(clearCategories, key = { it }) { category ->
+                                Text(
+                                    text = "• ${restoreCategoryTitle(category)}",
+                                    color = LegadoTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 14.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(vertical = 2.dp),
+                                )
+                            }
+                        } else {
+                            item(key = "collapsed-clear-scope") {
+                                Text(
+                                    text = stringResource(R.string.restore_clear_confirm_collapsed_hint),
+                                    color = LegadoTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                    MediumTonalButton(
+                        text = stringResource(
+                            if (clearCategoriesExpanded) {
+                                R.string.restore_clear_confirm_collapse
+                            } else {
+                                R.string.restore_clear_confirm_view_all
+                            }
+                        ),
+                        enabled = clearCategories.isNotEmpty(),
+                        onClick = { clearCategoriesExpanded = !clearCategoriesExpanded },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                    )
+                }
+            }
+        },
+        confirmText = stringResource(R.string.restore_clear_confirm_action),
         onConfirm = { onIntent(BackupConfigIntent.ConfirmClearRestore) },
+        dismissText = stringResource(R.string.cancel),
         onDismiss = { onIntent(BackupConfigIntent.DismissDialog) },
     )
 
@@ -832,26 +766,67 @@ private fun BackupConfigDialogs(
     AppAlertDialog(
         show = loading != null,
         onDismissRequest = { onIntent(BackupConfigIntent.DismissDialog) },
-        title = loading?.let { stringResource(it.titleRes) }.orEmpty(),
+        title = loading?.progress?.stage?.localizedTitle()
+            ?: loading?.let { stringResource(it.titleRes) }.orEmpty(),
+        text = loading?.progress?.let { progress ->
+            val category = progress.category?.takeIf { it.isNotBlank() }
+            if (progress.total > 0 || progress.current > 0) {
+                if (category == null) {
+                    stringResource(
+                        R.string.backup_restore_progress_summary,
+                        progress.current,
+                        progress.total,
+                    )
+                } else if (progress.categoryTotal > 0) {
+                    stringResource(
+                        R.string.backup_restore_progress_category_summary,
+                        restoreCategoryTitle(category),
+                        progress.categoryCurrent,
+                        progress.categoryTotal,
+                    ) + "\n" + stringResource(
+                        R.string.backup_restore_progress_summary,
+                        progress.current,
+                        progress.total,
+                    )
+                } else {
+                    stringResource(
+                        R.string.backup_restore_progress_summary_with_category,
+                        progress.current,
+                        progress.total,
+                        restoreCategoryTitle(category),
+                    )
+                }
+            } else {
+                stringResource(R.string.backup_restore_progress_preparing)
+            }
+        } ?: stringResource(R.string.backup_restore_progress_preparing),
+        content = {
+            val progressValue = loading?.progress
+                ?.takeIf { it.total > 0 }
+                ?.let { it.current.toFloat() / it.total }
+                ?.coerceIn(0f, 1f)
+            AppLinearProgressIndicator(
+                progress = progressValue,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
     )
 }
 
 @Composable
-fun ConfirmDialog(
-    show: Boolean,
-    title: String,
-    text: String,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AppAlertDialog(
-        show = show,
-        onDismissRequest = onDismiss,
-        title = title,
-        text = text,
-        confirmText = stringResource(R.string.ok),
-        onConfirm = onConfirm,
-        dismissText = stringResource(R.string.cancel),
-        onDismiss = onDismiss,
-    )
-}
+private fun BackupRestoreStage.localizedTitle(): String = stringResource(
+    when (this) {
+        BackupRestoreStage.PREPARE -> R.string.backup_stage_prepare
+        BackupRestoreStage.EXPORT_DATABASE -> R.string.backup_stage_database
+        BackupRestoreStage.GENERATE_MANIFEST -> R.string.backup_stage_manifest
+        BackupRestoreStage.GENERATE_ZIP -> R.string.backup_stage_zip
+        BackupRestoreStage.WRITE_LOCAL -> R.string.backup_stage_local
+        BackupRestoreStage.UPLOAD_WEBDAV -> R.string.backup_stage_webdav
+        BackupRestoreStage.READ_BACKUP -> R.string.restore_stage_read
+        BackupRestoreStage.RESTORE_DATABASE -> R.string.restore_stage_database
+        BackupRestoreStage.RESTORE_CONFIG -> R.string.restore_stage_config
+        BackupRestoreStage.RESTORE_RESOURCES -> R.string.restore_stage_resources
+        BackupRestoreStage.REFRESH_RUNTIME -> R.string.restore_stage_refresh
+        BackupRestoreStage.COMPLETE -> R.string.restore_stage_complete
+    }
+)

@@ -6,7 +6,11 @@ import androidx.lifecycle.viewModelScope
 import io.legado.app.R
 import io.legado.app.domain.gateway.BackupSettingsGateway
 import io.legado.app.domain.model.BackupOperationResult
+import io.legado.app.domain.model.BackupRestoreProgressMerger
+import io.legado.app.help.storage.BackupRestoreProgressBus
+import io.legado.app.domain.model.RestoreFailureReason
 import io.legado.app.domain.model.RestoreMode
+import io.legado.app.domain.model.RestorePreview
 import io.legado.app.domain.model.RestoreOperationResult
 import io.legado.app.domain.model.WebDavFailureException
 import io.legado.app.domain.model.WebDavFailureKind
@@ -15,21 +19,49 @@ import io.legado.app.domain.usecase.BackupRestoreUseCase
 import io.legado.app.domain.usecase.WebDavBackupUseCase
 import io.legado.app.utils.isContentScheme
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.collections.immutable.toImmutableSet
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.database.sqlite.SQLiteException
+import java.io.FileNotFoundException
+import java.io.IOException
+
+private val restoreResourceDependencies = mapOf(
+    "themeConfig" to setOf("configResources"),
+    "coverConfig" to setOf("configResources"),
+    "mainNavigation" to setOf("configResources"),
+    "settings" to setOf("configResources"),
+    "highlightRule" to setOf("configResources"),
+    "readSettings" to setOf("backgroundResources", "configResources"),
+)
 
 class BackupConfigViewModel(
     private val settingsGateway: BackupSettingsGateway,
     private val webDavBackupUseCase: WebDavBackupUseCase,
     private val backupRestoreUseCase: BackupRestoreUseCase,
 ) : ViewModel() {
+    /** 保留界面协程的取消语义，避免离开页面后把取消误报成备份或恢复失败。 */
+    private suspend inline fun <T> operationRunCatching(
+        crossinline action: suspend () -> T,
+    ): Result<T> {
+        return try {
+            Result.success(action())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
+        }
+    }
+
     private val _uiState = MutableStateFlow(
         BackupConfigUiState(
             settings = settingsGateway.currentSettings,
@@ -41,13 +73,34 @@ class BackupConfigViewModel(
     )
     val uiState = _uiState.asStateFlow()
 
-    private val _effects = MutableSharedFlow<BackupConfigEffect>(extraBufferCapacity = 16)
-    val effects = _effects.asSharedFlow()
+    private val _effects = Channel<BackupConfigEffect>(Channel.BUFFERED)
+
+    // 未设置本地路径时，记住用户选择的备份方式，选完目录后立即继续操作。
+    private var pendingPathBackupMode: String = "local"
+    val effects = _effects.receiveAsFlow()
 
     init {
         viewModelScope.launch {
             settingsGateway.settings.collect { settings ->
                 _uiState.update { it.copy(settings = settings) }
+            }
+        }
+        viewModelScope.launch {
+            BackupRestoreProgressBus.events.collect { progress ->
+                _uiState.update { state ->
+                    val loading = state.activeDialog as? BackupConfigDialog.Loading
+                        ?: return@update state
+                    if (loading.operationId != null && loading.operationId != progress.operationId) {
+                        return@update state
+                    }
+                    val merged = BackupRestoreProgressMerger.merge(loading.progress, progress)
+                    state.copy(
+                        activeDialog = loading.copy(
+                            progress = merged,
+                            operationId = progress.operationId,
+                        ),
+                    )
+                }
             }
         }
     }
@@ -97,13 +150,27 @@ class BackupConfigViewModel(
             )
 
             BackupConfigIntent.SaveBackupDbIgnoreItems -> saveBackupDbIgnoreItems()
-            BackupConfigIntent.DismissDialog -> _uiState.update { it.copy(activeDialog = null) }
+            BackupConfigIntent.DismissDialog -> _uiState.update { state ->
+                // 清空确认取消后应回到恢复预览，而不是直接退回备份设置页。
+                val returnToRestorePreview = state.activeDialog is BackupConfigDialog.ConfirmClearRestore
+                state.copy(
+                    activeDialog = null,
+                    showRestorePreview = returnToRestorePreview,
+                    showRestoreDetails = false,
+                    showBackupManifest = false,
+                    restoreSource = null,
+                )
+            }
             BackupConfigIntent.SelectBackupDirectory -> launchDirectoryPicker(runBackup = false)
             BackupConfigIntent.SelectBackupAndRunDirectory -> launchDirectoryPicker(runBackup = true)
             is BackupConfigIntent.BackupDirectorySelected -> saveBackupPath(intent.path, intent.runBackup)
+            BackupConfigIntent.BackupDirectorySelectionCancelled ->
+                _effects.trySend(BackupConfigEffect.BackupDirectorySelectionCancelled)
+            BackupConfigIntent.RestoreFileSelectionCancelled ->
+                _effects.trySend(BackupConfigEffect.RestoreFileSelectionCancelled)
             is BackupConfigIntent.RequestBackup -> requestBackup(intent.mode)
             is BackupConfigIntent.PerformBackup -> performBackup(intent.path, intent.mode)
-            BackupConfigIntent.RequestLocalRestore -> requestLocalRestore()
+            is BackupConfigIntent.RequestLocalRestore -> requestLocalRestore(intent.mode)
             is BackupConfigIntent.RestoreLocal -> restoreLocal(intent.uri)
             is BackupConfigIntent.ToggleRestoreCategory -> toggleRestoreCategory(
                 intent.categoryId,
@@ -115,21 +182,43 @@ class BackupConfigViewModel(
                         state.copy(restorePreview = preview.copy(mode = intent.mode))
                     } ?: state
                 }
+            is BackupConfigIntent.SetAllRestoreCategoryModes -> setAllRestoreCategoryModes(intent.mode)
+            is BackupConfigIntent.SetRestoreCategoryMode -> setRestoreCategoryMode(
+                intent.categoryId,
+                intent.mode,
+            )
             BackupConfigIntent.SelectAllRestoreCategories -> selectAllRestoreCategories()
             BackupConfigIntent.ClearRestoreCategories -> clearRestoreCategories()
-            BackupConfigIntent.DismissRestorePreview ->
-                _uiState.update { it.copy(restorePreview = null) }
+            BackupConfigIntent.CloseRestorePreview ->
+                _uiState.update { it.copy(restorePreview = null, showRestorePreview = false) }
+            BackupConfigIntent.OpenRestoreDetails ->
+                _uiState.update { it.copy(showRestoreDetails = true, activeDialog = null) }
+            BackupConfigIntent.CloseRestoreDetails ->
+                _uiState.update { it.copy(showRestoreDetails = false, activeDialog = BackupConfigDialog.RestoreResult) }
             BackupConfigIntent.DismissRestoreResult ->
-                _uiState.update { it.copy(restoreResult = null) }
+                _uiState.update {
+                    it.copy(
+                        restoreResult = null,
+                        restoreSource = null,
+                        showRestoreDetails = false,
+                        activeDialog = null,
+                    )
+                }
+            BackupConfigIntent.OpenBackupManifest ->
+                _uiState.update { it.copy(showBackupManifest = true, activeDialog = null) }
+            BackupConfigIntent.CloseBackupManifest ->
+                _uiState.update { it.copy(showBackupManifest = false, activeDialog = BackupConfigDialog.BackupResult) }
             BackupConfigIntent.DismissBackupResult ->
-                _uiState.update { it.copy(backupResult = null) }
+                _uiState.update { it.copy(backupResult = null, showBackupManifest = false, activeDialog = null) }
             BackupConfigIntent.ConfirmRestorePreview -> confirmRestorePreview()
-            BackupConfigIntent.ConfirmClearRestore -> executeRestorePreview()
-            BackupConfigIntent.RequestNetworkRestore -> loadNetworkBackups()
+            BackupConfigIntent.RequestClearRestore -> requestClearRestore()
+            BackupConfigIntent.ConfirmClearRestore -> confirmClearRestore()
+            is BackupConfigIntent.RequestNetworkRestore -> loadNetworkBackups(intent.mode)
             is BackupConfigIntent.RestoreNetwork -> previewNetwork(intent.name)
-            BackupConfigIntent.ConfirmLocalRestoreFallback -> requestLocalRestore()
+            BackupConfigIntent.ConfirmLocalRestoreFallback ->
+                requestLocalRestore(_uiState.value.pendingRestoreMode)
             BackupConfigIntent.RequestImportOldData ->
-                _effects.tryEmit(BackupConfigEffect.LaunchImportOldDataPicker)
+                _effects.trySend(BackupConfigEffect.LaunchImportOldDataPicker)
         }
     }
 
@@ -182,17 +271,56 @@ class BackupConfigViewModel(
         _uiState.update { it.copy(activeDialog = BackupConfigDialog.Loading(R.string.test_sync_loading_text)) }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { webDavBackupUseCase.test() }
+                operationRunCatching { webDavBackupUseCase.test() }
             }
             _uiState.update { it.copy(activeDialog = null) }
-            val messageRes = result.exceptionOrNull()
+            val error = result.exceptionOrNull()
+            val messageRes = error
                 ?.let(::webDavFailureMessageRes)
                 ?: if (result.getOrDefault(false)) {
                     R.string.test_sync_status_success
                 } else {
                     R.string.webdav_test_unknown_failure
                 }
-            _effects.tryEmit(BackupConfigEffect.ShowMessage(messageRes))
+            _effects.trySend(
+                BackupConfigEffect.ShowMessage(
+                    messageRes,
+                    severity = if (error == null && result.getOrDefault(false)) {
+                        BackupConfigMessageSeverity.SUCCESS
+                    } else {
+                        BackupConfigMessageSeverity.ERROR
+                    },
+                )
+            )
+        }
+    }
+
+    /** 只把异常映射为用户可理解的大类；原始 localizedMessage/类名只用于内部分类和日志。 */
+    private fun restoreFailureReason(
+        error: Throwable,
+        webDav: Boolean = false,
+    ): RestoreFailureReason {
+        if (webDav) {
+            return when (webDavRestoreFailureReason(error)) {
+                R.string.webdav_restore_reason_invalid_url ->
+                    RestoreFailureReason.WEBDAV_INVALID_ADDRESS
+                R.string.webdav_restore_reason_credentials_missing,
+                R.string.webdav_restore_reason_account_missing,
+                R.string.webdav_restore_reason_password_missing,
+                R.string.webdav_restore_reason_not_configured ->
+                    RestoreFailureReason.WEBDAV_NOT_CONFIGURED
+                R.string.webdav_restore_reason_auth_failed ->
+                    RestoreFailureReason.WEBDAV_AUTHENTICATION
+                R.string.webdav_restore_reason_network -> RestoreFailureReason.NETWORK
+                R.string.webdav_restore_reason_server -> RestoreFailureReason.REMOTE_SERVICE
+                else -> RestoreFailureReason.WEBDAV_UNKNOWN
+            }
+        }
+        return when {
+            error is SecurityException || error is FileNotFoundException -> RestoreFailureReason.FILE_ACCESS
+            error is IOException -> RestoreFailureReason.STORAGE
+            error is SQLiteException -> RestoreFailureReason.DATABASE
+            else -> RestoreFailureReason.INVALID_BACKUP
         }
     }
 
@@ -224,6 +352,49 @@ class BackupConfigViewModel(
                     R.string.webdav_test_remote_failed
                 else -> R.string.webdav_test_unknown_failure
             }
+    }
+
+    private fun webDavRestoreFailureReason(error: Throwable): Int {
+        if (error is WebDavFailureException) {
+            return when (error.kind) {
+                WebDavFailureKind.INVALID_ADDRESS -> R.string.webdav_restore_reason_invalid_url
+                WebDavFailureKind.ACCOUNT_EMPTY -> R.string.webdav_restore_reason_account_missing
+                WebDavFailureKind.PASSWORD_EMPTY -> R.string.webdav_restore_reason_password_missing
+                WebDavFailureKind.AUTHENTICATION -> R.string.webdav_restore_reason_auth_failed
+                WebDavFailureKind.NETWORK -> R.string.webdav_restore_reason_network
+                WebDavFailureKind.REMOTE_SERVICE -> R.string.webdav_restore_reason_server
+                WebDavFailureKind.UNKNOWN -> R.string.webdav_restore_reason_unknown
+            }
+        }
+        val detail = error.localizedMessage.orEmpty()
+        return when {
+            detail.contains("账号和密码为空") -> R.string.webdav_restore_reason_credentials_missing
+            detail.contains("账号为空") -> R.string.webdav_restore_reason_account_missing
+            detail.contains("密码为空") -> R.string.webdav_restore_reason_password_missing
+            detail.contains("webDav没有配置", ignoreCase = true) ||
+                detail.contains("账号或密码为空") ||
+                detail.contains("未配置") -> R.string.webdav_restore_reason_not_configured
+            error::class.simpleName == "MalformedURLException" ||
+                detail.contains("url为空", ignoreCase = true) ||
+                detail.contains("url不能为空", ignoreCase = true) ||
+                detail.contains("格式不正确") -> R.string.webdav_restore_reason_invalid_url
+            detail.contains("401") ||
+                detail.contains("认证") ||
+                detail.contains("授权") ||
+                detail.contains("验证") -> R.string.webdav_restore_reason_auth_failed
+            error::class.simpleName in setOf(
+                "UnknownHostException",
+                "ConnectException",
+                "SocketTimeoutException",
+            ) ||
+                detail.contains("网络不可用") ||
+                detail.contains("timeout", ignoreCase = true) ||
+                detail.contains("timed out", ignoreCase = true) -> R.string.webdav_restore_reason_network
+            detail.contains("400") || detail.contains("403") || detail.contains("404") ||
+                detail.contains("405") || detail.contains("500") || detail.contains("501") ||
+                detail.contains("502") || detail.contains("503") -> R.string.webdav_restore_reason_server
+            else -> R.string.webdav_restore_reason_unknown
+        }
     }
 
     private fun toggleIgnoreItem(key: String, value: Boolean) {
@@ -306,7 +477,7 @@ class BackupConfigViewModel(
 
     private fun launchDirectoryPicker(runBackup: Boolean) {
         _uiState.update { it.copy(activeSheet = null) }
-        _effects.tryEmit(
+        _effects.trySend(
             if (runBackup) BackupConfigEffect.LaunchBackupAndRunDirectoryPicker
             else BackupConfigEffect.LaunchBackupDirectoryPicker
         )
@@ -315,16 +486,20 @@ class BackupConfigViewModel(
     private fun saveBackupPath(path: String, runBackup: Boolean) {
         viewModelScope.launch {
             settingsGateway.update { it.copy(backupPath = path) }
-            if (runBackup && path.isNotEmpty()) requestBackup("both", path)
+            if (runBackup && path.isNotEmpty()) requestBackup(pendingPathBackupMode, path)
         }
     }
 
     private fun requestBackup(mode: String, selectedPath: String? = null) {
         _uiState.update { it.copy(activeSheet = null) }
         val path = selectedPath ?: _uiState.value.settings.backupPath.orEmpty()
-        if (path.isEmpty() && mode != "webdav") return
+        if (path.isEmpty() && mode != "webdav") {
+            pendingPathBackupMode = mode
+            _effects.trySend(BackupConfigEffect.LaunchBackupAndRunDirectoryPicker)
+            return
+        }
         if (path.isNotEmpty() && !path.isContentScheme()) {
-            _effects.tryEmit(BackupConfigEffect.RequestStoragePermission(path, mode))
+            _effects.trySend(BackupConfigEffect.RequestStoragePermission(path, mode))
         } else {
             performBackup(path, mode)
         }
@@ -338,55 +513,105 @@ class BackupConfigViewModel(
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { backupRestoreUseCase.backup(path, mode) }
-                .onSuccess { result ->
-                    withContext(Dispatchers.Main) {
-                        _uiState.update { it.copy(activeDialog = null, backupResult = result) }
-                        result.webDavFailureKind?.let { kind ->
-                            _effects.tryEmit(
-                                BackupConfigEffect.ShowMessage(webDavFailureMessageRes(kind))
-                            )
-                        }
-                    }
-                }
-                .onFailure { error ->
-                    withContext(Dispatchers.Main) {
-                        _uiState.update { it.copy(activeDialog = null) }
-                        _effects.tryEmit(
-                            if (mode == "webdav") {
-                                BackupConfigEffect.ShowMessage(webDavFailureMessageRes(error))
-                            } else {
-                                BackupConfigEffect.ShowMessage(
-                                    R.string.backup_fail,
-                                    error.localizedMessage,
-                                )
-                            }
-                        )
-                    }
-                }
-        }
-    }
-
-    private fun requestLocalRestore() {
-        _uiState.update { it.copy(activeSheet = null, activeDialog = null) }
-        _effects.tryEmit(BackupConfigEffect.LaunchRestoreFilePicker)
-    }
-
-    private fun restoreLocal(uri: String) {
-        _uiState.update { it.copy(activeDialog = BackupConfigDialog.Loading(R.string.on_restore), restoreResult = null) }
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { backupRestoreUseCase.previewLocal(Uri.parse(uri).toString()) }
+            operationRunCatching { backupRestoreUseCase.backup(path, mode) }
                 .fold(
-                    onSuccess = { preview ->
+                    onSuccess = { result ->
                         withContext(Dispatchers.Main) {
                             _uiState.update {
                                 it.copy(
-                                    activeDialog = null,
-                                    restorePreview = RestorePreviewState(
-                                        uri = uri,
-                                        preview = preview,
-                                        selectedCategories = preview.categories.keys.toImmutableSet(),
-                                    ),
+                                    activeDialog = BackupConfigDialog.BackupResult,
+                                    backupResult = result,
+                                    showBackupManifest = false,
+                                )
+                            }
+                        }
+                    },
+                    onFailure = { error ->
+                        if (error is CancellationException) throw error
+                        withContext(Dispatchers.Main) {
+                            _uiState.update {
+                                it.copy(
+                                    activeDialog = BackupConfigDialog.BackupResult,
+                                    backupResult = BackupOperationResult(success = false),
+                                    showBackupManifest = false,
+                                )
+                            }
+                        }
+                    },
+                )
+        }
+    }
+
+    private fun RestoreMode.requiresRestorePreview(): Boolean = true
+
+    private fun RestorePreview.defaultSelectedCategories(
+        mode: RestoreMode,
+    ): Set<String> = categories.asSequence()
+        .filter { (category, count) ->
+            count > 0 &&
+                category !in emptyCategories &&
+                category !in missingCategories &&
+                category !in ignoredCategories
+        }
+        .mapTo(linkedSetOf()) { it.key }
+
+    private fun RestorePreview.categoryModesFor(
+        mode: RestoreMode,
+    ): Map<String, RestoreMode> = if (mode == RestoreMode.BY_CATEGORY) {
+        categories.keys.associateWith { RestoreMode.KEEP_APPLICATION }
+    } else {
+        emptyMap()
+    }
+
+    private fun requestLocalRestore(mode: RestoreMode) {
+        _uiState.update {
+            it.copy(
+                activeSheet = null,
+                activeDialog = null,
+                pendingRestoreMode = mode,
+            )
+        }
+        _effects.trySend(BackupConfigEffect.LaunchRestoreFilePicker)
+    }
+
+    private fun restoreLocal(uri: String) {
+        val mode = _uiState.value.pendingRestoreMode
+        _uiState.update { it.copy(activeDialog = BackupConfigDialog.Loading(R.string.on_restore), restoreResult = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            operationRunCatching { backupRestoreUseCase.previewLocal(Uri.parse(uri).toString()) }
+                .fold(
+                    onSuccess = { preview ->
+                        withContext(Dispatchers.Main) {
+                            val selectedCategories = preview.defaultSelectedCategories(mode)
+                            val restorePreview = RestorePreviewState(
+                                uri = uri,
+                                mode = mode,
+                                preview = preview,
+                                selectedCategories = selectedCategories.toImmutableSet(),
+                                categoryModes = preview.categoryModesFor(mode).toImmutableMap(),
+                            )
+                            if (mode.requiresRestorePreview()) {
+                                _uiState.update {
+                                    it.copy(
+                                        activeDialog = null,
+                                        showRestorePreview = true,
+                                        restorePreview = restorePreview,
+                                    )
+                                }
+                            } else {
+                                _uiState.update {
+                                    it.copy(
+                                        activeDialog = null,
+                                        showRestorePreview = false,
+                                        restorePreview = null,
+                                        restoreSource = RestoreSource(isWebDav = false),
+                                    )
+                                }
+                                restoreLocalDirect(
+                                    uri = uri,
+                                    mode = mode,
+                                    categoryModes = restorePreview.categoryModes,
+                                    selectedCategories = restorePreview.selectedCategories,
                                 )
                             }
                         }
@@ -396,12 +621,31 @@ class BackupConfigViewModel(
         }
     }
 
+    /** 清空恢复是破坏性入口；无论当前选择数量都必须停留在二次确认边界。 */
+    private fun requestClearRestore() {
+        val previewState = _uiState.value.restorePreview ?: return
+        _uiState.update {
+            it.copy(
+                restorePreview = previewState.copy(mode = RestoreMode.CLEAR_THEN_RESTORE),
+                activeDialog = BackupConfigDialog.ConfirmClearRestore(previewState.selectedCategories),
+            )
+        }
+    }
+
+    private fun confirmClearRestore() {
+        val previewState = _uiState.value.restorePreview
+        if (previewState?.selectedCategories?.isEmpty() != false) {
+            _uiState.update { it.copy(activeDialog = null) }
+        } else {
+            executeRestorePreview()
+        }
+    }
     private fun confirmRestorePreview() {
         val previewState = _uiState.value.restorePreview ?: return
         if (previewState.selectedCategories.isEmpty()) return
         if (previewState.mode == RestoreMode.CLEAR_THEN_RESTORE) {
             _uiState.update {
-                it.copy(activeDialog = BackupConfigDialog.ConfirmClearRestore(previewState.selectedCategories.size))
+                it.copy(activeDialog = BackupConfigDialog.ConfirmClearRestore(previewState.selectedCategories))
             }
         } else {
             executeRestorePreview()
@@ -411,36 +655,73 @@ class BackupConfigViewModel(
     private fun executeRestorePreview() {
         val previewState = _uiState.value.restorePreview ?: return
         if (previewState.selectedCategories.isEmpty()) return
-        _uiState.update { it.copy(activeDialog = null, restorePreview = null) }
+        _uiState.update {
+            it.copy(
+                activeDialog = null,
+                restorePreview = null,
+                restoreSource = previewState.networkName?.let { name ->
+                    RestoreSource(isWebDav = true, detail = name)
+                } ?: RestoreSource(isWebDav = false),
+            )
+        }
         previewState.networkName?.let { name ->
-            restoreNetworkDirect(name, previewState.mode, previewState.selectedCategories)
+            restoreNetworkDirect(
+                name,
+                previewState.mode,
+                previewState.categoryModes,
+                previewState.selectedCategories,
+            )
         } ?: previewState.uri?.let { uri ->
-            restoreLocalDirect(uri, previewState.mode, previewState.selectedCategories)
+            restoreLocalDirect(
+                uri,
+                previewState.mode,
+                previewState.categoryModes,
+                previewState.selectedCategories,
+            )
         }
     }
 
-    private fun restoreLocalDirect(uri: String, mode: RestoreMode, selectedCategories: Set<String>) {
-        _uiState.update { it.copy(activeDialog = BackupConfigDialog.Loading(R.string.on_restore), restoreResult = null) }
+    private fun restoreLocalDirect(
+        uri: String,
+        mode: RestoreMode,
+        categoryModes: Map<String, RestoreMode>,
+        selectedCategories: Set<String>,
+    ) {
+        _uiState.update {
+            it.copy(
+                activeDialog = BackupConfigDialog.Loading(R.string.on_restore),
+                restoreResult = null,
+            )
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
+            operationRunCatching {
                 backupRestoreUseCase.restoreLocal(
                     Uri.parse(uri).toString(),
                     mode,
                     selectedCategories,
+                    categoryModes,
                 )
-            }
-                .fold(
-                    onSuccess = { result -> finishRestoreSuccess(result) },
-                    onFailure = { finishRestoreFailure(it, showResult = true) },
-                )
+            }.fold(
+                onSuccess = { finishRestoreResult(it) },
+                onFailure = { finishRestoreFailure(it, showResult = true) },
+            )
         }
     }
 
     private fun toggleRestoreCategory(categoryId: String, selected: Boolean) {
         _uiState.update { state ->
             val preview = state.restorePreview ?: return@update state
-            val categories = preview.selectedCategories.toMutableSet().apply {
-                if (selected) add(categoryId) else remove(categoryId)
+            val categories = preview.selectedCategories.toMutableSet()
+            if (selected) {
+                categories += categoryId
+                restoreResourceDependencies[categoryId]?.forEach { dependency ->
+                    if (dependency in preview.preview.categories) categories += dependency
+                }
+            } else {
+                val stillNeeded = categories.any { selectedCategory ->
+                    restoreResourceDependencies[selectedCategory]?.contains(categoryId) == true
+                }
+                if (!stillNeeded) categories -= categoryId
             }
             state.copy(restorePreview = preview.copy(selectedCategories = categories.toImmutableSet()))
         }
@@ -451,7 +732,7 @@ class BackupConfigViewModel(
             val preview = state.restorePreview ?: return@update state
             state.copy(
                 restorePreview = preview.copy(
-                    selectedCategories = preview.preview.categories.keys.toImmutableSet(),
+                    selectedCategories = preview.preview.defaultSelectedCategories(RestoreMode.USE_BACKUP).toImmutableSet(),
                 )
             )
         }
@@ -464,26 +745,66 @@ class BackupConfigViewModel(
         }
     }
 
-    private fun loadNetworkBackups() {
+    /**
+     * 批量恢复方式只改变类别策略，不改变勾选状态，也不执行恢复。
+     * 有选择时只更新选中类别；无选择时更新所有显示类别，包括可恢复数量为 0 的类别，
+     * 保证顶部批量按钮与每个类别的方式按钮始终一致。
+     */
+    private fun setAllRestoreCategoryModes(mode: RestoreMode) {
+        if (mode == RestoreMode.CLEAR_THEN_RESTORE) return
+        _uiState.update { state ->
+            val preview = state.restorePreview ?: return@update state
+            val targetCategories = preview.selectedCategories.ifEmpty {
+                preview.preview.categories.keys
+            }
+            val modes = preview.categoryModes.toMutableMap()
+            targetCategories.forEach { category -> modes[category] = mode }
+            state.copy(
+                restorePreview = preview.copy(
+                    categoryModes = modes.toImmutableMap(),
+                    batchRestoreMode = mode,
+                ),
+            )
+        }
+    }
+
+    private fun setRestoreCategoryMode(categoryId: String, mode: RestoreMode) {
+        if (mode == RestoreMode.CLEAR_THEN_RESTORE) return
+        _uiState.update { state ->
+            val preview = state.restorePreview ?: return@update state
+            state.copy(
+                restorePreview = preview.copy(
+                    categoryModes = (preview.categoryModes + (categoryId to mode)).toImmutableMap(),
+                ),
+            )
+        }
+    }
+
+    private fun loadNetworkBackups(mode: RestoreMode) {
         _uiState.update {
-            it.copy(activeSheet = null, activeDialog = BackupConfigDialog.Loading(R.string.loading))
+            it.copy(
+                activeSheet = null,
+                activeDialog = BackupConfigDialog.Loading(R.string.loading),
+                pendingRestoreMode = mode,
+            )
         }
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { webDavBackupUseCase.getBackupNames() }
+            operationRunCatching { webDavBackupUseCase.getBackupNames() }
                 .onSuccess { names ->
                     withContext(Dispatchers.Main) {
                         _uiState.update {
                             it.copy(
                                 activeDialog = null,
-                                activeSheet = names.takeIf { it.isNotEmpty() }?.let {
-                                    BackupConfigSheet.RestoreFiles
-                                },
+                                activeSheet = BackupConfigSheet.RestoreFiles,
                                 backupNames = names.toImmutableList(),
                             )
                         }
                         if (names.isEmpty()) {
-                            _effects.tryEmit(
-                                BackupConfigEffect.ShowMessage(R.string.webdav_no_backup_file)
+                            _effects.trySend(
+                                BackupConfigEffect.ShowMessage(
+                                    R.string.webdav_no_backup_file,
+                                    severity = BackupConfigMessageSeverity.INFO,
+                                )
                             )
                         }
                     }
@@ -493,7 +814,7 @@ class BackupConfigViewModel(
                         _uiState.update {
                             it.copy(
                                 activeDialog = BackupConfigDialog.ConfirmLocalRestoreFallback(
-                                    webDavFailureMessageRes(error)
+                                    webDavRestoreFailureReason(error)
                                 )
                             )
                         }
@@ -503,22 +824,45 @@ class BackupConfigViewModel(
     }
 
     private fun previewNetwork(name: String) {
+        val mode = _uiState.value.pendingRestoreMode
         _uiState.update {
             it.copy(activeSheet = null, activeDialog = BackupConfigDialog.Loading(R.string.on_restore))
         }
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { webDavBackupUseCase.preview(name) }
+            operationRunCatching { webDavBackupUseCase.preview(name) }
                 .fold(
                     onSuccess = { preview ->
                         withContext(Dispatchers.Main) {
-                            _uiState.update {
-                                it.copy(
-                                    activeDialog = null,
-                                    restorePreview = RestorePreviewState(
-                                        networkName = name,
-                                        preview = preview,
-                                        selectedCategories = preview.categories.keys.toImmutableSet(),
-                                    ),
+                            val selectedCategories = preview.defaultSelectedCategories(mode)
+                            val restorePreview = RestorePreviewState(
+                                networkName = name,
+                                mode = mode,
+                                preview = preview,
+                                selectedCategories = selectedCategories.toImmutableSet(),
+                                categoryModes = preview.categoryModesFor(mode).toImmutableMap(),
+                            )
+                            if (mode.requiresRestorePreview()) {
+                                _uiState.update {
+                                    it.copy(
+                                        activeDialog = null,
+                                        showRestorePreview = true,
+                                        restorePreview = restorePreview,
+                                    )
+                                }
+                            } else {
+                                _uiState.update {
+                                    it.copy(
+                                        activeDialog = null,
+                                        showRestorePreview = false,
+                                        restorePreview = null,
+                                        restoreSource = RestoreSource(isWebDav = true, detail = name),
+                                    )
+                                }
+                                restoreNetworkDirect(
+                                    name = name,
+                                    mode = mode,
+                                    categoryModes = restorePreview.categoryModes,
+                                    selectedCategories = restorePreview.selectedCategories,
                                 )
                             }
                         }
@@ -528,7 +872,12 @@ class BackupConfigViewModel(
         }
     }
 
-    private fun restoreNetworkDirect(name: String, mode: RestoreMode, selectedCategories: Set<String>) {
+    private fun restoreNetworkDirect(
+        name: String,
+        mode: RestoreMode,
+        categoryModes: Map<String, RestoreMode>,
+        selectedCategories: Set<String>,
+    ) {
         _uiState.update {
             it.copy(
                 activeDialog = BackupConfigDialog.Loading(R.string.on_restore),
@@ -536,51 +885,60 @@ class BackupConfigViewModel(
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
+            operationRunCatching {
                 webDavBackupUseCase.restore(
                     name,
                     mode,
                     selectedCategories,
+                    categoryModes,
                 )
-            }
-                .fold(
-                    onSuccess = { result -> finishRestoreSuccess(result) },
-                    onFailure = { finishRestoreFailure(it, webDav = true, showResult = true) },
-                )
+            }.fold(
+                onSuccess = { finishRestoreResult(it) },
+                onFailure = { finishRestoreFailure(it, webDav = true, showResult = true) },
+            )
         }
     }
 
-    private suspend fun finishRestoreSuccess(result: RestoreOperationResult) = withContext(Dispatchers.Main) {
-        _uiState.update { it.copy(activeDialog = null, restoreResult = result) }
-        _effects.tryEmit(BackupConfigEffect.ShowMessage(R.string.restore_success))
-    }
+    private suspend fun finishRestoreResult(result: RestoreOperationResult) =
+        withContext(Dispatchers.Main) {
+            _uiState.update {
+                it.copy(
+                    activeDialog = BackupConfigDialog.RestoreResult,
+                    restoreResult = result,
+                    showRestoreDetails = false,
+                )
+            }
+        }
 
     private suspend fun finishRestoreFailure(
         error: Throwable,
         webDav: Boolean = false,
         showResult: Boolean = false,
     ) = withContext(Dispatchers.Main) {
-            _uiState.update {
-                it.copy(
-                    activeDialog = null,
-                    restoreResult = if (showResult) {
-                        RestoreOperationResult(success = false, message = error.localizedMessage)
-                    } else {
-                        it.restoreResult
-                    },
-                )
-            }
-            if (webDav) {
-                _effects.tryEmit(BackupConfigEffect.ShowMessage(webDavFailureMessageRes(error)))
-            } else {
-                _effects.tryEmit(
-                    BackupConfigEffect.ShowMessage(
-                        R.string.restore_fail_with_error,
-                        error.localizedMessage,
+        _uiState.update {
+            it.copy(
+                activeDialog = if (showResult) BackupConfigDialog.RestoreResult else null,
+                restoreResult = if (showResult) {
+                    RestoreOperationResult(
+                        success = false,
+                        failureReason = restoreFailureReason(error, webDav),
                     )
-                )
-            }
+                } else {
+                    it.restoreResult
+                },
+            )
         }
+        // 已展示结果弹窗时由弹窗给出唯一失败反馈，避免弹窗和 Snackbar 重复提示。
+        if (!showResult) {
+            _effects.trySend(
+                BackupConfigEffect.ShowMessage(
+                    if (webDav) webDavRestoreFailureReason(error)
+                    else R.string.restore_fail_with_error,
+                    severity = BackupConfigMessageSeverity.ERROR,
+                )
+            )
+        }
+    }
 
     private companion object {
         fun loadIgnoreItems() = io.legado.app.help.storage.BackupConfig.ignoreKeys
