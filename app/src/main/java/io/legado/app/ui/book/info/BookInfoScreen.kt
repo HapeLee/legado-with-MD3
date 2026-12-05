@@ -23,6 +23,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -64,6 +65,7 @@ import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -82,6 +84,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -227,12 +230,15 @@ fun BookInfoScreen(
     ) {
         mutableStateOf(initiallyUsesDefaultCover)
     }
+    val uiConfig = LocalAppUiConfiguration.current
+    val isEInkTheme = uiConfig.appShell.eInkGlobalMode || uiConfig.theme.appTheme == "4"
     val backdropStyle = state.book?.let {
         resolveBookInfoBackdropStyle(
             book = it,
             usesDefaultCover = usesDefaultCover,
             defaultCoverBackground = state.bookInfoDefaultCoverBackground,
             networkCoverBackground = state.bookInfoNetworkCoverBackground,
+            isEInkMode = isEInkTheme,
         )
     }
     val bookColorTheme = rememberBookInfoColorTheme(
@@ -351,15 +357,51 @@ private fun BookInfoScreenContent(
         floatingActionButton = {
             // 未验证时不提供"直接开始阅读"的入口，避免绕过验证
             if (!state.privateLocked) {
+                val uiConfig = LocalAppUiConfiguration.current
+                val isEInkTheme = uiConfig.appShell.eInkGlobalMode || uiConfig.theme.appTheme == "4"
+                val fabShape = FloatingActionButtonDefaults.extendedFabShape
+                val fabContainerColor = if (isEInkTheme) {
+                    LegadoTheme.colorScheme.surface
+                } else {
+                    LegadoTheme.colorScheme.primaryContainer
+                }
+                val fabContentColor = if (isEInkTheme) {
+                    LegadoTheme.colorScheme.onSurface
+                } else {
+                    LegadoTheme.colorScheme.onPrimaryContainer
+                }
                 ExtendedFloatingActionButton(
                     onClick = { onIntent(BookInfoIntent.ReadClick) },
-                    modifier = Modifier.semantics {
-                        contentDescription = readingLabel
+                    modifier = Modifier
+                        .then(
+                            if (isEInkTheme) {
+                                Modifier.border(
+                                    width = 1.5.dp,
+                                    color = LegadoTheme.colorScheme.onSurface,
+                                    shape = fabShape,
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .semantics {
+                            contentDescription = readingLabel
+                        },
+                    shape = fabShape,
+                    containerColor = fabContainerColor,
+                    contentColor = fabContentColor,
+                    elevation = if (isEInkTheme) {
+                        FloatingActionButtonDefaults.elevation(
+                            defaultElevation = 0.dp,
+                            pressedElevation = 0.dp,
+                            focusedElevation = 0.dp,
+                            hoveredElevation = 0.dp,
+                        )
+                    } else {
+                        FloatingActionButtonDefaults.elevation()
                     },
-                    containerColor = LegadoTheme.colorScheme.primaryContainer,
-                    contentColor = LegadoTheme.colorScheme.onPrimaryContainer,
-                    icon = { AppIcon(Icons.Default.Book, null) },
-                    text = { AppText(stringResource(R.string.reading)) },
+                    icon = { AppIcon(Icons.Default.Book, null, tint = fabContentColor) },
+                    text = { AppText(stringResource(R.string.reading), color = fabContentColor) },
                 )
             }
         },
@@ -897,13 +939,14 @@ private fun resolveBookInfoBackdropStyle(
     usesDefaultCover: Boolean,
     defaultCoverBackground: String,
     networkCoverBackground: String,
+    isEInkMode: Boolean,
 ): BookInfoBackdropStyle {
     val backgroundMode = if (usesDefaultCover) {
         defaultCoverBackground
     } else {
         networkCoverBackground
     }
-    return resolveBookInfoBackdropStyle(backgroundMode)
+    return resolveBookInfoBackdropStyle(backgroundMode, isEInkMode = isEInkMode)
 }
 
 /** 详情页更多菜单的稳定 ID 前缀：`book_` + `BookInfoMenuAction.name`。 */
@@ -1157,10 +1200,10 @@ private fun BookInfoBackdrop(
                         .fillMaxWidth()
                         .height(480.dp)
                         .then(
-                            if (currentBook.style.blurCover) {
-                                Modifier.blur(24.dp)
-                            } else {
-                                Modifier
+                            when {
+                                currentBook.style.washoutCover -> Modifier.alpha(0.18f)
+                                currentBook.style.blurCover -> Modifier.blur(24.dp)
+                                else -> Modifier
                             }
                         ),
                     contentScale = ContentScale.Crop,
@@ -1184,22 +1227,32 @@ private fun BookInfoBackdrop(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0f to Color.Transparent,
-                            0.20f to if (style.applySeedOverlay) {
-                                seedOverlay.copy(alpha = 0.10f)
-                            } else {
-                                Color.Transparent
-                            },
-                            0.40f to if (style.applySeedOverlay) {
-                                seedOverlay.copy(alpha = 0.18f)
-                            } else {
-                                LegadoTheme.colorScheme.surface.copy(alpha = 0.35f)
-                            },
-                            0.60f to LegadoTheme.colorScheme.surface.copy(alpha = 0.85f),
-                            0.80f to LegadoTheme.colorScheme.surface,
-                            1f to LegadoTheme.colorScheme.surface,
-                        )
+                        colorStops = if (style.washoutCover) {
+                            arrayOf(
+                                0f to Color.Transparent,
+                                0.30f to LegadoTheme.colorScheme.surface.copy(alpha = 0.25f),
+                                0.48f to LegadoTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                0.58f to LegadoTheme.colorScheme.surface,
+                                1f to LegadoTheme.colorScheme.surface,
+                            )
+                        } else {
+                            arrayOf(
+                                0f to Color.Transparent,
+                                0.20f to if (style.applySeedOverlay) {
+                                    seedOverlay.copy(alpha = 0.10f)
+                                } else {
+                                    Color.Transparent
+                                },
+                                0.40f to if (style.applySeedOverlay) {
+                                    seedOverlay.copy(alpha = 0.18f)
+                                } else {
+                                    LegadoTheme.colorScheme.surface.copy(alpha = 0.35f)
+                                },
+                                0.60f to LegadoTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                0.80f to LegadoTheme.colorScheme.surface,
+                                1f to LegadoTheme.colorScheme.surface,
+                            )
+                        }
                     )
                 )
         )
