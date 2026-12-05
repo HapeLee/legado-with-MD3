@@ -202,7 +202,8 @@ fun VerticalFastScroller(
                 animationSpec = tween(durationMillis = ThumbHideFadeMillis),
                 label = "thumbVisibility",
             )
-            val thumbDraggable = !listState.isScrollInProgress && capsuleVisible
+            // 拖拽过程中列表会产生 isScrollInProgress，不能因此移除 draggable，否则手势被取消。
+            val thumbDraggable = capsuleVisible
             val thumbWidth =
                 IdleThumbThickness + (ThumbThickness - IdleThumbThickness) * thumbFormProgress
             val thumbHeight = IdleThumbLength + (ThumbLength - IdleThumbLength) * thumbFormProgress
@@ -237,7 +238,7 @@ fun VerticalFastScroller(
                         },
                     )
                     .height(ThumbLength)
-                    .padding(start = 8.dp, end = 4.dp)
+                    .padding(start = 12.dp, end = 4.dp)
                     .padding(end = endContentPadding)
                     .width(ThumbThickness),
                 contentAlignment = Alignment.CenterEnd,
@@ -458,7 +459,7 @@ fun VerticalGridFastScroller(
                         },
                     )
                     .height(ThumbLength)
-                    .padding(start = 8.dp, end = 4.dp)
+                    .padding(start = 12.dp, end = 4.dp)
                     .padding(end = endContentPadding)
                     .width(ThumbThickness),
                 contentAlignment = Alignment.CenterEnd,

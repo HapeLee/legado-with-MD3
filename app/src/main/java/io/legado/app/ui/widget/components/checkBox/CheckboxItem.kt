@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
@@ -24,6 +25,8 @@ fun CheckboxItem(
     checked: Boolean,
     enabled: Boolean = true,
     description: String? = null,
+    titleStyle: TextStyle = LegadoTheme.typography.bodyMediumEmphasized,
+    descriptionStyle: TextStyle = LegadoTheme.typography.labelSmallEmphasized,
     onCheckedChange: (Boolean) -> Unit
 ) {
     val alpha = if (enabled) 1f else 0.5f
@@ -59,14 +62,14 @@ fun CheckboxItem(
             ) {
                 AppText(
                     text = title,
-                    style = LegadoTheme.typography.bodyMediumEmphasized,
+                    style = titleStyle,
                     maxLines = 1,
                     modifier = Modifier.alpha(alpha)
                 )
                 if (description != null) {
                     AppText(
                         text = description,
-                        style = LegadoTheme.typography.labelSmallEmphasized,
+                        style = descriptionStyle,
                         maxLines = 1,
                         modifier = Modifier
                             .alpha(alpha)

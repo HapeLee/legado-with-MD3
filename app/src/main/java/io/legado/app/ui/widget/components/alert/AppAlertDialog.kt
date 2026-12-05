@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -20,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.itos.coui.dialog.CouiDialogAction
@@ -70,6 +73,9 @@ fun AppAlertDialog(
     confirmEnabled: Boolean = true,
     dismissText: String = "取消",
     onDismiss: (() -> Unit)? = null,
+    contentMaxHeight: Dp? = null,
+    fixedContentHeight: Boolean = false,
+    actionTopPadding: Dp = 24.dp,
 ) {
     when (composeEngine) {
         ComposeEngine.Miuix -> {
@@ -95,7 +101,17 @@ fun AppAlertDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(top = 12.dp)
-                                    .verticalScroll(rememberScrollState())
+                                    .then(
+                                        when {
+                                            contentMaxHeight == null -> Modifier
+                                            fixedContentHeight -> Modifier.height(contentMaxHeight)
+                                            else -> Modifier.heightIn(max = contentMaxHeight)
+                                        }
+                                    )
+                                    .then(
+                                        if (fixedContentHeight) Modifier
+                                        else Modifier.verticalScroll(rememberScrollState())
+                                    )
                             ) {
                                 content()
                             }
@@ -105,7 +121,7 @@ fun AppAlertDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 24.dp),
+                                    .padding(top = actionTopPadding),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -190,7 +206,20 @@ fun AppAlertDialog(
                     actions = persistentListOf(),
                 ) {
                     ProvideAppDensity {
-                        Column(mochiOverlayContentModifier(onDismissRequest, title).verticalScroll(rememberScrollState())) {
+                        Column(
+                            modifier = mochiOverlayContentModifier(onDismissRequest, title)
+                                .then(
+                                    when {
+                                        contentMaxHeight == null -> Modifier
+                                        fixedContentHeight -> Modifier.height(contentMaxHeight)
+                                        else -> Modifier.heightIn(max = contentMaxHeight)
+                                    }
+                                )
+                                .then(
+                                    if (fixedContentHeight) Modifier
+                                    else Modifier.verticalScroll(rememberScrollState())
+                                )
+                        ) {
                             if (text != null) SelectionContainer {
                                 Text(text, Modifier.padding(bottom = if (content != null) 16.dp else 0.dp))
                             }
@@ -218,7 +247,11 @@ fun AppAlertDialog(
             if (show) {
                 AlertDialog(
                     onDismissRequest = onDismissRequest,
-                    modifier = modifier,
+                    modifier = modifier.then(
+                        if (contentMaxHeight == null) Modifier
+                        else if (fixedContentHeight) Modifier.height(contentMaxHeight)
+                        else Modifier.heightIn(max = contentMaxHeight)
+                    ),
                     containerColor = LegadoTheme.colorScheme.surfaceContainer,
                     iconContentColor = LegadoTheme.colorScheme.primary,
                     titleContentColor = LegadoTheme.colorScheme.onSurface,
@@ -228,7 +261,18 @@ fun AppAlertDialog(
                     text = {
                         ProvideAppDensity {
                             Column(
-                                modifier = Modifier.verticalScroll(rememberScrollState())
+                                modifier = Modifier
+                                    .then(
+                                        when {
+                                            contentMaxHeight == null -> Modifier
+                                            fixedContentHeight -> Modifier.height(contentMaxHeight)
+                                            else -> Modifier.heightIn(max = contentMaxHeight)
+                                        }
+                                    )
+                                    .then(
+                                        if (fixedContentHeight) Modifier
+                                        else Modifier.verticalScroll(rememberScrollState())
+                                    )
                             ) {
                                 if (text != null) {
                                     SelectionContainer {
@@ -276,7 +320,11 @@ fun AppAlertDialog(
             val useMaterial = windowBackdrop != null && CouiDialogDefaults.isMaterialSupported()
             val dark = CouiTheme.isDark
             CouiDialog(
-                modifier = modifier,
+                modifier = modifier.then(
+                    if (contentMaxHeight == null) Modifier
+                    else if (fixedContentHeight) Modifier.height(contentMaxHeight)
+                    else Modifier.heightIn(max = contentMaxHeight)
+                ),
                 onDismissRequest = onDismissRequest,
                 title = title,
                 message = text,
@@ -346,6 +394,9 @@ fun <T> AppAlertDialog(
     dismissText: String = "取消",
     onDismiss: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    contentMaxHeight: Dp? = null,
+    fixedContentHeight: Boolean = false,
+    actionTopPadding: Dp = 24.dp,
     content: (@Composable (T) -> Unit)? = null,
 ) {
     var cachedData by remember { mutableStateOf(data) }
@@ -374,6 +425,9 @@ fun <T> AppAlertDialog(
             confirmEnabled = confirmEnabled,
             dismissText = dismissText,
             onDismiss = onDismiss,
+            contentMaxHeight = contentMaxHeight,
+            fixedContentHeight = fixedContentHeight,
+            actionTopPadding = actionTopPadding,
             content = content?.let { { it(currentData) } },
         )
     }
