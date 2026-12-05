@@ -59,8 +59,9 @@ class WebDavBackupRepository : WebDavBackupGateway {
         name: String,
         mode: RestoreMode,
         selectedCategories: Set<String>,
+        categoryModes: Map<String, RestoreMode>,
     ): RestoreOperationResult = withContext(IO) {
-        AppWebDav.restoreWebDav(name, mode, selectedCategories)
+        AppWebDav.restoreWebDav(name, mode, selectedCategories, categoryModes)
     }
 
     override suspend fun preview(name: String): RestorePreview = withContext(IO) {

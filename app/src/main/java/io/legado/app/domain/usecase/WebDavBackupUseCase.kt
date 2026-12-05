@@ -46,9 +46,10 @@ class WebDavBackupUseCase(
         name: String,
         mode: RestoreMode,
         selectedCategories: Set<String> = emptySet(),
+        categoryModes: Map<String, RestoreMode> = emptyMap(),
     ): RestoreOperationResult {
         webDavBackupGateway.syncConfig()
-        return webDavBackupGateway.restore(name, mode, selectedCategories)
+        return webDavBackupGateway.restore(name, mode, selectedCategories, categoryModes)
     }
 
     suspend fun preview(name: String): RestorePreview {

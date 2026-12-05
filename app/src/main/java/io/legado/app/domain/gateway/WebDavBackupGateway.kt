@@ -18,6 +18,7 @@ interface WebDavBackupGateway {
         name: String,
         mode: RestoreMode,
         selectedCategories: Set<String> = emptySet(),
+        categoryModes: Map<String, RestoreMode> = emptyMap(),
     ): RestoreOperationResult
     suspend fun preview(name: String): RestorePreview
 }
