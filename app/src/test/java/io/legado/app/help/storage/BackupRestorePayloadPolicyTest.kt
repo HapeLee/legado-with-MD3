@@ -97,4 +97,24 @@ class BackupRestorePayloadPolicyTest {
             BackupRestorePayloadPolicy.hasCompleteRestorablePayloadGroup("readSettings", root),
         )
     }
+
+    @Test
+    fun `main legacy theme and cover payload files can clear without transitional json`() {
+        val root = folder.root
+        File(root, "themeConfig.json").writeText("[]")
+        File(root, "coverRule.json").writeText("[]")
+
+        assertTrue(
+            BackupRestorePayloadPolicy.hasCompleteRestorablePayloadGroup(
+                BackupConfig.configCategoryTheme,
+                root,
+            ),
+        )
+        assertTrue(
+            BackupRestorePayloadPolicy.hasCompleteRestorablePayloadGroup(
+                BackupConfig.configCategoryCover,
+                root,
+            ),
+        )
+    }
 }

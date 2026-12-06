@@ -51,11 +51,11 @@ internal object BackupRestoreCategoryCatalog {
     )
 
     val allPayloadFileNames: List<String> = filesByCategory.values.flatten().distinct()
-    /** main 旧备份的阅读载荷。只用于读取兼容，新备份仍只写 readerSettings.json。 */
+    /** main 旧备份的兼容载荷。只用于读取兼容，新备份仍只写单文件新格式。 */
     val legacyFilesByCategory: Map<String, List<String>> = mapOf(
         "readSettings" to listOf(legacyReadConfigFileName, legacyShareReadConfigFileName),
-        "themeConfig" to listOf(BackupConfigPayloadCodec.themeSettingsFileName, ThemeConfigStore.configFileName),
-        "coverConfig" to listOf(BackupConfigPayloadCodec.coverSettingsFileName, BookCover.configFileName),
+        "themeConfig" to listOf(ThemeConfigStore.configFileName),
+        "coverConfig" to listOf(BookCover.configFileName),
     )
 
     fun payloadFiles(root: File, category: String): List<String> {

@@ -284,6 +284,9 @@ object Restore : KoinComponent {
             if (selected("readSettings")) {
                 put("readSettings", GSON.toJson(get<ReadSettingsGateway>().currentSettings))
             }
+            if (selected("directLinkUploadRule")) {
+                put("directLinkUploadRule", DirectLinkUpload.getConfig()?.let(GSON::toJson).orEmpty())
+            }
             if (selected("backgroundResources")) {
                 put(
                     "backgroundResources",
@@ -558,11 +561,9 @@ object Restore : KoinComponent {
             }
         }
         // 配置类别也要遵守“清空后恢复”的语义，不能只覆盖备份中出现的字段。
-        if (selected("readConfig")) {
+        if (selected("readSettings")) {
             FileUtils.delete(File(ReadBookConfig.configFilePath))
             FileUtils.delete(File(ReadBookConfig.shareConfigFilePath))
-        }
-        if (selected("readSettings")) {
             get<ReadSettingsGateway>().update { ReadSettings() }
         }
         if (selected("themeConfig")) {
@@ -932,10 +933,10 @@ object Restore : KoinComponent {
             }
         }
         if (isSelected("server", selectedCategories) && BackupConfig.dbIsNotIgnored("server")) {
-            File(path, "servers.json").takeIf {
-                it.exists()
-            }?.runCatching {
-                var json = readText()
+            restoreCategory("server") {
+                val file = File(path, "servers.json")
+                if (!file.exists()) return@restoreCategory
+                var json = file.readText()
                 if (!json.isJsonArray()) {
                     json = aes.decryptStr(json)
                 }
@@ -945,8 +946,6 @@ object Restore : KoinComponent {
                     } catch (_: SQLiteConstraintException) {
                     }
                 }
-            }?.onFailure {
-                recordCategoryFailure("server", it)
             }
         }
         // 配置载荷从这里开始处理，过程弹窗不再一直停留在数据库阶段。
@@ -1268,40 +1267,43 @@ object Restore : KoinComponent {
         return result
     }
 
+    private val applicationCategoryIds: List<String> by lazy {
+        listOf(
+            "bookshelf",
+            "bookmark",
+            "bookGroup",
+            "bookSource",
+            "rssSource",
+            "rssStar",
+            "replaceRule",
+            "readRecord",
+            "searchHistory",
+            "sourceSub",
+            "txtTocRule",
+            "httpTTS",
+            "dictRule",
+            "keyboardAssists",
+            "homepageModules",
+            "homepageCustomSets",
+            "highlightRule",
+            "highlightTagRule",
+            "tagGroupRule",
+            "server",
+            "directLinkUploadRule",
+        ) + BackupConfig.configCategoryIds + listOf(
+            "readSettings",
+            "backgroundResources",
+            "configResources",
+            "bubblePackages",
+        )
+    }
+
     private fun countApplicationCategories(selectedCategories: Set<String>): Map<String, Int> = buildMap {
-        fun putIfSelected(category: String, count: Int) {
-            if (isSelected(category, selectedCategories)) put(category, count)
+        applicationCategoryIds.forEach { category ->
+            if (isSelected(category, selectedCategories)) {
+                put(category, countApplicationCategory(category))
+            }
         }
-        putIfSelected("bookshelf", appDb.bookDao.all.size)
-        putIfSelected("bookmark", appDb.bookmarkDao.all.size + appDb.bookMarkingDao.all.size)
-        putIfSelected("bookGroup", appDb.bookGroupDao.all.size)
-        putIfSelected("bookSource", appDb.bookSourceDao.all.size)
-        putIfSelected("rssSource", appDb.rssSourceDao.all.size)
-        putIfSelected("rssStar", appDb.rssStarDao.all.size)
-        putIfSelected("replaceRule", appDb.replaceRuleDao.all.size)
-        putIfSelected("searchHistory", appDb.searchKeywordDao.all.size)
-        putIfSelected("sourceSub", appDb.ruleSubDao.all.size)
-        putIfSelected("txtTocRule", appDb.txtTocRuleDao.all.size)
-        putIfSelected("httpTTS", appDb.httpTTSDao.all.size)
-        putIfSelected("dictRule", appDb.dictRuleDao.all.size)
-        putIfSelected("keyboardAssists", appDb.keyboardAssistsDao.all.size)
-        putIfSelected("homepageModules", appDb.homepageModuleDao.getAll().size)
-        putIfSelected("homepageCustomSets", appDb.homepageCustomSetDao.getAll().size)
-        putIfSelected("highlightRule", appDb.highlightRuleDao.getAll().size)
-        putIfSelected("highlightTagRule", appDb.highlightTagRuleDao.getAll().size)
-        putIfSelected("tagGroupRule", appDb.tagGroupRuleDao.getAll().size)
-        putIfSelected("server", appDb.serverDao.all.size)
-        BackupConfig.configCategoryIds.forEach { category ->
-            putIfSelected(category, AppConfigStore.preferences.asMap().count {
-                !BackupConfig.isReadSettingsKey(it.key.name) &&
-                    BackupConfig.keyIsNotIgnore(it.key.name, true) &&
-                    BackupConfig.configCategoryForKey(it.key.name) == category
-            })
-        }
-        putIfSelected("readSettings", 1)
-        putIfSelected("backgroundResources", resourceFileCount(appCtx.externalFiles.getFile("bg")))
-        putIfSelected("configResources", resourceFileCount(appCtx.externalFiles.getFile("config-resources")))
-        putIfSelected("bubblePackages", resourceFileCount(BubblePackageManager.rootDir))
     }
 
     private fun buildRestoreOperationResult(
@@ -1364,6 +1366,7 @@ object Restore : KoinComponent {
             "replaceRule", "searchHistory", "sourceSub", "txtTocRule", "httpTTS",
             "dictRule", "keyboardAssists", "homepageModules", "homepageCustomSets",
             "highlightRule", "highlightTagRule", "tagGroupRule", "server",
+            "directLinkUploadRule",
             "readSettings", "themeConfig", "coverConfig", "mainNavigation",
             "homepageSettings", "bookshelfSettings", "mangaSettings", "settings",
             "backgroundResources", "configResources", "bubblePackages" -> listOf(category)
@@ -1395,6 +1398,9 @@ object Restore : KoinComponent {
         "rssSource" -> appDb.rssSourceDao.all.size
         "rssStar" -> appDb.rssStarDao.all.size
         "replaceRule" -> appDb.replaceRuleDao.all.size
+        "readRecord" -> appDb.readRecordDao.all.size +
+            appDb.readRecordDao.allDetail.size +
+            appDb.readRecordDao.allSession.size
         "searchHistory" -> appDb.searchKeywordDao.all.size
         "sourceSub" -> appDb.ruleSubDao.all.size
         "txtTocRule" -> appDb.txtTocRuleDao.all.size
@@ -1407,13 +1413,24 @@ object Restore : KoinComponent {
         "highlightTagRule" -> appDb.highlightTagRuleDao.getAll().size
         "tagGroupRule" -> appDb.tagGroupRuleDao.getAll().size
         "server" -> appDb.serverDao.all.size
+        "directLinkUploadRule" -> if (DirectLinkUpload.getConfig() != null) 1 else 0
         in BackupConfig.configCategoryIds -> AppConfigStore.preferences.asMap().count {
             !BackupConfig.isReadSettingsKey(it.key.name) &&
                 BackupConfig.keyIsNotIgnore(it.key.name, true) &&
                 BackupConfig.configCategoryForKey(it.key.name) == category
         }
         "readConfig" -> ReadBookConfig.configCount
-        "readSettings" -> 1
+        "readSettings" -> {
+            val settingsCount = GSON.toJsonTree(get<ReadSettingsGateway>().currentSettings)
+                .takeIf { it.isJsonObject }
+                ?.asJsonObject
+                ?.entrySet()
+                ?.size
+                ?: 0
+            val stylesCount = ReadBookConfig.configCount
+            val shareCount = if (File(ReadBookConfig.shareConfigFilePath).isFile) 1 else 0
+            settingsCount + stylesCount + shareCount
+        }
         "backgroundResources" -> resourceFileCount(appCtx.externalFiles.getFile("bg"))
         "configResources" -> resourceFileCount(appCtx.externalFiles.getFile("config-resources"))
         "bubblePackages" -> resourceFileCount(BubblePackageManager.rootDir)
