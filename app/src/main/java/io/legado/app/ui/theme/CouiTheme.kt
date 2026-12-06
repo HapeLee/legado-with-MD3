@@ -63,7 +63,8 @@ internal fun ProvideCouiTheme(
     useDefaultColors: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val style = remember { CouiMaterial3Style() }
+    // Keep the host's primary color exact for custom and nested palettes.
+    val style = remember { CouiMaterial3Style(useHctColors = false) }
     val defaults = style.themeDefaults(isDark)
     val colors = if (useDefaultColors) {
         val preset = if (isDark) CouiPresets.Dark else CouiPresets.Light

@@ -15,6 +15,7 @@ import io.legado.app.domain.gateway.DownloadCacheSettingsGateway
 import io.legado.app.domain.gateway.OtherSettingsGateway
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.book.BookHelp
+import io.legado.app.help.book.ChapterCacheTheme
 import io.legado.app.help.book.isEpub
 import io.legado.app.help.book.isMarkdown
 import io.legado.app.help.book.isMobi
@@ -145,7 +146,11 @@ object ImageProvider {
     ): File {
         return withContext(IO) {
             val vFile = BookHelp.getImage(book, src)
-            if (!BookHelp.isImageExist(book, src)) {
+            val theme = ChapterCacheTheme.forImage(bookSource, src)
+            if (theme != null) {
+                return@withContext BookHelp.readThemedImage(book, src, bookSource, theme) { it }
+                    ?: throw java.io.IOException("图片配色刷新失败")
+            } else if (!BookHelp.isImageExist(book, src)) {
                 val inputStream = when {
                     book.isMarkdown -> {
                         if (src.isAbsUrl() || src.isDataUrl() ||
@@ -194,7 +199,9 @@ object ImageProvider {
             cacheImage(book, src, bookSource).isFile
         } else {
             val refreshed = BookHelp.refreshImageCopies(bookSource, book, src)
-            refreshed.forEach { bitmapLruCache.remove(it.absolutePath) }
+            val paths = refreshed.mapTo(hashSetOf()) { it.absolutePath }
+            bitmapLruCache.snapshot().keys.filter { it.substringBeforeLast("|theme=") in paths }
+                .forEach { bitmapLruCache.remove(it) }
             refreshed.isNotEmpty()
         }
     }
@@ -255,11 +262,21 @@ object ImageProvider {
     /**
      *获取bitmap 使用LruCache缓存
      */
+    internal suspend fun loadReaderBitmap(
+        book: Book, src: String, bookSource: BookSource?, width: Int, height: Int? = null,
+        theme: ChapterCacheTheme? = ChapterCacheTheme.forImage(bookSource, src),
+    ): Bitmap {
+        if (theme == null) return getImage(book, src, width, height)
+        return BookHelp.readThemedImage(book, src, bookSource, theme) { file ->
+            decodeCachedImage(file, width, height, "${file.absolutePath}|theme=${theme.fingerprint}")
+        } ?: errorBitmap
+    }
+
     fun getImage(
         book: Book,
         src: String,
         width: Int,
-        height: Int? = null
+        height: Int? = null,
     ): Bitmap {
         //src为空白时 可能被净化替换掉了 或者规则失效
         if (book.getUseReplaceRule(otherSettingsGateway.currentSettings.replaceEnableDefault) && src.isBlank()) {
@@ -279,17 +296,21 @@ object ImageProvider {
         if (!vFile.exists()) return errorBitmap
         //epub文件提供图片链接是相对链接，同时阅读多个epub文件，缓存命中错误
         //bitmapLruCache的key同一改成缓存文件的路径
-        val cacheBitmap = getNotRecycled(vFile.absolutePath)
+        return decodeCachedImage(vFile, width, height, vFile.absolutePath)
+    }
+
+    private fun decodeCachedImage(vFile: File, width: Int, height: Int?, key: String): Bitmap {
+        val cacheBitmap = getNotRecycled(key)
         if (cacheBitmap != null) return cacheBitmap
         return kotlin.runCatching {
             val bitmap = BitmapUtils.decodeBitmap(vFile.absolutePath, width, height)
                 ?: SvgUtils.createBitmap(vFile.absolutePath, width, height)
                 ?: throw NoStackTraceException(appCtx.getString(R.string.error_decode_bitmap))
-            put(vFile.absolutePath, bitmap)
+            put(key, bitmap)
             bitmap
         }.onFailure {
             //错误图片占位,防止重复获取
-            put(vFile.absolutePath, errorBitmap)
+            put(key, errorBitmap)
         }.getOrDefault(errorBitmap)
     }
 

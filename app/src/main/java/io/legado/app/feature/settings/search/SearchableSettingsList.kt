@@ -113,16 +113,25 @@ fun SearchableSettingsList(
 @Composable
 fun SearchableSetting(id: String, content: @Composable () -> Unit) {
     val focus = LocalSearchFocus.current
+    val requested = LocalSearchItem.current?.takeUnless { it.isCategory }
     val item = requireNotNull(SettingsSearchCatalog.find(id)) { "Unknown setting target: $id" }
+    var standaloneHandled by rememberSaveable(id, requested?.id) { mutableStateOf(false) }
     if (focus != null) DisposableEffect(id, focus.anchors) {
         focus.anchors[id] = Unit
         onDispose { focus.anchors.remove(id) }
     }
+    val locate = when {
+        focus != null -> focus.locate && focus.targetId == id
+        requested?.id == id -> !standaloneHandled
+        else -> false
+    }
     SettingSearchTarget(
         settingId = id,
-        locate = focus != null && focus.locate && focus.targetId == id,
+        locate = locate,
         topInset = focus?.topInset ?: 0.dp,
-        onLocated = { focus?.onLocated?.invoke() },
+        onLocated = {
+            if (focus != null) focus.onLocated() else standaloneHandled = true
+        },
     ) {
         content()
         if (focus?.targetId == id && focus.requested.id != id) {

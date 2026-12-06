@@ -29,6 +29,7 @@ import io.legado.app.domain.model.DEFAULT_HOME_DASHBOARD_SECTIONS
 import io.legado.app.domain.model.settings.AppShellSettings
 import io.legado.app.domain.model.settings.BackupSettings
 import io.legado.app.domain.model.settings.BookExportSettings
+import io.legado.app.domain.model.settings.BookshelfHeaderStyle
 import io.legado.app.domain.model.settings.BookshelfSettings
 import io.legado.app.domain.model.settings.ChangeSourceSettings
 import io.legado.app.domain.model.settings.CoverSettings
@@ -227,6 +228,7 @@ object Backup {
         val exportCategoryTotal = 1 + listOf(
             "bookmark",
             "bookGroup",
+            "bookSeries",
             "bookSource",
             "rssSource",
             "rssStar",
@@ -324,6 +326,10 @@ object Backup {
         if (BackupConfig.dbIsNotIgnored("bookGroup", true)) {
             emitBackupCategoryProgress("bookGroup")
             writeListToJson(appDb.bookGroupDao.all, "bookGroup.json", backupPath)
+        }
+        if (BackupConfig.dbIsNotIgnored("bookSeries", true)) {
+            emitBackupCategoryProgress("bookSeries")
+            writeListToJson(appDb.bookSeriesDao.all(), "bookSeries.json", backupPath)
         }
         if (BackupConfig.dbIsNotIgnored("bookSource", true)) {
             emitBackupCategoryProgress("bookSource")
@@ -468,12 +474,20 @@ object Backup {
                 LocalPreferencesKeys.HOME_DASHBOARD_SECTIONS.name,
                 DEFAULT_HOME_DASHBOARD_SECTIONS.joinToString(",") { it.storageValue },
             )
+            put(LocalPreferencesKeys.HOME_HEADER_STYLE.name, BookshelfHeaderStyle.Hidden.storageValue)
             put(LocalPreferencesKeys.HOME_SOURCE_SET_URL.name, "")
             put(LocalPreferencesKeys.DAILY_READING_GOAL_MINUTES.name, DEFAULT_DAILY_READING_GOAL_MINUTES)
             put("homepageSourceHidden", HomepageSettings().hiddenSourceUrlsJson)
             // 补齐未通过 *Settings.toPrefMap() 统一导出的用户设置默认值，确保恢复可回滚回默认状态。
             val checkSourceDefaults = CheckSourceSettings()
             put(LocalPreferencesKeys.CHECK_SOURCE_TIMEOUT.name, checkSourceDefaults.timeoutMillis)
+            put(LocalPreferencesKeys.CHECK_SOURCE_THREAD_COUNT.name, checkSourceDefaults.threadCount)
+            put(
+                LocalPreferencesKeys.CHECK_SOURCE_WRITE_COMMENT.name,
+                checkSourceDefaults.writeSourceComment,
+            )
+            put(LocalPreferencesKeys.CHECK_SOURCE_QUICK_MODE.name, checkSourceDefaults.quickMode)
+            put(LocalPreferencesKeys.CHECK_SOURCE_DOMAIN.name, checkSourceDefaults.checkDomain)
             put(LocalPreferencesKeys.CHECK_SOURCE_SEARCH.name, checkSourceDefaults.checkSearch)
             put(LocalPreferencesKeys.CHECK_SOURCE_DISCOVERY.name, checkSourceDefaults.checkDiscovery)
             put(LocalPreferencesKeys.CHECK_SOURCE_INFO.name, checkSourceDefaults.checkInfo)

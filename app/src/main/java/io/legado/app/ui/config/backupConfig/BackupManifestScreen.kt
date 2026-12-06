@@ -117,11 +117,13 @@ internal fun BackupManifestScreen(
                     MediumTonalButton(
                         onClick = { expandedGroups = visibleCategoryGroups.map { it.first }.toSet() },
                         text = stringResource(R.string.backup_manifest_expand_all),
+                        textStyle = LegadoTheme.typography.labelLarge,
                         modifier = Modifier.weight(1f),
                     )
                     MediumTonalButton(
                         onClick = { expandedGroups = emptySet() },
                         text = stringResource(R.string.backup_manifest_collapse_all),
+                        textStyle = LegadoTheme.typography.labelLarge,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -133,6 +135,7 @@ internal fun BackupManifestScreen(
                             if (showEmpty) R.string.backup_manifest_hide_empty
                             else R.string.backup_manifest_show_empty,
                         ),
+                        textStyle = LegadoTheme.typography.labelLarge,
                         onClick = { showEmpty = !showEmpty },
                         modifier = Modifier
                             .fillMaxWidth()

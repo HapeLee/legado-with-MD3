@@ -34,4 +34,12 @@ object PageAnim {
     )
     annotation class Anim
 
+    fun resolveEffectivePageAnim(configuredPageAnim: Int, eInkGlobalMode: Boolean): Int {
+        return if (eInkGlobalMode && configuredPageAnim != scrollPageAnim) {
+            noAnim
+        } else {
+            configuredPageAnim
+        }
+    }
+
 }

@@ -12,8 +12,10 @@ object CloudTtsRoleInstructionMapper {
             CloudTtsProviderType.OpenAiSpeech,
             CloudTtsProviderType.GeminiTts,
             CloudTtsProviderType.Mimo,
+            CloudTtsProviderType.BreezeTts,
             CloudTtsProviderType.AlibabaCloud ->
                 "Use an intimate internal-monologue delivery, restrained and slightly quieter than spoken dialogue."
+            CloudTtsProviderType.FishAudio -> "[whisper]"
             else -> ""
         }
     }

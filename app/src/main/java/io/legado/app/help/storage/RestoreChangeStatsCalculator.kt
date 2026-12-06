@@ -2,12 +2,18 @@ package io.legado.app.help.storage
 
 import com.google.gson.JsonElement
 import com.google.gson.JsonParser
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import io.legado.app.domain.model.RestoreChangeStats
+import io.legado.app.utils.GSON
+import java.io.StringReader
+import java.security.MessageDigest
 
 /**
  * 根据恢复前后快照计算真实变更数量。
  *
- * 有稳定身份字段时按身份比较；没有稳定身份时按完整 JSON 比较，避免用数量差伪装成真实统计。
+ * 有稳定身份字段时按身份比较；没有稳定身份时按规范化 SHA-256 指纹比较，
+ * 通过流式解析与哈希摘要避免在大书源/大书架恢复时把整张表展开成巨大 DOM 或长字符串导致 OOM。
  */
 internal object RestoreChangeStatsCalculator {
 
@@ -25,13 +31,21 @@ internal object RestoreChangeStatsCalculator {
         "bubblePackages",
     )
 
+    private val hexChars = "0123456789abcdef".toCharArray()
+
     fun calculate(
         category: String,
         before: Map<String, String>,
         after: Map<String, String>,
+    ): RestoreChangeStats = calculateFromFingerprints(
+        beforeItems = collectFingerprints(category, before),
+        afterItems = collectFingerprints(category, after),
+    )
+
+    fun calculateFromFingerprints(
+        beforeItems: Map<String, String>,
+        afterItems: Map<String, String>,
     ): RestoreChangeStats {
-        val beforeItems = collect(category, before)
-        val afterItems = collect(category, after)
         val added = afterItems.keys.count { it !in beforeItems }
         val deleted = beforeItems.keys.count { it !in afterItems }
         val updated = beforeItems.keys.count { key ->
@@ -44,27 +58,82 @@ internal object RestoreChangeStatsCalculator {
         )
     }
 
-    private fun collect(category: String, snapshot: Map<String, String>): Map<String, String> {
+    fun collectFingerprints(
+        category: String,
+        snapshot: Map<String, String>,
+    ): Map<String, String> {
         val result = linkedMapOf<String, String>()
         snapshotKeys(category).forEach { snapshotKey ->
             val text = snapshot[snapshotKey] ?: return@forEach
-            val element = runCatching { JsonParser.parseString(text) }.getOrNull() ?: return@forEach
-            when {
-                element.isJsonArray -> element.asJsonArray.forEachIndexed { index, item ->
-                    val identity = identity(category, snapshotKey, item, index)
-                    result[identity] = canonical(item)
-                }
-                element.isJsonObject && category in mapCategories -> {
-                    element.asJsonObject.entrySet().forEach { (key, value) ->
-                        result["$snapshotKey:$key"] = canonical(value)
+            collectJsonText(category, snapshotKey, text, result)
+        }
+        return result
+    }
+
+    /** 直接按条目流式生成指纹，避免先把大列表序列化成几十 MB 的 JSON 字符串。 */
+    fun collectListFingerprints(
+        category: String,
+        snapshotKey: String,
+        items: List<Any>,
+        target: MutableMap<String, String>,
+    ) {
+        items.forEachIndexed { index, entity ->
+            val element = GSON.toJsonTree(entity)
+            val id = identity(category, snapshotKey, element, index)
+            target[id] = digestElement(element)
+        }
+    }
+
+    fun collectMapFingerprints(
+        snapshotKey: String,
+        values: Map<String, Any?>,
+        target: MutableMap<String, String>,
+    ) {
+        values.forEach { (key, value) ->
+            target["$snapshotKey:$key"] = digestElement(GSON.toJsonTree(value))
+        }
+    }
+
+    fun collectJsonText(
+        category: String,
+        snapshotKey: String,
+        text: String,
+        target: MutableMap<String, String>,
+    ) {
+        if (text.isBlank()) return
+        runCatching {
+            JsonReader(StringReader(text)).use { reader ->
+                reader.isLenient = true
+                when (reader.peek()) {
+                    JsonToken.BEGIN_ARRAY -> {
+                        reader.beginArray()
+                        var index = 0
+                        while (reader.hasNext()) {
+                            val item = JsonParser.parseReader(reader)
+                            val id = identity(category, snapshotKey, item, index++)
+                            target[id] = digestElement(item)
+                        }
+                        reader.endArray()
                     }
-                }
-                element.isJsonObject -> {
-                    result[identity(category, snapshotKey, element, 0)] = canonical(element)
+                    JsonToken.BEGIN_OBJECT -> {
+                        if (category in mapCategories) {
+                            reader.beginObject()
+                            while (reader.hasNext()) {
+                                val key = reader.nextName()
+                                val value = JsonParser.parseReader(reader)
+                                target["$snapshotKey:$key"] = digestElement(value)
+                            }
+                            reader.endObject()
+                        } else {
+                            val element = JsonParser.parseReader(reader)
+                            target[identity(category, snapshotKey, element, 0)] =
+                                digestElement(element)
+                        }
+                    }
+                    else -> Unit
                 }
             }
         }
-        return result
     }
 
     private fun snapshotKeys(category: String): List<String> = when (category) {
@@ -122,14 +191,73 @@ internal object RestoreChangeStatsCalculator {
             }
         }
         if (category in mapCategories) return "$snapshotKey:$index"
-        return "$snapshotKey:$index:${canonical(item)}"
+        return "$snapshotKey:$index:${digestElement(item)}"
     }
 
-    private fun canonical(item: JsonElement): String = when {
-        item.isJsonObject -> item.asJsonObject.entrySet()
-            .sortedBy { it.key }
-            .joinToString("\u0000") { "${it.key}=${it.value}" }
-        item.isJsonArray -> item.asJsonArray.joinToString("\u0000") { canonical(it) }
-        else -> item.toString()
+    private fun digestElement(item: JsonElement): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        updateDigest(digest, item)
+        val bytes = digest.digest()
+        val chars = CharArray(bytes.size * 2)
+        bytes.forEachIndexed { idx, byte ->
+            val unsigned = byte.toInt() and 0xFF
+            chars[idx * 2] = hexChars[unsigned ushr 4]
+            chars[idx * 2 + 1] = hexChars[unsigned and 0x0F]
+        }
+        return String(chars)
     }
+
+    private fun updateDigest(digest: MessageDigest, item: JsonElement) {
+        when {
+            item.isJsonNull -> digest.update(TAG_NULL)
+            item.isJsonObject -> {
+                digest.update(TAG_OBJECT_START)
+                item.asJsonObject.entrySet()
+                    .sortedBy { it.key }
+                    .forEach { (key, value) ->
+                        digest.update(key.toByteArray(Charsets.UTF_8))
+                        digest.update(TAG_KV_SEP)
+                        updateDigest(digest, value)
+                        digest.update(TAG_ITEM_SEP)
+                    }
+                digest.update(TAG_OBJECT_END)
+            }
+            item.isJsonArray -> {
+                digest.update(TAG_ARRAY_START)
+                item.asJsonArray.forEach { child ->
+                    updateDigest(digest, child)
+                    digest.update(TAG_ITEM_SEP)
+                }
+                digest.update(TAG_ARRAY_END)
+            }
+            item.isJsonPrimitive -> {
+                val primitive = item.asJsonPrimitive
+                when {
+                    primitive.isBoolean -> {
+                        digest.update(TAG_BOOL)
+                        digest.update(if (primitive.asBoolean) 1 else 0)
+                    }
+                    primitive.isNumber -> {
+                        digest.update(TAG_NUM)
+                        digest.update(primitive.asString.toByteArray(Charsets.UTF_8))
+                    }
+                    else -> {
+                        digest.update(TAG_STR)
+                        digest.update(primitive.asString.toByteArray(Charsets.UTF_8))
+                    }
+                }
+            }
+        }
+    }
+
+    private val TAG_NULL = byteArrayOf(0)
+    private val TAG_OBJECT_START = byteArrayOf(1)
+    private val TAG_OBJECT_END = byteArrayOf(2)
+    private val TAG_ARRAY_START = byteArrayOf(3)
+    private val TAG_ARRAY_END = byteArrayOf(4)
+    private val TAG_KV_SEP = byteArrayOf(5)
+    private val TAG_ITEM_SEP = byteArrayOf(6)
+    private val TAG_BOOL = byteArrayOf(7)
+    private val TAG_NUM = byteArrayOf(8)
+    private val TAG_STR = byteArrayOf(9)
 }

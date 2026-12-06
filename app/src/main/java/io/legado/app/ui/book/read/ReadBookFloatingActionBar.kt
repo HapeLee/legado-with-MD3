@@ -104,13 +104,13 @@ private fun ReadingAnchorCapsule(onIntent: (ReadBookIntent) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         MediumTonalButton(
-            onClick = { onIntent(ReadBookIntent.RestoreLastBookProgress) },
+            onClick = { onIntent(ReadBookIntent.RestoreLastBookProgress(fromCapsule = true)) },
             icon = Icons.Default.History,
             text = stringResource(R.string.return_reading_position),
             contentDescription = stringResource(R.string.return_reading_position),
         )
         MediumTonalButton(
-            onClick = { onIntent(ReadBookIntent.KeepCurrentBookProgress) },
+            onClick = { onIntent(ReadBookIntent.KeepCurrentBookProgress(fromCapsule = true)) },
             icon = Icons.Default.Close,
             text = stringResource(R.string.dismiss_reading_anchor),
             contentDescription = stringResource(R.string.dismiss_reading_anchor),

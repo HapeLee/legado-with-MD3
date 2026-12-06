@@ -23,6 +23,7 @@ import io.legado.app.utils.GSON
 import io.legado.app.utils.fromJsonObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -49,9 +50,11 @@ class ReadBookmarkNavigateDelegate(
 
     interface Host {
         val pendingTarget: PendingBookmarkTarget?
-        fun jumpToChapter(chapterIndex: Int, chapterPos: Int)
+        fun jumpToChapter(chapterIndex: Int, chapterPos: Int, fromInternalLink: Boolean = false)
         fun setPendingTarget(pending: PendingBookmarkTarget?)
     }
+
+    private var internalLinkJob: Job? = null
 
     fun navigateToBookmark(bookmark: Bookmark) {
         val book = ReadBook.book ?: return
@@ -123,16 +126,21 @@ class ReadBookmarkNavigateDelegate(
     fun navigateToInternalLink(link: String) {
         if (LocalBookSemanticHtml.classifyLink(link) != LocalBookSemanticHtml.LinkKind.INTERNAL) return
         val book = ReadBook.book ?: return
+        val bookUrl = book.bookUrl
         val currentIndex = ReadBook.durChapterIndex
-        scope.launch {
+        val currentPosition = ReadBook.durChapterPos
+        internalLinkJob?.cancel()
+        internalLinkJob = scope.launch {
             val target = withContext(Dispatchers.IO) {
                 LocalBookSemanticHtml.resolveInternalLinkTarget(link,
-                    bookRepository.getChapters(book.bookUrl), currentIndex) { chapter ->
+                    bookRepository.getChapters(bookUrl), currentIndex) { chapter ->
                     parseChapterSource(book, chapter)?.anchorPositions.orEmpty()
                 }
             }
-            if (target != null && ReadBook.book?.bookUrl == book.bookUrl) {
-                host.jumpToChapter(target.first, target.second)
+            if (target != null && ReadBook.book === book && book.bookUrl == bookUrl &&
+                ReadBook.durChapterIndex == currentIndex && ReadBook.durChapterPos == currentPosition
+            ) {
+                host.jumpToChapter(target.first, target.second, fromInternalLink = true)
             }
         }
     }

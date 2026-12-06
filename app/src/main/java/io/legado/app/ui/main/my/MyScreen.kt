@@ -51,7 +51,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
+import io.legado.app.feature.settings.search.SearchableSetting
 import io.legado.app.ui.file.FileManageActivity
+import io.legado.app.ui.main.LocalMainPageIndex
+import io.legado.app.ui.main.LocalMainPagerTopBarHost
+import io.legado.app.ui.main.MainPagerPageChromeEffect
 import io.legado.app.ui.theme.adaptiveContentPadding
 import io.legado.app.ui.theme.LocalBottomOverlayPadding
 import io.legado.app.ui.widget.components.AppScaffold
@@ -62,6 +66,7 @@ import io.legado.app.ui.widget.components.settingItem.ClickableSettingItem
 import io.legado.app.ui.widget.components.settingItem.SwitchSettingItem
 import io.legado.app.ui.widget.components.topbar.GlassMediumFlexibleTopAppBar
 import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
+import io.legado.app.ui.widget.components.topbar.TopBarNavigationButton
 import kotlinx.coroutines.flow.collectLatest
 import org.koin.androidx.compose.koinViewModel
 
@@ -73,7 +78,8 @@ fun MyRouteScreen(
     viewModel: MyViewModel = koinViewModel(),
     onOpenSettings: () -> Unit,
     onNavigateToChat: () -> Unit,
-    onNavigate: (PrefClickEvent) -> Unit
+    onNavigate: (PrefClickEvent) -> Unit,
+    onBackClick: (() -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -105,6 +111,7 @@ fun MyRouteScreen(
         onOpenSettings = onOpenSettings,
         onNavigateToChat = onNavigateToChat,
         onNavigate = onNavigate,
+        onBackClick = onBackClick,
     )
 }
 
@@ -116,18 +123,44 @@ fun MyScreen(
     onOpenSettings: () -> Unit,
     onNavigateToChat: () -> Unit,
     onNavigate: (PrefClickEvent) -> Unit,
+    onBackClick: (() -> Unit)? = null,
 ) {
     val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
+    val pagerTopBarHost = LocalMainPagerTopBarHost.current
+    val mainPageIndex = LocalMainPageIndex.current
+    if (pagerTopBarHost != null) {
+        MainPagerPageChromeEffect(
+            host = pagerTopBarHost,
+            pageIndex = mainPageIndex,
+            subtitle = null,
+            actions = {},
+        )
+    }
     AppScaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        contentWindowInsets = WindowInsets.systemBars
-            .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
+        modifier = if (pagerTopBarHost != null) {
+            Modifier
+        } else {
+            Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
+        },
+        contentWindowInsets = if (pagerTopBarHost != null) {
+            WindowInsets(0)
+        } else {
+            WindowInsets.systemBars
+                .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+        },
         topBar = {
-            GlassMediumFlexibleTopAppBar(
-                title = stringResource(R.string.my),
-                actions = {},
-                scrollBehavior = scrollBehavior
-            )
+            if (pagerTopBarHost == null) {
+                GlassMediumFlexibleTopAppBar(
+                    title = stringResource(R.string.my),
+                    navigationIcon = {
+                        if (onBackClick != null) {
+                            TopBarNavigationButton(onClick = onBackClick)
+                        }
+                    },
+                    actions = {},
+                    scrollBehavior = scrollBehavior
+                )
+            }
         }
     ) { padding ->
         Column(

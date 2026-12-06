@@ -8,8 +8,9 @@ import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -94,7 +95,7 @@ import io.legado.app.ui.widget.components.coui.LocalCouiFloatingNavigation
 import io.legado.app.ui.widget.components.coui.couiFloatingCapsule
 import ui.feice.mochi.effect.glass.LocalMochiBackdrop
 import ui.feice.mochi.effect.glass.MochiGlassSurface
-import ui.feice.mochi.theme.MochiTheme
+import ui.feice.mochi.theme.MochiGlassDefaults
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -160,6 +161,7 @@ fun FloatingBottomBar(
     val menuAlpha = ((compactProgress - 0.35f) / 0.65f).coerceIn(0f, 1f)
     val isInLightTheme = !LegadoTheme.isDark
     val themeSettings = LocalAppUiConfiguration.current.theme
+    val isEInkTheme = themeSettings.isEInkAppTheme
     val engine = LegadoTheme.composeEngine
     val isCoui = engine == ComposeEngine.Coui
     val couiNavigation = LocalCouiFloatingNavigation.current
@@ -171,7 +173,7 @@ fun FloatingBottomBar(
     val mochiBackdrop = if (engine == ComposeEngine.Mochi && isBlurEnabled) LocalMochiBackdrop.current else null
     val customColors = themeSettings.customColors(LegadoTheme.isDark)
     val hasCustomColors = themeSettings.appTheme == "12" &&
-        themeSettings.enableDeepPersonalization
+        themeSettings.enableDeepPersonalization && (engine != ComposeEngine.Oxygen || themeSettings.useMiuixMonet)
     val accentColor = if (hasCustomColors && customColors.primary != 0) {
         Color(customColors.primary)
     } else {
@@ -358,6 +360,9 @@ fun FloatingBottomBar(
                             lensRadius = themeSettings.bottomBarLensRadius.dp,
                         )
                         mochiBackdrop != null -> Modifier
+                        isEInkTheme -> Modifier
+                            .background(LegadoTheme.colorScheme.surface, capsuleShape)
+                            .border(1.5.dp, LegadoTheme.colorScheme.onSurface, capsuleShape)
                         else -> Modifier.shadow(4.dp, capsuleShape, clip = false)
                             .background(containerColor.copy(alpha = 1f), capsuleShape)
                     },
@@ -373,7 +378,7 @@ fun FloatingBottomBar(
                 .then(if (compactProgress > 0f) Modifier.clip(capsuleShape) else Modifier),
         ) {
             if (mochiBackdrop != null) {
-                MochiGlassSurface(Modifier.matchParentSize(), material = MochiTheme.materials.bar, backdrop = mochiBackdrop) {}
+                MochiGlassSurface(Modifier.matchParentSize(), material = MochiGlassDefaults.Regular, backdrop = mochiBackdrop) {}
             }
             Row(
                 Modifier
@@ -521,6 +526,12 @@ fun FloatingBottomBar(
                                         drawRect(color = indicatorColor, alpha = 1f - progress)
                                         drawRect(Color.Black.copy(alpha = 0.03f * progress))
                                     },
+                                )
+                            } else if (isEInkTheme) {
+                                Modifier.border(
+                                    width = 1.5.dp,
+                                    color = LegadoTheme.colorScheme.onSurface,
+                                    shape = capsuleShape,
                                 )
                             } else Modifier.background(indicatorColor, capsuleShape),
                         )

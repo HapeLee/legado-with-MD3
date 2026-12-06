@@ -114,11 +114,13 @@ internal fun RestoreResultScreen(
                 ) {
                     MediumTonalButton(
                         text = stringResource(R.string.restore_result_expand_all),
+                        textStyle = LegadoTheme.typography.labelLarge,
                         onClick = { expandedGroups = groupedCategories.keys },
                         modifier = Modifier.weight(1f),
                     )
                     MediumTonalButton(
                         text = stringResource(R.string.restore_result_collapse_all),
+                        textStyle = LegadoTheme.typography.labelLarge,
                         onClick = { expandedGroups = emptySet() },
                         modifier = Modifier.weight(1f),
                     )

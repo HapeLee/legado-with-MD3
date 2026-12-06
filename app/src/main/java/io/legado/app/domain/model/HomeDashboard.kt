@@ -16,6 +16,7 @@ data class HomeReadingBook(
     val coverPath: String?,
     val chapterTitle: String?,
     val chapterProgress: Float?,
+    val isPrivate: Boolean,
 )
 
 enum class HomeDashboardSection(val storageValue: String) {
@@ -29,20 +30,24 @@ enum class HomeDashboardSection(val storageValue: String) {
     companion object {
         fun fromStorage(value: String): Set<HomeDashboardSection> {
             if (value.isBlank()) return emptySet()
-            val sections = value
-                .split(',')
-                .map(String::trim)
+            val storedSections = value.split(',').map(String::trim)
+            val sections = storedSections
                 .mapNotNull { stored ->
                     entries.firstOrNull { it.storageValue == stored }
                 }
                 .toSet()
-            return sections.ifEmpty { entries.toSet() }
+            return sections.ifEmpty {
+                if (LEGACY_DIMENSIONAL_BOOKSHELF_SECTION in storedSections) emptySet()
+                else DEFAULT_HOME_DASHBOARD_SECTIONS
+            }
         }
     }
 }
 
 val DEFAULT_HOME_DASHBOARD_SECTIONS: Set<HomeDashboardSection> =
     HomeDashboardSection.entries.toSet()
+
+internal const val LEGACY_DIMENSIONAL_BOOKSHELF_SECTION = "dimensional_bookshelf"
 
 const val DEFAULT_DAILY_READING_GOAL_MINUTES = 30
 const val MAX_DAILY_READING_GOAL_MINUTES = 24 * 60

@@ -16,7 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +31,8 @@ import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.legado.app.R
+import io.legado.app.core.ui.bookshelf.BookshelfHeaderSetting
+import io.legado.app.domain.model.settings.BookshelfHeaderStyle
 import io.legado.app.domain.model.settings.BookshelfSettings
 import io.legado.app.ui.config.themeConfig.LabelColorManageSheet
 import io.legado.app.ui.config.themeConfig.TagColorPair
@@ -53,6 +54,7 @@ fun BookshelfConfigSheet(
     show: Boolean,
     settings: BookshelfSettings,
     onUpdate: ((BookshelfSettings) -> BookshelfSettings) -> Unit,
+    onHeaderStyleChange: (BookshelfHeaderStyle) -> Unit,
     enableCustomTagColors: Boolean,
     customTagColors: List<TagColorPair>,
     themeColor: Int,
@@ -102,11 +104,15 @@ fun BookshelfConfigSheet(
 
             PillHeaderDivider(title = stringResource(R.string.sort))
 
+            val sortEntries = stringArrayResource(R.array.bookshelf_px_array)
+            val sortEntryValues = remember(sortEntries.size) {
+                Array(sortEntries.size) { it.toString() }
+            }
             CompactDropdownSettingItem(
                 title = stringResource(R.string.sort),
                 selectedValue = settings.bookshelfSort.toString(),
-                displayEntries = stringArrayResource(R.array.bookshelf_px_array),
-                entryValues = Array(stringArrayResource(R.array.bookshelf_px_array).size) { it.toString() },
+                displayEntries = sortEntries,
+                entryValues = sortEntryValues,
                 onValueChange = { value ->
                     onUpdate { it.copy(bookshelfSort = value.toInt()) }
                 }
@@ -127,6 +133,11 @@ fun BookshelfConfigSheet(
             )
 
             PillHeaderDivider(title = stringResource(R.string.bookshelf_section_layout))
+
+            BookshelfHeaderSetting(
+                style = settings.headerStyle,
+                onStyleChange = onHeaderStyleChange,
+            )
 
             // Layout Mode (non-folder)
             val layoutMode =
@@ -283,6 +294,19 @@ fun BookshelfConfigSheet(
                         }
                     )
 
+                    // 沉浸网格只在紧凑/仅封面下有意义：标准样式封面下方还有书名，贴边会被裁掉
+                    AnimatedVisibility(visible = settings.bookshelfGridLayout != 0) {
+                        CompactSwitchSettingItem(
+                            title = stringResource(R.string.bookshelf_grid_immersive),
+                            description = stringResource(R.string.bookshelf_grid_immersive_summary),
+                            checked = settings.bookshelfGridImmersive,
+                            color = LegadoTheme.colorScheme.surface,
+                            onCheckedChange = { value ->
+                                onUpdate { it.copy(bookshelfGridImmersive = value) }
+                            }
+                        )
+                    }
+
                     val gridCount =
                         if (isLandscape) settings.bookshelfLayoutGridLandscape else settings.bookshelfLayoutGridPortrait
                     CompactSwitchSettingItem(
@@ -398,7 +422,7 @@ fun BookshelfConfigSheet(
                                         .background(Color(settings.bookshelfCardColor))
                                         .border(
                                             1.dp,
-                                            MaterialTheme.colorScheme.outlineVariant,
+                                            LegadoTheme.colorScheme.outlineVariant,
                                             CircleShape
                                         )
                                 )
@@ -419,7 +443,7 @@ fun BookshelfConfigSheet(
                                         .background(Color(settings.bookshelfCardColorDark))
                                         .border(
                                             1.dp,
-                                            MaterialTheme.colorScheme.outlineVariant,
+                                            LegadoTheme.colorScheme.outlineVariant,
                                             CircleShape
                                         )
                                 )

@@ -1,7 +1,12 @@
 package io.legado.app.ui.theme
 
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -12,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -71,7 +77,7 @@ private fun AppThemePreview(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AppThemeActual(
     configuration: AppUiConfiguration,
@@ -91,10 +97,13 @@ private fun AppThemeActual(
     val materialVersion = themeSettings.materialVersion
     val customContrast = themeSettings.customContrast
     val composeEngine = ThemeResolver.resolveComposeEngine(appShellSettings.composeEngine)
-    // COUI 关闭「自定义主题色」时由引擎内置 CouiPresets 决定配色；开启后首项
+    // Oxygen 关闭「自定义主题色」时始终使用默认系列；COUI 保留 Dynamic 档内置预设。
+    // 开启后首项
     // （AppThemeMode.Dynamic）恢复真正的系统动态取色，其余档位仍按 appTheme 正常解析。
-    val useBuiltInPalette = composeEngine == ComposeEngine.Coui &&
-        !themeSettings.useMiuixMonet && appThemeMode == AppThemeMode.Dynamic
+    val useBuiltInPalette = !themeSettings.useMiuixMonet && !appShellSettings.eInkGlobalMode && (
+        composeEngine == ComposeEngine.Oxygen ||
+            composeEngine == ComposeEngine.Coui && appThemeMode == AppThemeMode.Dynamic
+        )
     val customPrimary = themeSettings.customPrimary
     val customNightPrimary = themeSettings.customNightPrimary
     val appFontPath = themeSettings.appFontPath
@@ -117,7 +126,7 @@ private fun AppThemeActual(
         enableDeepPersonalization, customColors,
         paletteStyleValue, materialVersion, customContrast, composeEngine, useBuiltInPalette,
     ) {
-        if (appThemeMode == AppThemeMode.Custom &&
+        if (!useBuiltInPalette && appThemeMode == AppThemeMode.Custom &&
             enableDeepPersonalization &&
             customColors.hasCustomColor
         ) {
@@ -149,9 +158,9 @@ private fun AppThemeActual(
 
     // 5. 确定种子颜色
     val themeSeedColor = remember(
-        appThemeMode, colorScheme.primary, effectiveDarkTheme, customPrimary, customNightPrimary
+        appThemeMode, colorScheme.primary, effectiveDarkTheme, customPrimary, customNightPrimary, useBuiltInPalette
     ) {
-        if (appThemeMode == AppThemeMode.Custom) {
+        if (!useBuiltInPalette && appThemeMode == AppThemeMode.Custom) {
             val seed = if (effectiveDarkTheme) customNightPrimary else customPrimary
             if (seed != 0) Color(seed) else colorScheme.primary
         } else {
@@ -181,6 +190,19 @@ private fun AppThemeActual(
         )
     }
 
+    val effectiveContent: @Composable () -> Unit = if (appShellSettings.eInkGlobalMode) {
+        {
+            CompositionLocalProvider(
+                LocalIndication provides NoIndication,
+                LocalRippleConfiguration provides null,
+            ) {
+                content()
+            }
+        }
+    } else {
+        content
+    }
+
     // 7. 提供主题数据并根据引擎渲染
     CompositionLocalProvider(
         LocalLegadoThemeColors provides themeColors,
@@ -192,7 +214,7 @@ private fun AppThemeActual(
                     themeColors = themeColors,
                     customFontFamily = customFontFamily,
                     applyBackground = applyBackground,
-                    content = content
+                    content = effectiveContent
                 )
             }
             ComposeEngine.Mochi -> {
@@ -201,7 +223,7 @@ private fun AppThemeActual(
                 CompositionLocalProvider(LocalMochiBackdropRegistry provides registry) {
                     val themedContent: @Composable () -> Unit = {
                         MaterialThemeWrapper(themeColors, customFontFamily, applyBackground) {
-                            ProvideMochiTheme(themeColors.colorScheme, themeColors.isDark, content = content)
+                            ProvideMochiTheme(themeColors.colorScheme, themeColors.isDark, content = effectiveContent)
                         }
                     }
                     if (parentRegistry == null) {
@@ -212,27 +234,42 @@ private fun AppThemeActual(
                     }
                 }
             }
-            ComposeEngine.Material, ComposeEngine.Coui -> {
+            ComposeEngine.Oxygen, ComposeEngine.Material, ComposeEngine.Coui -> {
                 MaterialThemeWrapper(
                     themeColors = themeColors,
                     customFontFamily = customFontFamily,
                     applyBackground = applyBackground,
                 ) {
-                    if (themeColors.composeEngine == ComposeEngine.Coui && ThemeResolver.isCouiSupported()) {
+                    if (themeColors.composeEngine == ComposeEngine.Oxygen) {
+                        ProvideOxygenTheme(useDefaultColors = useBuiltInPalette, content = effectiveContent)
+                    } else if (themeColors.composeEngine == ComposeEngine.Coui && ThemeResolver.isCouiSupported()) {
                         ProvideCouiTheme(themeColors.isDark, useBuiltInPalette) {
-                            // COUI 菜单的玻璃材质要采样所属窗口的内容根；单参数版保留隔离，
-                            // 与 Mochi 分支一样用 propagateMinConstraints 保持内容测量不变。
-                            ProvideCouiMenuBackdrop { backdropModifier ->
-                                Box(backdropModifier, propagateMinConstraints = true) {
-                                    content()
+                            if (appShellSettings.eInkGlobalMode) {
+                                effectiveContent()
+                            } else {
+                                // COUI 菜单的玻璃材质要采样所属窗口的内容根；单参数版保留隔离，
+                                // 与 Mochi 分支一样用 propagateMinConstraints 保持内容测量不变。
+                                ProvideCouiMenuBackdrop { backdropModifier ->
+                                    Box(backdropModifier, propagateMinConstraints = true) {
+                                        effectiveContent()
+                                    }
                                 }
                             }
                         }
                     } else {
-                        content()
+                        effectiveContent()
                     }
                 }
             }
         }
     }
+}
+
+private object NoIndication : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode =
+        object : Modifier.Node() {}
+
+    override fun equals(other: Any?): Boolean = other === this
+
+    override fun hashCode(): Int = System.identityHashCode(this)
 }

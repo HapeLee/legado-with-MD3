@@ -7,7 +7,8 @@ const easeInOutQuad = (t, b, c, d) => {
 
 const jumper = () => {
   // private variable cache
-  // no variables are created during a jump, preventing memory leaks
+  let animationFrame
+  let cancelActiveJump
 
   let container // container element to be scrolled       (node)
   let element // element to scroll to                   (node)
@@ -67,21 +68,27 @@ const jumper = () => {
     // determine time spent scrolling so far
     timeElapsed = timeCurrent - timeStart
 
+    if (timeElapsed >= duration) {
+      done()
+      return
+    }
+
     // calculate next scroll position
     next = easing(timeElapsed, start, distance, duration)
 
     // scroll to it
     scrollTo(next)
 
-    // check progress
-    timeElapsed < duration
-      ? requestAnimationFrame(loop) // continue scroll loop
-      : done() // scrolling is done
+    animationFrame = requestAnimationFrame(loop)
   }
 
   // scroll finished helper
 
   function done() {
+    const complete = callback
+    cancelActiveJump = undefined
+    timeStart = false
+
     // account for rAF time rounding inaccuracies
     scrollTo(start + distance)
 
@@ -95,17 +102,16 @@ const jumper = () => {
     }
 
     // if it exists, fire the callback
-    if (typeof callback === 'function') {
-      callback()
+    if (typeof complete === 'function') {
+      complete()
     }
-
-    // reset time for next jump
-    timeStart = false
   }
 
   // API
 
   function jump(target, options = {}) {
+    cancelActiveJump?.()
+
     // resolve options, or use defaults
     duration = options.duration || 1000
     offset = options.offset || 0
@@ -172,7 +178,15 @@ const jumper = () => {
     }
 
     // start the loop
-    requestAnimationFrame(loop)
+    const cancel = () => {
+      if (cancelActiveJump !== cancel) return
+      cancelAnimationFrame(animationFrame)
+      cancelActiveJump = undefined
+      timeStart = false
+    }
+    cancelActiveJump = cancel
+    animationFrame = requestAnimationFrame(loop)
+    return cancel
   }
 
   // expose only the jump method

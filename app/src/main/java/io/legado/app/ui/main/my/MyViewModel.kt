@@ -19,7 +19,7 @@ import kotlinx.coroutines.launch
 @Stable
 data class MyUiState(
     val isWebServiceRun: Boolean = false,
-    val webServiceAddress: String = ""
+    val webServiceAddress: String = "",
 )
 
 sealed class PrefClickEvent {
@@ -51,14 +51,12 @@ sealed interface MyEffect {
     data object RequestLocalNetworkPermission : MyEffect
 }
 
-class MyViewModel(
-    application: Application
-) : BaseViewModel(application) {
+class MyViewModel(application: Application) : BaseViewModel(application) {
 
     private val _uiState = MutableStateFlow(
         MyUiState(
             isWebServiceRun = WebService.isRun,
-            webServiceAddress = if (WebService.isRun) WebService.hostAddress else ""
+            webServiceAddress = if (WebService.isRun) WebService.hostAddress else "",
         )
     )
     val uiState: StateFlow<MyUiState> = _uiState.asStateFlow()

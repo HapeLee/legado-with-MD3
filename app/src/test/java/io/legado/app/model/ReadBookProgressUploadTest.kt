@@ -7,7 +7,9 @@ import io.legado.app.service.BaseReadAloudService
 import io.legado.app.support.InMemoryAppDatabaseFixture
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,6 +35,7 @@ class ReadBookProgressUploadTest {
         uploadingBook = Book(
             bookUrl = "https://example.test/upload-progress",
             name = "Upload progress",
+            author = "Example author",
             durChapterIndex = 5,
             durChapterPos = 100,
             durChapterTime = 1_000,
@@ -55,6 +58,32 @@ class ReadBookProgressUploadTest {
         } finally {
             if (::databaseFixture.isInitialized) databaseFixture.close()
         }
+    }
+
+    @Test
+    fun sameTitleAndAuthorWithDifferentUrlIsNotTheActiveBook() {
+        val anotherCopy = currentBook.copy(bookUrl = "https://example.test/another-copy")
+
+        assertTrue(ReadBook.isCurrentBook(currentBook.copy()))
+        assertFalse(ReadBook.isCurrentBook(anotherCopy))
+    }
+
+    @Test
+    fun refreshingAnotherCopysDirectoryDoesNotReplaceTheActiveBook() {
+        val anotherCopy = currentBook.copy(bookUrl = "https://example.test/another-copy")
+
+        ReadBook.onChapterListUpdated(anotherCopy)
+
+        assertSame(currentBook, ReadBook.book)
+    }
+
+    @Test
+    fun migratingAnotherCopyToTheActiveUrlDoesNotRefreshTheActiveBook() {
+        val migrationTarget = currentBook.copy()
+
+        ReadBook.onChapterListUpdated(migrationTarget, "https://example.test/another-copy")
+
+        assertSame(currentBook, ReadBook.book)
     }
 
     @Test

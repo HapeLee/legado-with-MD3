@@ -29,7 +29,7 @@ import java.io.File
  *
  * 覆盖分工：
  * - Material（平铺）与 Miuix（Cascading）：`AppMenuDividerContractTest` 已有行为用例。
- * - Mochi：本文件用真实弹层点父项 → 子项，走 `onChildClick`，并顺带验证
+ * - Mochi：本文件用真实弹层点父项 → 子项，走 `submenu` 的叶子回调，并顺带验证
  *   「选完由入口自己收起」（业务侧不再持 `expanded`）。
  * - 「选完由入口自己收起」：Mochi 子项用例顺带验证；另有 Material / Miuix 单层菜单
  *   的关闭所有权用例（业务侧不持 `expanded`，无需也不会漏关）。

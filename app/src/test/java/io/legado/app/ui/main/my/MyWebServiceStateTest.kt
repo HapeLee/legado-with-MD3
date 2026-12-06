@@ -67,4 +67,5 @@ class MyWebServiceStateTest {
         assertTrue(model.uiState.value.isWebServiceRun)
         assertEquals(WebService.hostAddress, model.uiState.value.webServiceAddress)
     }
+
 }

@@ -1,8 +1,12 @@
 package io.legado.app.help.storage
 
+import androidx.datastore.preferences.core.mutablePreferencesOf
 import com.google.gson.JsonParser
 import io.legado.app.constant.PreferKey
+import io.legado.app.data.local.preferences.LocalPreferencesKeys
+import io.legado.app.data.repository.legacyBookshelfHeaderStyle
 import io.legado.app.domain.model.settings.ReadSettings
+import io.legado.app.help.config.setPrefValue
 import io.legado.app.utils.GSON
 
 /**
@@ -61,6 +65,18 @@ internal fun normalizeConfigMap(
                 finalMap[newKey] = legacyBookInfoBackground
             }
         }
+    }
+    val homeSectionsKey = LocalPreferencesKeys.HOME_DASHBOARD_SECTIONS.name
+    if (PreferKey.bookshelfHeaderStyle !in map && keyIsNotIgnore(PreferKey.bookshelfHeaderStyle) &&
+        (PreferKey.bookshelfDimensionalShelf in finalMap || homeSectionsKey in finalMap)
+    ) {
+        val legacy = mutablePreferencesOf().apply {
+            finalMap[PreferKey.bookshelfDimensionalShelf]?.let {
+                setPrefValue(PreferKey.bookshelfDimensionalShelf, it)
+            }
+            finalMap[homeSectionsKey]?.let { setPrefValue(homeSectionsKey, it) }
+        }
+        finalMap[PreferKey.bookshelfHeaderStyle] = legacy.legacyBookshelfHeaderStyle().storageValue
     }
     return finalMap
 }

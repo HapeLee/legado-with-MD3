@@ -2,6 +2,7 @@ package io.legado.app.ui.book.manga
 
 import android.content.Intent
 import android.view.KeyEvent
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import androidx.core.net.toUri
 import io.legado.app.data.entities.Book
@@ -122,6 +123,8 @@ fun MangaReaderRouteScreen(
         translationViewModel.onIntent(MangaTranslationIntent.Open)
     }
     val currentIsTopRoute by rememberUpdatedState(isTopRoute)
+    val hasModalOverlay = state.activeSheet != null || state.activeDialog != null || translation.open
+    val currentHasModalOverlay by rememberUpdatedState(hasModalOverlay)
     val networkChangedListener = remember(activity) { NetworkChangedListener(activity) }
 
     LaunchedEffect(viewModel, bookUrl, inBookshelf, chapterChanged, openRequestId) {
@@ -198,7 +201,6 @@ fun MangaReaderRouteScreen(
                         }
                     }
                 }
-                is MangaReaderEffect.SetSystemBarsVisible -> activity.toggleSystemBar(effect.visible)
                 is MangaReaderEffect.ShareImage -> activity.share(
                     java.io.File(effect.filePath),
                     "image/jpeg"
@@ -270,14 +272,41 @@ fun MangaReaderRouteScreen(
                 true
             }
         }
+        val viewTreeObserver = activity.window.decorView.viewTreeObserver
+        val windowFocusListener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
+            resolveMangaReaderSystemBarsVisible(
+                isTopRoute = currentIsTopRoute,
+                menuVisible = viewModel.uiState.value.menuVisible,
+                hasModalOverlay = currentHasModalOverlay,
+                hasWindowFocus = hasFocus,
+            )?.let(activity::toggleSystemBar)
+        }
+        if (viewTreeObserver.isAlive) {
+            viewTreeObserver.addOnWindowFocusChangeListener(windowFocusListener)
+        }
+        // 进入页面立即隐藏，随后由下面的 LaunchedEffect 按菜单/弹层状态校正。
         activity.toggleSystemBar(false)
         onDispose {
+            val currentObserver = activity.window.decorView.viewTreeObserver
+            if (currentObserver.isAlive) {
+                currentObserver.removeOnWindowFocusChangeListener(windowFocusListener)
+            }
             activity.activeMangaKeyHandler = null
             activity.window.attributes = activity.window.attributes.apply {
                 screenBrightness = originalBrightness
             }
             activity.toggleSystemBar(restoreSystemBarsVisible)
         }
+    }
+
+    // 系统栏可见性只有一个推导函数：状态变化（本 effect）与弹层关闭后宿主重获焦点
+    // （OnWindowFocusChangeListener）都走它，避免多处 toggle 互相覆盖。
+    LaunchedEffect(activity, isTopRoute, state.menuVisible, hasModalOverlay) {
+        resolveMangaReaderSystemBarsVisible(
+            isTopRoute = isTopRoute,
+            menuVisible = state.menuVisible,
+            hasModalOverlay = hasModalOverlay,
+        )?.let(activity::toggleSystemBar)
     }
 
     val canHandleBack = isTopRoute
@@ -366,4 +395,14 @@ fun MangaReaderRouteScreen(
             },
         )
     }
+}
+
+internal fun resolveMangaReaderSystemBarsVisible(
+    isTopRoute: Boolean,
+    menuVisible: Boolean,
+    hasModalOverlay: Boolean,
+    hasWindowFocus: Boolean = true,
+): Boolean? {
+    if (!isTopRoute || !hasWindowFocus || hasModalOverlay) return null
+    return menuVisible
 }

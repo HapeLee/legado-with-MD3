@@ -72,7 +72,7 @@ fun RowScope.OptionCard(
         onClick = onClick,
         modifier = Modifier
             .weight(1f)
-            .height(112.dp),
+            .height(if (description != null) 112.dp else 100.dp),
         cornerRadius = 12.dp,
         containerColor = LegadoTheme.colorScheme.onSheetContent
     ) {

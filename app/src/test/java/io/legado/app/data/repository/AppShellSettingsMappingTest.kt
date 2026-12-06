@@ -149,6 +149,28 @@ class AppShellSettingsMappingTest {
             values,
         )
     }
+
+    @Test
+    fun `全局电纸书模式默认关闭且可独立原子写入并读取`() {
+        assertEquals(
+            false,
+            emptyMap<String, Any?>().toTestPreferences()
+                .toAppShellSettings().eInkGlobalMode,
+        )
+        listOf(true, false).forEach { enabled ->
+            val values = captureAtomicUpdateValues(
+                current = AppShellSettings(eInkGlobalMode = !enabled),
+                read = { it.toAppShellSettings() },
+                toPrefMap = AppShellSettings::toPrefMap,
+                transform = { it.copy(eInkGlobalMode = enabled) },
+            )
+            assertEquals(mapOf(PreferKey.eInkGlobalMode to enabled), values)
+            assertEquals(
+                enabled,
+                values.toTestPreferences().toAppShellSettings().eInkGlobalMode,
+            )
+        }
+    }
 }
 
 private fun appShellMappingSamples(): List<AppShellSettings> {
@@ -183,9 +205,11 @@ private fun appShellMappingSamples(): List<AppShellSettings> {
         base.copy(predictiveBackEnabled = false),
         base.copy(readerSharedElementEnabled = false),
         base.copy(showBottomView = false),
+        base.copy(usePagerTopBar = true),
         base.copy(useFloatingBottomBar = true),
         base.copy(useFloatingBottomBarLiquidGlass = true),
         base.copy(navExtended = true),
+        base.copy(eInkGlobalMode = true),
     )
 }
 
@@ -203,6 +227,7 @@ private fun AppShellSettings.expectedPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.textAnimationLevel to textAnimationLevel.storedValue,
     PreferKey.readerSharedElementEnabled to readerSharedElementEnabled,
     PreferKey.showBottomView to showBottomView,
+    PreferKey.usePagerTopBar to usePagerTopBar,
     PreferKey.useFloatingBottomBar to useFloatingBottomBar,
     PreferKey.useFloatingBottomBarLiquidGlass to useFloatingBottomBarLiquidGlass,
     PreferKey.tabletInterface to tabletInterface,
@@ -222,4 +247,5 @@ private fun AppShellSettings.expectedPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.navIconRssSelected to navIconRssSelected,
     PreferKey.navIconMySelected to navIconMySelected,
     PreferKey.launcherIcon to launcherIcon,
+    PreferKey.eInkGlobalMode to eInkGlobalMode,
 )

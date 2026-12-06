@@ -94,13 +94,15 @@ object BackupConfig {
     private const val dbKeyHighlightTagRule = "highlightTagRule"
     private const val dbKeyTagGroupRule = "tagGroupRule"
     private const val dbKeyServer = "server"
+    private const val dbKeyBookSeries = "bookSeries"
 
     val dbIgnoreKeys = arrayOf(
         dbKeyBookmark, dbKeyBookGroup, dbKeyBookSource, dbKeyRssSource,
         dbKeyRssStar, dbKeyReplaceRule, dbKeyReadRecord, dbKeySearchHistory,
         dbKeySourceSub, dbKeyTxtTocRule, dbKeyHttpTts, dbKeyKeyboardAssists,
         dbKeyDictRule, dbKeyHomepageModules, dbKeyHomepageCustomSets,
-        dbKeyHighlightRule, dbKeyHighlightTagRule, dbKeyTagGroupRule, dbKeyServer
+        dbKeyHighlightRule, dbKeyHighlightTagRule, dbKeyTagGroupRule, dbKeyServer,
+        dbKeyBookSeries
     )
 
     val dbIgnoreTitle by lazy { arrayOf(
@@ -122,7 +124,8 @@ object BackupConfig {
         appCtx.getString(R.string.highlight_rule_config),
         appCtx.getString(R.string.highlight_tag_config),
         appCtx.getString(R.string.tag_group_rules),
-        appCtx.getString(R.string.server_config)
+        appCtx.getString(R.string.server_config),
+        appCtx.getString(R.string.bookshelf_series)
     ) }
 
     val backupDbIgnoreKeys = dbIgnoreKeys
@@ -206,6 +209,7 @@ object BackupConfig {
     // 首页组件与布局配置：覆盖首页组件显示开关、默认集合、阅读目标与隐藏集合。
     private val homepagePrefKeys = arrayOf(
         LocalPreferencesKeys.HOME_DASHBOARD_SECTIONS.name,
+        LocalPreferencesKeys.HOME_HEADER_STYLE.name,
         LocalPreferencesKeys.HOME_SOURCE_SET_URL.name,
         LocalPreferencesKeys.DAILY_READING_GOAL_MINUTES.name,
         "homepageSourceHidden",
@@ -279,6 +283,9 @@ object BackupConfig {
         PreferKey.swipeToAddBookmark,
         PreferKey.bookmarkBadgeImage,
         PreferKey.bookmarkBadgeSize,
+        PreferKey.bookmarkBadgePosition,
+        PreferKey.bookmarkBadgeOffsetX,
+        PreferKey.bookmarkBadgeOffsetY,
         PreferKey.pageTouchSlop,
         PreferKey.sliderVibrator,
         PreferKey.useNewTocSheet,
@@ -385,6 +392,7 @@ object BackupConfig {
         PreferKey.composeEngine,
         PreferKey.navigationAnimationStyle,
         PreferKey.textAnimationLevel,
+        PreferKey.eInkGlobalMode,
         PreferKey.customContrast,
         PreferKey.customMode,
         PreferKey.useMiuixMonet,
@@ -399,6 +407,7 @@ object BackupConfig {
         PreferKey.bottomBarBlurAlpha,
         PreferKey.bottomBarLensRadius,
         // 浮动底栏与液态玻璃（主题设置的顶栏/底栏面板可改）
+        PreferKey.usePagerTopBar,
         PreferKey.useFloatingBottomBar,
         PreferKey.useFloatingBottomBarLiquidGlass,
         PreferKey.useFlexibleTopAppBar,
@@ -503,6 +512,8 @@ object BackupConfig {
         PreferKey.bookshelfTitleCenter,
         PreferKey.bookshelfTitleMaxLines,
         PreferKey.bookshelfCoverShadow,
+        PreferKey.bookshelfDimensionalShelf,
+        PreferKey.bookshelfHeaderStyle,
         PreferKey.bookshelfSearchActionDirectToSearch,
         PreferKey.bookshelfCardColor,
         PreferKey.bookshelfCardColorDark,
@@ -512,6 +523,7 @@ object BackupConfig {
         PreferKey.bookshelfGridCoverWidth,
         PreferKey.bookshelfGridFixedColumns,
         PreferKey.bookshelfGridFixedCoverWidth,
+        PreferKey.bookshelfGridImmersive,
         PreferKey.bookshelfRefreshingLimit,
         PreferKey.bookshelfShowIntro,
         PreferKey.bookshelfShowTag,

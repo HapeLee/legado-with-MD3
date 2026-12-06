@@ -48,7 +48,7 @@
 | `httpTTS` | `httpTTS.json` + `httpTtsVoices.json` | 朗读源与 `read_aloud_voices` 一并快照与恢复 |
 | `highlightRule` | `highlightRule.json` | 字体与背景图通过 `backup-resource:` 标记关联 `config-resources/` |
 | `server` | `servers.json` | 沿用 `BackupAES`（密钥来自 `LocalConfig.password`）加密；清空恢复前先校验可解密且为合法数组；解密失败归入 `RestoreFailureReason.DECRYPTION` |
-| 其余单表数据 | `bookGroup.json`、`bookSource.json`、`rssSources.json`、`rssStar.json`、`replaceRule.json`、`searchHistory.json`、`sourceSub.json`、`txtTocRule.json`、`dictRule.json`、`keyboardAssists.json`、`homepageModules.json`、`homepageCustomSets.json`、`highlightTagRule.json`、`tagGroupRule.json` | 单文件 JSON 数组 |
+| 其余单表数据 | `bookGroup.json`、`bookSeries.json`、`bookSource.json`、`rssSources.json`、`rssStar.json`、`replaceRule.json`、`searchHistory.json`、`sourceSub.json`、`txtTocRule.json`、`dictRule.json`、`keyboardAssists.json`、`homepageModules.json`、`homepageCustomSets.json`、`highlightTagRule.json`、`tagGroupRule.json` | 单文件 JSON 数组 |
 
 ### 2.3 资源类
 

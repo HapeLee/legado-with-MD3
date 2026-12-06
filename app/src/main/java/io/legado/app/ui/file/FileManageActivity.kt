@@ -1,6 +1,9 @@
 package io.legado.app.ui.file
 
 import android.annotation.SuppressLint
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
@@ -19,6 +22,7 @@ import io.legado.app.constant.AppConst
 import io.legado.app.databinding.ActivityFileManageBinding
 import io.legado.app.databinding.ItemFileBinding
 import io.legado.app.databinding.ItemPathPickerBinding
+import io.legado.app.help.config.AppConfig
 //import io.legado.app.lib.theme.primaryTextColor
 import io.legado.app.ui.file.utils.FilePickerIcon
 import io.legado.app.ui.widget.recycler.VerticalDivider
@@ -110,11 +114,19 @@ class FileManageActivity : VMBaseActivity<ActivityFileManageBinding, FileManageV
         }
     }
 
+    private fun tintPickerDrawableForEInk(raw: Drawable): Drawable {
+        if (!AppConfig.isEInkMode) return raw
+        val copy = raw.mutate()
+        val matrix = ColorMatrix().apply { setSaturation(0f) }
+        copy.colorFilter = ColorMatrixColorFilter(matrix)
+        return copy
+    }
+
     @SuppressLint("SetTextI18n")
     inner class PathAdapter :
         RecyclerAdapter<File, ItemPathPickerBinding>(this@FileManageActivity) {
 
-        private val arrowIcon = ConvertUtils.toDrawable(FilePickerIcon.getArrow())
+        private val arrowIcon = tintPickerDrawableForEInk(ConvertUtils.toDrawable(FilePickerIcon.getArrow())!!)
 
         init {
             addHeaderView {
@@ -156,9 +168,9 @@ class FileManageActivity : VMBaseActivity<ActivityFileManageBinding, FileManageV
     }
 
     inner class FileAdapter : RecyclerAdapter<File, ItemFileBinding>(this@FileManageActivity) {
-        private val upIcon = ConvertUtils.toDrawable(FilePickerIcon.getUpDir())!!
-        private val folderIcon = ConvertUtils.toDrawable(FilePickerIcon.getFolder())!!
-        private val fileIcon = ConvertUtils.toDrawable(FilePickerIcon.getFile())!!
+        private val upIcon = tintPickerDrawableForEInk(ConvertUtils.toDrawable(FilePickerIcon.getUpDir())!!)
+        private val folderIcon = tintPickerDrawableForEInk(ConvertUtils.toDrawable(FilePickerIcon.getFolder())!!)
+        private val fileIcon = tintPickerDrawableForEInk(ConvertUtils.toDrawable(FilePickerIcon.getFile())!!)
 
         override fun getViewBinding(parent: ViewGroup): ItemFileBinding {
             return ItemFileBinding.inflate(inflater, parent, false)

@@ -148,6 +148,7 @@
         <item>@string/bookshelf_px_3</item>
         <item>@string/bookshelf_px_4</item>
         <item>@string/bookshelf_px_5</item>
+        <item>@string/bookshelf_px_6</item>
     </string-array>
 
     <string-array name="bookshelf_layout">
@@ -163,7 +164,7 @@
         <item>草野</item>
         <item>柠檬</item>
         <item>黑白</item>
-        <item>电子书</item>
+        <item>电纸书</item>
         <item>晴空</item>
         <item>八月</item>
         <item>新浪潮</item>

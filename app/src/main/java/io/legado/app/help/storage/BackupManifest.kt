@@ -94,6 +94,7 @@ object BackupManifestCodec {
         "bookshelf" to "书架",
         "bookmark" to "书签与划线",
         "bookGroup" to "书架分组",
+        "bookSeries" to "书架系列",
         "bookSource" to "书源",
         "rssSource" to "订阅源",
         "rssStar" to "RSS 收藏",

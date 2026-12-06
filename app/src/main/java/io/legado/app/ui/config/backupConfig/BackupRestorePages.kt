@@ -322,6 +322,7 @@ internal fun restoreCategoryTitle(categoryId: String): String = when (categoryId
     "bookshelf" -> stringResource(R.string.bookshelf)
     "bookmark" -> stringResource(R.string.bookmark)
     "bookGroup" -> stringResource(R.string.book_group)
+    "bookSeries" -> stringResource(R.string.bookshelf_series)
     "bookSource" -> stringResource(R.string.book_source)
     "rssSource" -> stringResource(R.string.rss_source)
     "rssStar" -> stringResource(R.string.rss_star)

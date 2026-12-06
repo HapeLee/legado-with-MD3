@@ -88,6 +88,19 @@ class BookRepository(
         }
     }
 
+    /** 元数据保存与阅读进度写入可能并发，保留同一副本在事务内读到的进度。 */
+    suspend fun savePreservingReadingProgress(book: Book) = withContext(Dispatchers.IO) {
+        appDb.runInTransaction {
+            bookDao.getBook(book.bookUrl)?.let { saved ->
+                book.durChapterIndex = saved.durChapterIndex
+                book.durChapterPos = saved.durChapterPos
+                book.durChapterTitle = saved.durChapterTitle
+                book.durChapterTime = saved.durChapterTime
+            }
+            book.save()
+        }
+    }
+
     suspend fun getBook(name: String, author: String): Book? {
         return withContext(Dispatchers.IO) {
             bookDao.getBook(name, author)
@@ -268,10 +281,19 @@ class BookRepository(
     ) {
         withContext(Dispatchers.IO) {
             appDb.runInTransaction {
+                // 目录重建会整表重插，先把已统计好的章节字数按 url 保留下来，
+                // 否则每次重载目录都会把 EPUB/MOBI 的章节字数清空。
+                val oldWordCounts = bookChapterDao.getChapterWordCounts(oldBookUrl)
+                    .associate { it.url to it.wordCount }
                 if (oldBookUrl != book.bookUrl) {
                     bookChapterDao.delByBook(oldBookUrl)
                 }
                 bookChapterDao.delByBook(book.bookUrl)
+                chapters.forEach { ch ->
+                    if (ch.wordCount.isNullOrEmpty()) {
+                        oldWordCounts[ch.url]?.let { ch.wordCount = it }
+                    }
+                }
                 bookChapterDao.insert(*chapters.toTypedArray())
                 bookDao.update(book)
             }

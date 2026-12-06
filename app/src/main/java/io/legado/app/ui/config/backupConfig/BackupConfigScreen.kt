@@ -72,6 +72,7 @@ import io.legado.app.ui.widget.components.checkBox.CheckboxItem
 import io.legado.app.ui.widget.components.filePicker.FilePickerSheet
 import io.legado.app.ui.widget.components.lazylist.FastScrollLazyColumn
 import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
+import io.legado.app.ui.widget.components.modalBottomSheet.SheetAction
 import io.legado.app.ui.widget.components.progressIndicator.AppLinearProgressIndicator
 import io.legado.app.ui.widget.components.settingItem.ClickableSettingItem
 import io.legado.app.ui.widget.components.settingItem.DropdownListSettingItem
@@ -565,13 +566,11 @@ private fun IgnoreItemsSheet(
         show = show,
         onDismissRequest = onDismissRequest,
         title = title,
-        endAction = {
-            MediumTonalButton(
-                onClick = onConfirm,
-                icon = Icons.Default.Save,
-                contentDescription = stringResource(R.string.save),
-            )
-        },
+        endSheetAction = SheetAction(
+            onClick = onConfirm,
+            icon = Icons.Default.Save,
+            contentDescription = stringResource(R.string.save),
+        ),
     ) {
         Column(
             modifier = Modifier
@@ -775,6 +774,7 @@ private fun BackupConfigDialogs(
                                 R.string.restore_clear_confirm_view_all
                             }
                         ),
+                        textStyle = LegadoTheme.typography.labelLarge,
                         enabled = clearCategories.isNotEmpty(),
                         onClick = { clearCategoriesExpanded = !clearCategoriesExpanded },
                         modifier = Modifier

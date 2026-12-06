@@ -95,7 +95,9 @@ fun ProvideColorSchemeOverride(
     overrideIsDark: Boolean? = null,
     content: @Composable () -> Unit,
 ) {
-    val themeSettings = LocalAppUiConfiguration.current.theme
+    val config = LocalAppUiConfiguration.current
+    val themeSettings = config.theme
+    val isEInkTheme = config.isEInkTheme
     val baseThemeMode = LocalLegadoThemeColors.current
     val surfaceInput = themeSettings.bookInfoInputColor
         .takeIf { it != 0 }
@@ -127,6 +129,7 @@ fun ProvideColorSchemeOverride(
     }
     val miuixController = remember(
         composeEngine,
+        isEInkTheme,
         miuixColorSchemeMode,
         overrideThemeMode.isDark,
         seedColor,
@@ -134,14 +137,23 @@ fun ProvideColorSchemeOverride(
         miuixColorSpec
     ) {
         when (composeEngine) {
-            ComposeEngine.Material, ComposeEngine.Mochi, ComposeEngine.Coui -> null
-            ComposeEngine.Miuix -> ThemeController(
-                colorSchemeMode = miuixColorSchemeMode,
-                keyColor = seedColor,
-                paletteStyle = miuixPaletteStyle,
-                colorSpec = miuixColorSpec,
-                isDark = overrideThemeMode.isDark
-            )
+            ComposeEngine.Oxygen, ComposeEngine.Material, ComposeEngine.Mochi, ComposeEngine.Coui -> null
+            ComposeEngine.Miuix -> if (isEInkTheme) {
+                ThemeController(
+                    colorSchemeMode = if (overrideThemeMode.isDark) ColorSchemeMode.Dark else ColorSchemeMode.Light,
+                    lightColors = miuixEInkLightColors(),
+                    darkColors = miuixEInkDarkColors(),
+                    isDark = overrideThemeMode.isDark,
+                )
+            } else {
+                ThemeController(
+                    colorSchemeMode = miuixColorSchemeMode,
+                    keyColor = seedColor,
+                    paletteStyle = miuixPaletteStyle,
+                    colorSpec = miuixColorSpec,
+                    isDark = overrideThemeMode.isDark
+                )
+            }
         }
     }
 
@@ -173,13 +185,15 @@ fun ProvideColorSchemeOverride(
                     ProvideMochiTheme(colorScheme, resolvedIsDark, content = content)
                 }
             }
-            ComposeEngine.Material, ComposeEngine.Coui -> {
+            ComposeEngine.Oxygen, ComposeEngine.Material, ComposeEngine.Coui -> {
                 MaterialTheme(
                     colorScheme = colorScheme,
                     typography = MaterialTheme.typography,
                     shapes = MaterialTheme.shapes
                 ) {
-                    if (composeEngine == ComposeEngine.Coui && ThemeResolver.isCouiSupported()) {
+                    if (composeEngine == ComposeEngine.Oxygen) {
+                        ProvideOxygenTheme(colorScheme, resolvedIsDark, content = content)
+                    } else if (composeEngine == ComposeEngine.Coui && ThemeResolver.isCouiSupported()) {
                         ProvideCouiTheme(resolvedIsDark, content = content)
                     } else {
                         content()

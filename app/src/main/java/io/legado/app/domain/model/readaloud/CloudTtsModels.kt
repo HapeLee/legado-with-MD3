@@ -20,6 +20,8 @@ enum class CloudTtsProviderType(val storageValue: String) {
     OpenAiSpeech("openai_speech"),
     GeminiTts("gemini_tts"),
     Mimo("mimo"),
+    BreezeTts("breeze_tts"),
+    FishAudio("fish_audio"),
     AzureSpeech("azure_speech"),
     AlibabaCloud("alibaba_cloud"),
     AwsPolly("aws_polly"),
@@ -75,6 +77,29 @@ val CloudTtsProviderType.profile: CloudTtsProviderProfile
             displayName = "Xiaomi MiMo",
             defaultModel = "mimo-v2.5-tts",
             audioFormats = listOf("wav"),
+        )
+        CloudTtsProviderType.BreezeTts -> CloudTtsProviderProfile(
+            displayName = "Breeze TTS",
+            defaultModel = "breeze-tts-2",
+            modelOptions = listOf(
+                "breeze-tts-2",
+                "breeze-tts-2-multilingual",
+            ),
+            audioFormats = listOf("mp3", "wav", "aac", "opus", "flac"),
+            voiceCatalogType = CloudTtsVoiceCatalogType.Remote,
+        )
+        CloudTtsProviderType.FishAudio -> CloudTtsProviderProfile(
+            displayName = "Fish Audio",
+            defaultModel = "s2.1-pro",
+            modelOptions = listOf(
+                "s2.1-pro",
+                "s2-pro",
+                "drama-3",
+                "s3-pro",
+                "s1",
+            ),
+            audioFormats = listOf("mp3", "wav", "opus", "pcm"),
+            voiceCatalogType = CloudTtsVoiceCatalogType.Remote,
         )
         CloudTtsProviderType.AzureSpeech -> CloudTtsProviderProfile(
             displayName = "Microsoft Azure Speech",

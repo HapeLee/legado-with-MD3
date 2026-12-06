@@ -8,11 +8,13 @@ import io.legado.app.domain.model.BackupRestoreStage
 import io.legado.app.domain.model.HomeDashboardSection
 import io.legado.app.domain.model.HomeReadingBook
 import io.legado.app.domain.model.WebDavBackup
+import io.legado.app.domain.model.settings.BookshelfHeaderStyle
 import io.legado.app.domain.usecase.HomeDashboardUseCase
 import io.legado.app.domain.usecase.WebDavBackupUseCase
 import io.legado.app.help.storage.BackupRestoreProgressBus
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableSet
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -56,19 +58,35 @@ class HomeViewModel(
         _backupState,
         _activeDialog,
         _activeSheet,
-    ) { dashboardData, backup, dialog, sheet ->
+        homeDashboardUseCase.observeHeaderStyle(),
+    ) { dashboardData, backup, dialog, sheet, headerStyle ->
         val (dashboard, selectedSourceUrl, visibleSections) = dashboardData
+        val recentBooks = dashboard.recentBooks.take(7)
         HomeUiState(
             totalReadBooks = dashboard.totalReadBooks,
             totalReadTimeMillis = dashboard.totalReadTimeMillis,
             todayReadTimeMillis = dashboard.todayReadTimeMillis,
             dailyGoalMinutes = dashboard.dailyGoalMinutes,
-            recentBook = dashboard.recentBooks.firstOrNull()?.toUi(),
-            recentBooks = dashboard.recentBooks
+            recentBook = recentBooks.firstOrNull()?.toUi(),
+            recentBooks = recentBooks
                 .drop(1)
-                .take(6)
                 .map { it.toUi() }
                 .toImmutableList(),
+            headerStyle = headerStyle,
+            headerBooks = if (headerStyle != BookshelfHeaderStyle.Hidden) {
+                val headerCandidates = if (headerStyle == BookshelfHeaderStyle.Diagonal) {
+                    dashboard.recentBooks
+                } else {
+                    recentBooks
+                }
+                headerCandidates
+                    .filter { !it.isPrivate && !it.bookUrl.isNullOrBlank() }
+                    .distinctBy { it.bookUrl }
+                    .map { it.toUi() }
+                    .toImmutableList()
+            } else {
+                persistentListOf()
+            },
             selectedSourceSetUrl = selectedSourceUrl,
             visibleSections = visibleSections.toImmutableSet(),
             latestBackup = backup.latest?.toUi(),
@@ -113,11 +131,13 @@ class HomeViewModel(
 
     fun onIntent(intent: HomeIntent) {
         when (intent) {
-            HomeIntent.RecentBookClick -> openRecentBook()
             is HomeIntent.RecentHistoryBookClick -> openBook(intent.bookUrl)
             is HomeIntent.SelectSourceSet -> selectSourceSet(intent.sourceUrl)
             HomeIntent.DashboardSettingsClick -> {
                 _activeSheet.value = HomeSheet.DashboardSettings
+            }
+            is HomeIntent.SetHeaderStyle -> viewModelScope.launch {
+                homeDashboardUseCase.updateHeaderStyle(intent.style)
             }
 
             is HomeIntent.SetSectionVisible -> {
@@ -141,11 +161,6 @@ class HomeViewModel(
             HomeIntent.DismissDialog -> _activeDialog.value = null
             HomeIntent.DismissSheet -> _activeSheet.value = null
         }
-    }
-
-    private fun openRecentBook() {
-        val bookUrl = uiState.value.recentBook?.bookUrl ?: return
-        openBook(bookUrl)
     }
 
     private fun openBook(bookUrl: String) {

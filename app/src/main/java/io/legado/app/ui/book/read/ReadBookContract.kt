@@ -341,6 +341,8 @@ data class ReadBookUiState(
     val readAloudStreamAudio: Boolean = false,
     val readAloudTtsFollowSys: Boolean = false,
     val readAloudTtsSpeechRate: Int = 10,
+    /** 当前朗读链路的最终播放倍率上限；系统 TTS 8.5×，HTTP/ExoPlayer 8.0×。 */
+    val readAloudMaxPlaybackSpeed: Float = 8.5f,
     val readAloudTtsTimer: Int = 0,
     /** 分钟定时到点后读完本章再停；只对分钟模式有意义。 */
     val readAloudFinishCurrentChapterAfterTimer: Boolean = false,
@@ -355,6 +357,8 @@ data class ReadBookUiState(
     val multiRoleCast: Boolean = false,
     /** 背景音乐分配开关（正文段首配乐胶囊 + 朗读时的独立配乐轨）。 */
     val bgmAssign: Boolean = false,
+    /** 每章开头是否朗读章节标题；与正文标题是否显示（`titleMode`）无关。 */
+    val readChapterTitle: Boolean = true,
     /** 背景音乐总音量（0f–1f），与曲目自身音量、段内音量相乘。 */
     val bgmVolume: Float = 1f,
     val defaultReadAloudInterface: String = ReadAloudSettingsRepository.DEFAULT_INTERFACE_CLASSIC,
@@ -585,6 +589,8 @@ data class ReadBookInitRequest(
     val chapterChanged: Boolean = false,
     val chapterIndex: Int = -1,
     val chapterPos: Int = -1,
+    val recoveredChapter: io.legado.app.domain.model.RecoveryTarget? = null,
+    val recoveredDigest: String? = null,
 )
 
 /**
@@ -644,8 +650,8 @@ sealed interface ReadBookIntent {
     data class SetShowingSearchResult(val value: Boolean) : ReadBookIntent
     data class NavigateSearchResultByOffset(val offset: Int) : ReadBookIntent
     data class NavigateToSearchResult(val result: SearchResult, val index: Int) : ReadBookIntent
-    data object RestoreLastBookProgress : ReadBookIntent
-    data object KeepCurrentBookProgress : ReadBookIntent
+    data class RestoreLastBookProgress(val fromCapsule: Boolean = false) : ReadBookIntent
+    data class KeepCurrentBookProgress(val fromCapsule: Boolean = false) : ReadBookIntent
 
     // Read aloud
     data object ToggleReadAloud : ReadBookIntent
@@ -680,7 +686,11 @@ sealed interface ReadBookIntent {
     data class AddSourceAsNewBook(val book: Book, val toc: List<BookChapter>) : ReadBookIntent
 
     // Activity result intents
-    data class OpenChapterResult(val index: Int, val chapterPos: Int) : ReadBookIntent
+    data class OpenChapterResult(
+        val index: Int,
+        val chapterPos: Int,
+        val fromInternalLink: Boolean = false,
+    ) : ReadBookIntent
     data class SourceEditResult(val sourceUrl: String) : ReadBookIntent
     data class SourceEditHandled(val sourceUrl: String) : ReadBookIntent
     data object ReplaceRuleResult : ReadBookIntent
@@ -1015,6 +1025,9 @@ sealed interface ReadBookIntent {
 
     /** 背景音乐分配开关：正文段首渲染配乐胶囊，朗读时按场景换 BGM。 */
     data class SetBgmAssign(val value: Boolean) : ReadBookIntent
+
+    /** 朗读章节标题开关：只影响朗读队列，不改正文渲染（正文标题仍由 `titleMode` 决定）。 */
+    data class SetReadChapterTitle(val value: Boolean) : ReadBookIntent
 
     /** 背景音乐总音量（0f–1f）：与曲目音量、段内音量相乘，朗读设置里那根滑杆。 */
     data class SetBgmVolume(val value: Float) : ReadBookIntent
@@ -2047,6 +2060,15 @@ sealed interface ConfigUpdate {
     }
 
     data class BookmarkBadgeSize(val value: Int) : ConfigUpdate {
+        override val actions = emptySet<ConfigUpdateAction>()
+    }
+    data class BookmarkBadgePosition(val value: String) : ConfigUpdate {
+        override val actions = emptySet<ConfigUpdateAction>()
+    }
+    data class BookmarkBadgeOffsetX(val value: Int) : ConfigUpdate {
+        override val actions = emptySet<ConfigUpdateAction>()
+    }
+    data class BookmarkBadgeOffsetY(val value: Int) : ConfigUpdate {
         override val actions = emptySet<ConfigUpdateAction>()
     }
     data class ParagraphCommentHeight(val percent: Int) : ConfigUpdate {

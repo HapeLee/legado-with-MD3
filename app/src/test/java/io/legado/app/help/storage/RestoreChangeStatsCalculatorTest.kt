@@ -112,4 +112,34 @@ class RestoreChangeStatsCalculatorTest {
         assertEquals(1, directLinkStats.updatedCount)
         assertEquals(0, directLinkStats.deletedCount)
     }
+
+    @Test
+    fun `streaming list fingerprints match json diff and handle field reordering without false updates`() {
+        val beforeFp = linkedMapOf<String, String>()
+        val afterFp = linkedMapOf<String, String>()
+        RestoreChangeStatsCalculator.collectListFingerprints(
+            category = "bookSource",
+            snapshotKey = "bookSource",
+            items = listOf(
+                mapOf("bookSourceUrl" to "https://a.test", "name" to "A", "rule" to "x".repeat(4096)),
+                mapOf("bookSourceUrl" to "https://b.test", "name" to "B", "enabled" to true),
+            ),
+            target = beforeFp,
+        )
+        RestoreChangeStatsCalculator.collectListFingerprints(
+            category = "bookSource",
+            snapshotKey = "bookSource",
+            items = listOf(
+                mapOf("enabled" to true, "name" to "B", "bookSourceUrl" to "https://b.test"),
+                mapOf("bookSourceUrl" to "https://a.test", "name" to "A-updated", "rule" to "x".repeat(4096)),
+                mapOf("bookSourceUrl" to "https://c.test", "name" to "C"),
+            ),
+            target = afterFp,
+        )
+
+        val stats = RestoreChangeStatsCalculator.calculateFromFingerprints(beforeFp, afterFp)
+        assertEquals(1, stats.addedCount)
+        assertEquals(1, stats.updatedCount)
+        assertEquals(0, stats.deletedCount)
+    }
 }

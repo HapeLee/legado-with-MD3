@@ -233,12 +233,12 @@ class AiProfileRepository(
                     else -> "Default Preset"
                 },
                 modelProfileId = modelProfileId,
-                promptTemplate = promptTemplate.ifBlank {
-                    when (taskType) {
-                        AiTaskType.TRANSLATE_CHAPTER -> TranslationConstants.DEFAULT_PROMPT
-                        AiTaskType.SUMMARIZE_CHAPTER -> AiPromptTemplate.DEFAULT_CHAPTER_SUMMARY
-                        else -> "You are a helpful AI assistant."
-                    }
+                promptTemplate = when {
+                    taskType == AiTaskType.CHAT -> AiPromptTemplate.resolveChat(promptTemplate)
+                    promptTemplate.isNotBlank() -> promptTemplate
+                    taskType == AiTaskType.TRANSLATE_CHAPTER -> TranslationConstants.DEFAULT_PROMPT
+                    taskType == AiTaskType.SUMMARIZE_CHAPTER -> AiPromptTemplate.DEFAULT_CHAPTER_SUMMARY
+                    else -> "You are a helpful AI assistant."
                 },
                 paramsJson = GSON.toJson(updatedParams),
                 chunkPolicyJson = existingPreset?.chunkPolicyJson,
@@ -357,17 +357,16 @@ class AiProfileRepository(
                 updatedAt = now
             )
         )
-        val existingChatPreset = aiProfileDao.getPreset(DEFAULT_CHAT_PRESET_ID)
-        aiProfileDao.insertPreset(
+        aiProfileDao.upsertPresetKeepingPrompt(
             AiTaskPreset(
                 id = DEFAULT_CHAT_PRESET_ID,
                 taskType = AiTaskType.CHAT,
                 name = "Default Chat",
                 modelProfileId = modelProfileId,
-                promptTemplate = "You are a helpful AI assistant.",
+                promptTemplate = AiPromptTemplate.DEFAULT_CHAT,
                 paramsJson = GSON.toJson(params),
                 isDefault = true,
-                createdAt = existingChatPreset?.createdAt ?: now,
+                createdAt = now,
                 updatedAt = now
             )
         )

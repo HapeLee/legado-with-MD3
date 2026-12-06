@@ -82,6 +82,8 @@ import io.legado.app.feature.reader.core.transition.ReaderPageTurnSpeed
 import io.legado.app.feature.reader.core.transition.ReaderTransitionMode
 import io.legado.app.feature.reader.platform.ReaderPerfTrace
 import io.legado.app.help.IntentHelp
+import io.legado.app.help.config.ReadStyleResolver.ReadStyleMode
+import io.legado.app.help.config.resolveReadStyleMode
 import io.legado.app.model.ReadBook
 import io.legado.app.model.SourceCallBack
 import io.legado.app.model.translation.TranslationChapterStatus
@@ -205,7 +207,7 @@ fun ReadBookRouteScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val appUiConfiguration = LocalAppUiConfiguration.current
     val isDarkTheme = appUiConfiguration.isDarkTheme
-    val isEInkMode = appUiConfiguration.theme.appTheme == "4"
+    val isEInkMode = appUiConfiguration.isEInkTheme
     val eyeProtectionActive = rememberEyeProtectionActive(
         enabled = state.eyeProtection.enabled,
         autoNight = state.eyeProtection.autoNight,
@@ -216,7 +218,7 @@ fun ReadBookRouteScreen(
     )
     val effectsReady = remember(viewModel) { CompletableDeferred<Unit>() }
     val menuBackdrop = rememberLayerBackdrop()
-    val selectionBackdrop = if (LegadoTheme.composeEngine == ComposeEngine.Miuix &&
+    val selectionBackdrop = if (!isEInkMode && LegadoTheme.composeEngine == ComposeEngine.Miuix &&
         appUiConfiguration.theme.useHyperOs4Components &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     ) {
@@ -225,12 +227,12 @@ fun ReadBookRouteScreen(
     } else null
     val selectionMenuState = controller.textMenuState.collectAsStateWithLifecycle()
     val menuHazeState = remember { HazeState() }
-    val useMenuHazeSource = state.menuConfig.readMenuTopBarBlurMode == ReadMenuBlurMode.Haze ||
+    val useMenuHazeSource = !isEInkMode && (state.menuConfig.readMenuTopBarBlurMode == ReadMenuBlurMode.Haze ||
             state.menuConfig.readMenuBottomBarBlurMode == ReadMenuBlurMode.Haze ||
             (
                     !state.menuConfig.readMenuFloatingBottomBar &&
                             state.menuConfig.readMenuBottomBarBlurMode == ReadMenuBlurMode.LiquidGlass
-                    )
+                    ))
     val canHandleBack = isTopRoute
 
     var isDismissed by remember { mutableStateOf(false) }
@@ -584,7 +586,7 @@ fun ReadBookRouteScreen(
         withFrameNanos { }
         loadingFrameTracker.report(ReaderStartupFramePhase.LOADING)
     }
-    LaunchedEffect(isDarkTheme) {
+    LaunchedEffect(isDarkTheme, isEInkMode) {
         controller.onAppThemeChanged(isDarkTheme)
     }
     // 消息进出时重发窗口：消息页由画布按普通页渲染，画布要在 msg 变化当帧拿到它。
@@ -604,15 +606,16 @@ fun ReadBookRouteScreen(
         }
     }
 
-    val backgroundType = when {
-        isEInkMode -> state.styleConfig.bgTypeEInk
-        isDarkTheme -> state.styleConfig.bgTypeNight
-        else -> state.styleConfig.bgType
+    val readStyleMode = resolveReadStyleMode(isEInkMode = isEInkMode, isNightTheme = isDarkTheme)
+    val backgroundType = when (readStyleMode) {
+        ReadStyleMode.Day -> state.styleConfig.bgType
+        ReadStyleMode.Night -> state.styleConfig.bgTypeNight
+        ReadStyleMode.EInk -> state.styleConfig.bgTypeEInk
     }
-    val backgroundValue = when {
-        isEInkMode -> state.styleConfig.bgStrEInk
-        isDarkTheme -> state.styleConfig.bgStrNight
-        else -> state.styleConfig.bgStr
+    val backgroundValue = when (readStyleMode) {
+        ReadStyleMode.Day -> state.styleConfig.bgStr
+        ReadStyleMode.Night -> state.styleConfig.bgStrNight
+        ReadStyleMode.EInk -> state.styleConfig.bgStrEInk
     }
     val usesImageBackground = backgroundType != 0
     // Only image backgrounds need a neutral placeholder independent of asynchronous color extraction.
@@ -620,7 +623,7 @@ fun ReadBookRouteScreen(
         LegadoTheme.colorScheme.surface
     } else {
         runCatching { Color(android.graphics.Color.parseColor(backgroundValue)) }
-            .getOrDefault(if (isDarkTheme && !isEInkMode) Color.Black else Color.White)
+            .getOrDefault(if (readStyleMode == ReadStyleMode.Night) Color.Black else Color.White)
     }
     val readerSurfaceColor = if (usesImageBackground) {
         readerBackground.meanColorArgb.takeIf { it != 0 }?.let(::Color) ?: readerPlaceholderColor

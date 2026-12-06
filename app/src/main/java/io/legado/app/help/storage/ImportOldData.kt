@@ -14,6 +14,7 @@ import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.rule.*
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.ReplaceAnalyzer
+import io.legado.app.help.book.ContentProcessor
 import io.legado.app.utils.*
 import splitties.init.appCtx
 import java.io.File
@@ -142,6 +143,8 @@ object ImportOldData {
             }
         if (importedRules.isNotEmpty()) {
             appDb.replaceRuleDao.insert(*importedRules.toTypedArray())
+            // 旧数据导入绕过 ReplaceRuleRepository，需显式失效净化规则缓存。
+            ContentProcessor.upReplaceRules()
         }
         return importedRules.size
     }

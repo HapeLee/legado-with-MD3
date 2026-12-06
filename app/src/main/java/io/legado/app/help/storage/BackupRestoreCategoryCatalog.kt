@@ -22,6 +22,7 @@ internal object BackupRestoreCategoryCatalog {
         "bookshelf" to listOf("bookshelf.json"),
         "bookmark" to listOf("bookmark.json", "bookMarking.json"),
         "bookGroup" to listOf("bookGroup.json"),
+        "bookSeries" to listOf("bookSeries.json"),
         "bookSource" to listOf("bookSource.json"),
         "rssSource" to listOf("rssSources.json"),
         "rssStar" to listOf("rssStar.json"),

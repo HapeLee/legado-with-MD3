@@ -1,4 +1,5 @@
 [versions]
+oxygenx = "0.0.2-local.10"
 mlkitText = "16.0.1"
 onnxruntime = "1.28.0"
 
@@ -18,14 +19,15 @@ composeBom = "2026.09.00"
 constraintlayoutCompose = "1.1.2"
 coreSplashscreen = "1.2.0"
 datastorePreferences = "1.2.1"
-kotlin = "2.4.20"
+# 与 vendored Miuix 源码（includeBuild）保持同一 KGP 版本，避免复合构建混用编译器。
+kotlin = "2.4.21"
 kotlinxSerialization = "1.11.0"
 kotlinxCoroutinesAndroid = "1.11.0"
 kotlinxSerializationJson = "1.11.0"
 kotlinxCollectionsImmutable = "0.5.2"
 ksp = "2.3.12"
 # Android composite builds must use the same AGP as the pinned Miuix source.
-agp = "9.5.1"
+agp = "9.5.3"
 aboutlibraries = "15.3.0"
 appcompat = "1.8.0"
 colorpicker = "1.1.0"
@@ -99,9 +101,9 @@ reorderable = "3.1.0"
 haze = "2.0.1"
 timber = "5.0.1"
 telephoto = "0.19.0"
-miuix = "0.9.4-a8735094b01a-SNAPSHOT"
-mochi = "0.2.1-legado.a4e08482fc02"
-coui = "0.1.0-legado.be50be9ecb36"
+miuix = "0.9.5-rc02-1254dcf9c641-SNAPSHOT"
+mochi = "0.3.1-legado.ee1d9c33fdee"
+coui = "0.1.0-legado.cd2481b0f3cf"
 backdrop = "2.0.1"
 capsule = "2.1.3"
 lyricViewx = "1.3.2"
@@ -110,6 +112,10 @@ benchmarkMacroJunit4 = "1.4.1"
 baselineprofile = "1.5.0"
 profileinstaller = "1.4.1"
 [libraries]
+oxygenx-bom = { module = "io.oxygenx:oxygenx-bom", version.ref = "oxygenx" }
+oxygenx-ui = { module = "io.oxygenx:oxygenx-ui" }
+oxygenx-icons-material = { module = "io.oxygenx:oxygenx-icons-material" }
+oxygenx-material3 = { module = "io.oxygenx:oxygenx-material3" }
 aboutlibraries-core = { module = "com.mikepenz:aboutlibraries-core", version.ref = "aboutlibraries" }
 onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime" }
 
@@ -272,7 +278,7 @@ timber = { group = "com.jakewharton.timber", name = "timber", version.ref = "tim
 miuix-core = { module = "top.yukonga.miuix.kmp:miuix-core", version.ref = "miuix" }
 miuix-blur = { module = "top.yukonga.miuix.kmp:miuix-blur", version.ref = "miuix" }
 miuix-glass = { module = "top.yukonga.miuix.kmp:miuix-glass", version.ref = "miuix" }
-miuix-icons = { module = "top.yukonga.miuix.kmp:miuix-icons", version.ref = "miuix" }
+miuix-icons-symbol = { module = "top.yukonga.miuix.kmp:miuix-icons-symbol", version.ref = "miuix" }
 miuix-preference = { module = "top.yukonga.miuix.kmp:miuix-preference", version.ref = "miuix" }
 miuix-ui = { module = "top.yukonga.miuix.kmp:miuix-ui", version.ref = "miuix" }
 
