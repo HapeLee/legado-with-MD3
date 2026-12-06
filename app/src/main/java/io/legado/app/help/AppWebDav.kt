@@ -309,6 +309,7 @@ object AppWebDav {
 
     suspend fun lastBackUp(): Result<WebDavFile?> {
         return webDavRunCatching {
+            ensureConfigured()
             authorization?.let {
                 var lastBackupFile: WebDavFile? = null
                 WebDav(rootWebDavUrl, it).listFiles().reversed().forEach { webDavFile ->
@@ -557,6 +558,7 @@ object AppWebDav {
     suspend fun getBookProgress(name: String, author: String): BookProgress? {
         val url = getProgressUrl(name, author)
         return webDavRunCatching {
+            ensureConfigured()
             val auth = authorization ?: return@webDavRunCatching null
             WebDav(url, auth).download().let { byteArray ->
                 val json = String(byteArray)
