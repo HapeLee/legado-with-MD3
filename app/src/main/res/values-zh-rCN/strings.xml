@@ -38,7 +38,10 @@
     <string name="restore_failure_file_access">无法访问备份文件</string>
 
     <!-- 失败与 WebDAV 原因 -->
+    <string name="restore_failure_decryption">解密失败，请检查备份密码</string>
     <string name="restore_failure_invalid_backup">无法识别此备份文件</string>
+    <string name="restore_failure_invalid_category_data">该类别备份数据无法解析</string>
+    <string name="restore_result_partial_failure_hint">点击「恢复详情」查看失败类别与原因</string>
     <string name="restore_warning_missing_resource">部分引用资源缺失，其余内容已恢复。</string>
     <string name="restore_failure_missing_payload">备份内容不完整</string>
     <string name="restore_failure_resource">资源未能恢复</string>
@@ -73,6 +76,7 @@
     <string name="restore_preview_clear_all">全不选类别</string>
     <string name="restore_preview_contents_title">选择恢复内容</string>
     <string name="restore_preview_legacy">旧版备份，文件中没有清单</string>
+    <string name="restore_preview_ignored_category_short">已在恢复忽略中</string>
     <string name="restore_preview_missing_category_short">备份中没有</string>
     <string name="restore_preview_mode">恢复方式：%1$s</string>
     <string name="restore_preview_select_all">全选类别</string>
@@ -113,7 +117,6 @@
     <string name="backup_manifest_resource_title">资源文件</string>
     <string name="restore_resource_title">独立资源</string>
     <string name="backup_manifest_show_empty">显示无内容类别</string>
-    <string name="backup_manifest_status_configured">已设置</string>
     <string name="backup_manifest_status_empty">无内容</string>
     <string name="backup_category_status_backed_up">已备份</string>
 
@@ -1782,6 +1785,7 @@
     <string name="open_book_info_by_click_title">点击书名打开详情</string>
     <string name="export_wait">等待导出</string>
     <string name="sync_book_progress_success">进度同步成功</string>
+    <string name="sync_book_progress_empty">未获取到云端阅读进度</string>
     <string name="default_home_page">默认主页</string>
     <string name="show_bookshelf_fast_scroller">显示快速滚动条</string>
     <string name="export_all_use_book_source">导出所有书的书源</string>
@@ -2436,8 +2440,6 @@
     <string name="home_no_webdav_backup">暂无 WebDAV 备份</string>
     <string name="home_loading_webdav_backup">正在获取备份信息…</string>
     <string name="home_webdav_backup_load_error">无法获取备份信息</string>
-    <string name="home_webdav_backup_confirmation">立即将当前数据备份到 WebDAV？</string>
-    <string name="home_webdav_restore_confirmation">恢复 WebDAV 备份 %1$s？当前数据可能被覆盖。</string>
     <string name="homepage_no_source_sets_selected">未选择任何书源集</string>
     <string name="homepage_add_module_definition">请在书源中添加首页模块定义</string>
     <string name="homepage_collapse">收起</string>

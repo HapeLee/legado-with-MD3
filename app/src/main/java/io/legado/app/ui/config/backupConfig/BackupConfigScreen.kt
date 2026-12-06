@@ -34,7 +34,6 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,6 +78,7 @@ import io.legado.app.ui.widget.components.settingItem.DropdownListSettingItem
 import io.legado.app.ui.widget.components.settingItem.InputSettingItem
 import io.legado.app.ui.widget.components.settingItem.SwitchSettingItem
 import io.legado.app.ui.widget.components.tabRow.CardTabRow
+import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.ui.widget.components.topbar.GlassMediumFlexibleTopAppBar
 import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
 import io.legado.app.ui.widget.components.topbar.GlassTopAppBarScrollBehavior
@@ -474,7 +474,7 @@ private fun BackupConfigSheets(
         title = stringResource(R.string.select_restore_file),
     ) {
         if (state.backupNames.isEmpty()) {
-            Text(
+            AppText(
                 text = stringResource(R.string.webdav_no_backup_file),
                 color = LegadoTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
@@ -695,16 +695,20 @@ private fun BackupConfigDialogs(
     )
 
     val clearRestore = dialog as? BackupConfigDialog.ConfirmClearRestore
-    var clearCategoriesExpanded by remember(clearRestore?.selectedCategories) {
-        mutableStateOf(false)
-    }
     val clearCategories = clearRestore?.selectedCategories
         .orEmpty()
         .filterNot { it in associatedResourceCategoryIds }
         .sorted()
+    var clearCategoriesExpanded by rememberSaveable(clearCategories) {
+        mutableStateOf(false)
+    }
     AppAlertDialog(
         show = clearRestore != null,
-        contentMaxHeight = adaptiveBackupDialogHeight(fraction = 0.45f),
+        contentMaxHeight = adaptiveBackupDialogHeight(
+            fraction = 0.45f,
+            chromeReserve = 160.dp,
+            minHeight = 180.dp,
+        ),
         fixedContentHeight = true,
         actionTopPadding = 8.dp,
         onDismissRequest = { onIntent(BackupConfigIntent.DismissDialog) },
@@ -717,14 +721,14 @@ private fun BackupConfigDialogs(
                     .fillMaxWidth()
                     .fillMaxHeight()
             ) {
-                Text(
+                AppText(
                     text = stringResource(R.string.restore_clear_confirm_message),
                     color = LegadoTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 4.dp),
                 )
-                Text(
+                AppText(
                     text = stringResource(R.string.restore_clear_confirm_count, clearCategories.size),
-                    color = LegadoTheme.colorScheme.error,
+                    color = stableRestoreErrorColor(),
                     modifier = Modifier.padding(bottom = 4.dp),
                 )
                 // 列表按内容高度收缩，展开/收起按钮紧跟收起提示或类别列表。
@@ -742,7 +746,7 @@ private fun BackupConfigDialogs(
                     ) {
                         if (clearCategoriesExpanded) {
                             items(clearCategories, key = { it }) { category ->
-                                Text(
+                                AppText(
                                     text = "• ${restoreCategoryTitle(category)}",
                                     color = LegadoTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 14.sp,
@@ -753,7 +757,7 @@ private fun BackupConfigDialogs(
                             }
                         } else {
                             item(key = "collapsed-clear-scope") {
-                                Text(
+                                AppText(
                                     text = stringResource(R.string.restore_clear_confirm_collapsed_hint),
                                     color = LegadoTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier
@@ -789,7 +793,8 @@ private fun BackupConfigDialogs(
     val loading = dialog as? BackupConfigDialog.Loading
     AppAlertDialog(
         show = loading != null,
-        onDismissRequest = { onIntent(BackupConfigIntent.DismissDialog) },
+        dismissible = false,
+        onDismissRequest = {},
         title = loading?.progress?.stage?.localizedTitle()
             ?: loading?.let { stringResource(it.titleRes) }.orEmpty(),
         text = loading?.progress?.let { progress ->

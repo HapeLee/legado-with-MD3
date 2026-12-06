@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -61,9 +60,9 @@ internal fun userVisibleCountSummary(items: List<Pair<String, Int>>): String =
         .joinToString(", ") { (label, count) -> "$label $count" }
 
 internal fun backupCategoryStatusTitle(status: BackupCategoryStatus): Int = when (status) {
-    BackupCategoryStatus.WRITTEN -> R.string.backup_category_status_backed_up
+    BackupCategoryStatus.WRITTEN,
+    BackupCategoryStatus.CONFIGURED -> R.string.backup_category_status_backed_up
     BackupCategoryStatus.EMPTY -> R.string.backup_manifest_status_empty
-    BackupCategoryStatus.CONFIGURED -> R.string.backup_manifest_status_configured
 }
 
 @Composable
@@ -175,6 +174,8 @@ internal fun stableRestoreErrorColor(): Color =
 internal fun restoreFailureReasonTitle(reason: RestoreFailureReason?): String = stringResource(
     when (reason) {
         RestoreFailureReason.INVALID_BACKUP -> R.string.restore_failure_invalid_backup
+        RestoreFailureReason.INVALID_CATEGORY_DATA -> R.string.restore_failure_invalid_category_data
+        RestoreFailureReason.DECRYPTION -> R.string.restore_failure_decryption
         RestoreFailureReason.MISSING_PAYLOAD -> R.string.restore_failure_missing_payload
         RestoreFailureReason.FILE_ACCESS -> R.string.restore_failure_file_access
         RestoreFailureReason.STORAGE -> R.string.restore_failure_storage
@@ -211,9 +212,9 @@ internal fun restoreCategoryStatusColor(status: RestoreCategoryStatus): Color = 
 
 @Composable
 internal fun backupCategoryStatusColor(status: BackupCategoryStatus): Color = when (status) {
-    BackupCategoryStatus.WRITTEN -> LegadoTheme.colorScheme.primary
+    BackupCategoryStatus.WRITTEN,
+    BackupCategoryStatus.CONFIGURED -> LegadoTheme.colorScheme.primary
     BackupCategoryStatus.EMPTY -> LegadoTheme.colorScheme.onSurface
-    BackupCategoryStatus.CONFIGURED -> LegadoTheme.colorScheme.onSurfaceVariant
 }
 
 @Composable
@@ -251,6 +252,9 @@ internal fun restoreResultSummary(result: RestoreOperationResult): RestoreResult
             isPreconditionFailed -> R.string.restore_result_precondition_failed
             isPartial -> R.string.restore_result_partial
             hasFailure -> R.string.restore_result_failed_summary
+            restoredCount > 0 -> R.string.restore_success
+            unchangedCount > 0 -> R.string.restore_result_status_unchanged
+            skippedCount > 0 -> R.string.restore_result_status_ignored
             else -> R.string.restore_success
         },
     )
@@ -386,13 +390,13 @@ internal fun BackupResultDialog(
         content = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 BackupTargetStatus(result = result)
-                Text(
+                AppText(
                     text = resultText,
                     color = statusColor,
                     fontSize = 18.sp,
                 )
                 if (result.webDavFailureKind != null && !result.webDavUploadSucceeded) {
-                    Text(
+                    AppText(
                         text = stringResource(R.string.backup_webdav_precondition_failed),
                         color = stableRestoreErrorColor(),
                         fontSize = 14.sp,
@@ -417,13 +421,13 @@ internal fun BackupTargetStatus(
 ) {
     if (!result.localBackupAttempted && !result.webDavUploadAttempted) return
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
+        AppText(
             text = stringResource(R.string.backup_result_targets_title),
             color = LegadoTheme.colorScheme.primary,
             fontSize = 18.sp,
         )
         if (result.localBackupAttempted) {
-            Text(
+            AppText(
                 text = stringResource(
                     if (result.localBackupCreated) R.string.backup_local_result_success
                     else R.string.backup_local_result_failed,
@@ -450,7 +454,7 @@ internal fun BackupTargetStatus(
                     R.string.backup_webdav_result_failed
                 },
             )
-            Text(
+            AppText(
                 text = webDavText,
                 color = if (result.webDavUploadSucceeded) LegadoTheme.colorScheme.onSurfaceVariant
                 else stableRestoreErrorColor(),
@@ -477,7 +481,7 @@ internal fun RestoreResultDialog(
         content = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 state.restoreSource?.let {
-                    Text(
+                    AppText(
                         text = stringResource(
                             R.string.restore_result_source,
                             restoreSourceText(it.isWebDav, it.detail),
@@ -486,15 +490,29 @@ internal fun RestoreResultDialog(
                         fontSize = 18.sp,
                     )
                 }
-                Text(
+                AppText(
                     text = summary.text,
                     color = if (summary.hasFailure) restoreErrorColor
                     else LegadoTheme.colorScheme.onSurfaceVariant,
                     fontSize = 18.sp,
                 )
                 if (summary.hasFailure) {
-                    Text(
-                        text = restoreFailureReasonTitle(result.failureReason),
+                    val failedCategories = result.categories.filter {
+                        it.status == RestoreCategoryStatus.FAILED
+                    }
+                    val detailText = when {
+                        result.categories.isEmpty() ->
+                            restoreFailureReasonTitle(result.failureReason)
+                        failedCategories.size == 1 -> {
+                            val failed = failedCategories.first()
+                            "${restoreCategoryTitle(failed.categoryId)}：${restoreFailureReasonTitle(failed.failureReason)}"
+                        }
+                        failedCategories.size > 1 ->
+                            stringResource(R.string.restore_result_partial_failure_hint)
+                        else -> restoreFailureReasonTitle(result.failureReason)
+                    }
+                    AppText(
+                        text = detailText,
                         color = restoreErrorColor,
                         fontSize = 18.sp,
                     )
@@ -511,6 +529,11 @@ internal fun RestoreResultDialog(
 }
 
 @Composable
-internal fun adaptiveBackupDialogHeight(fraction: Float): Dp {
-    return LocalConfiguration.current.screenHeightDp.dp * fraction
+internal fun adaptiveBackupDialogHeight(
+    fraction: Float,
+    chromeReserve: Dp = 0.dp,
+    minHeight: Dp = 160.dp,
+): Dp {
+    return (LocalConfiguration.current.screenHeightDp.dp * fraction - chromeReserve)
+        .coerceAtLeast(minHeight)
 }

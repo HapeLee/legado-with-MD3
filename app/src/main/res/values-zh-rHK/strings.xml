@@ -38,7 +38,10 @@
     <string name="restore_failure_file_access">無法存取備份檔案</string>
 
     <!-- 失败与 WebDAV 原因 -->
+    <string name="restore_failure_decryption">解密失敗，請檢查備份密碼</string>
     <string name="restore_failure_invalid_backup">無法識別此備份檔案</string>
+    <string name="restore_failure_invalid_category_data">該類別備份資料無法解析</string>
+    <string name="restore_result_partial_failure_hint">點擊「復原詳情」查看失敗類別與原因</string>
     <string name="restore_warning_missing_resource">部分引用資源缺失，其餘內容已復原。</string>
     <string name="restore_failure_missing_payload">備份內容不完整</string>
     <string name="restore_failure_resource">資源未能復原</string>
@@ -73,6 +76,7 @@
     <string name="restore_preview_clear_all">全不選類別</string>
     <string name="restore_preview_contents_title">選擇還原內容</string>
     <string name="restore_preview_legacy">舊版備份，檔案中沒有清單</string>
+    <string name="restore_preview_ignored_category_short">已在恢復忽略中</string>
     <string name="restore_preview_missing_category_short">備份中沒有</string>
     <string name="restore_preview_mode">還原方式：%1$s</string>
     <string name="restore_preview_select_all">全選類別</string>
@@ -113,7 +117,6 @@
     <string name="backup_manifest_resource_title">資源檔案</string>
     <string name="restore_resource_title">獨立資源</string>
     <string name="backup_manifest_show_empty">顯示沒有內容的類別</string>
-    <string name="backup_manifest_status_configured">已設定</string>
     <string name="backup_manifest_status_empty">無內容</string>
     <string name="backup_category_status_backed_up">已備份</string>
 
@@ -397,6 +400,7 @@
     <string name="clear_cache_success">成功清理緩存</string>
     <string name="action_save">保存</string>
     <string name="save_tts_timer">保存定時</string>
+    <string name="save">儲存</string>
     <string name="edit_source">編輯源</string>
     <string name="edit_book_source">編輯書源</string>
     <string name="disable_book_source">禁用書源</string>
@@ -1434,7 +1438,7 @@
     <string name="toggle_search_scope">切换</string>
     <string name="sure_clear_search_history">是否确认清除所有搜索历史记录</string>
     <string name="no_anim_scroll_page">禁用滚动点击动画</string>
-    <string name="webdav_device_name">设备名称</string>
+    <string name="webdav_device_name">裝置名稱</string>
     <string name="web_service_wake_lock">WebService唤醒锁</string>
     <string name="web_service_wake_lock_summary">开启web服务的时候启用唤醒锁,有些手机开启唤醒锁会被杀后台</string>
     <string name="read_aloud_wake_lock">朗读服务唤醒锁</string>
@@ -1466,7 +1470,7 @@
     <string name="source_tab_list">列表</string>
     <string name="source_tab_web_view">網頁</string>
     <string name="layout_type">布局</string>
-    <string name="dict_rule">字典规则</string>
+    <string name="dict_rule">字典規則</string>
     <string name="config_dict_rule">配置字典规则</string>
     <string name="create">新建</string>
     <string name="url_rule">url规则(urlRule)</string>
@@ -1474,7 +1478,7 @@
     <string name="config_txt_toc_rule">配置 TXT 目录规则</string>
     <string name="import_dict_rule">导入字典规则</string>
     <string name="keep_group">保留分组</string>
-    <string name="server_config">服务器配置</string>
+    <string name="server_config">伺服器設定</string>
     <string name="config_ignore">設定忽略</string>
     <string name="database_ignore">資料庫忽略</string>
     <string name="database_ignore_summary">選擇忽略的資料庫表</string>
@@ -1505,8 +1509,8 @@
     <string name="select_update_source">选中更新源</string>
     <string name="set_local_password">设置本地密码</string>
     <string name="set_local_password_summary">本地密码用来对备份的敏感信息加密和解密,如需在不同设备之间同步,本地密码需一致.</string>
-    <string name="only_latest_backup_t">仅保留最新备份</string>
-    <string name="only_latest_backup_s">本地备份仅保留最新备份文件</string>
+    <string name="only_latest_backup_t">僅保留最新備份</string>
+    <string name="only_latest_backup_s">本機備份僅保留最新備份檔案</string>
     <string name="webdav_application_authorization_error">webDav应用验证失败</string>
     <string name="load_word_count">加載字數</string>
     <string name="replace_exclude_scope">排除范围，选填书名或者书源 URL</string>
@@ -1536,6 +1540,7 @@
     <string name="open_book_info_by_click_title">点击书名打开详情</string>
     <string name="export_wait">等待导出</string>
     <string name="sync_book_progress_success">進度同步成功</string>
+    <string name="sync_book_progress_empty">未取得雲端閱讀進度</string>
     <string name="default_home_page">默认主页</string>
     <string name="show_bookshelf_fast_scroller">显示快速滚动条</string>
     <string name="export_all_use_book_source">导出所有书的书源</string>
@@ -1626,27 +1631,27 @@
     <string name="refresh_explore">刷新发现</string>
     <string name="padding_display_cutouts">填充刘海区域</string>
     <string name="sure_cache_book">是否确认开始缓存？</string>
-    <string name="auto_check_new_backup_t">自动检查新备份</string>
-    <string name="auto_check_new_backup_s">打开软件时检查是否有新备份，有新备份时提示是否更新</string>
-    <string name="welcome_book_folder_tip">设置本地书籍保存目录，后续也可在设置中修改。</string>
-    <string name="welcome_book_folder_not_selected">未选择文件夹</string>
-    <string name="onboarding_title_welcome">欢迎</string>
-    <string name="onboarding_title_backup">备份与恢复</string>
-    <string name="onboarding_title_book_folder">书籍文件夹</string>
-    <string name="onboarding_title_theme">主题样式</string>
-    <string name="onboarding_summary_welcome">请先阅读应用的服务条款与用户协议。</string>
-    <string name="onboarding_summary_backup">此处可设置云同步与恢复应用备份。</string>
-    <string name="onboarding_summary_book_folder">请选择保存本地书籍的文件夹。</string>
-    <string name="onboarding_summary_theme">在这里设置您喜爱的样式。</string>
-    <string name="onboarding_next_agree">阅读并同意</string>
+    <string name="auto_check_new_backup_t">自動檢查新備份</string>
+    <string name="auto_check_new_backup_s">開啟應用程式時檢查是否有新備份，有新備份時提示是否更新</string>
+    <string name="welcome_book_folder_tip">設定本機書籍儲存目錄，後續也可在設定中修改。</string>
+    <string name="welcome_book_folder_not_selected">未選擇資料夾</string>
+    <string name="onboarding_title_welcome">歡迎</string>
+    <string name="onboarding_title_backup">備份與還原</string>
+    <string name="onboarding_title_book_folder">書籍資料夾</string>
+    <string name="onboarding_title_theme">主題樣式</string>
+    <string name="onboarding_summary_welcome">請先閱讀應用程式的服務條款與使用者協議。</string>
+    <string name="onboarding_summary_backup">此處可設定雲端同步與還原應用備份。</string>
+    <string name="onboarding_summary_book_folder">請選擇儲存本機書籍的資料夾。</string>
+    <string name="onboarding_summary_theme">在這裡設定您喜愛的樣式。</string>
+    <string name="onboarding_next_agree">閱讀並同意</string>
     <string name="onboarding_next_step">下一步</string>
     <string name="onboarding_next_done">完成</string>
-    <string name="onboarding_restoring">恢复中…</string>
-    <string name="onboarding_jianguoyun_limit">由于坚果云限制列出文件数量，部分备份可能未显示，请及时清理旧备份</string>
-    <string name="onboarding_restore_error_dialog">WebDavError\n%1$s\n将从本地备份恢复。</string>
-    <string name="onboarding_webdav_restore_error">WebDav恢复出错\n%1$s</string>
+    <string name="onboarding_restoring">還原中…</string>
+    <string name="onboarding_jianguoyun_limit">由於堅果雲限制列出檔案數量，部分備份可能未顯示，請及時清理舊備份</string>
+    <string name="onboarding_restore_error_dialog">WebDavError\n%1$s\n將從本機備份還原。</string>
+    <string name="onboarding_webdav_restore_error">WebDav 還原出錯\n%1$s</string>
     <string name="onboarding_webdav_test_error">WebDavError\n%1$s</string>
-    <string name="onboarding_local_restore_error">本地恢复出错\n%1$s</string>
+    <string name="onboarding_local_restore_error">本機還原出錯\n%1$s</string>
     <string name="top_bar_opacity">頂欄不透明度</string>
     <string name="top_bar_opacity_summary">%d</string>
     <string name="bottom_bar_opacity">底欄不透明度</string>
@@ -1772,8 +1777,6 @@
     <string name="home_no_webdav_backup">暫無 WebDAV 備份</string>
     <string name="home_loading_webdav_backup">正在獲取備份資訊…</string>
     <string name="home_webdav_backup_load_error">無法獲取備份資訊</string>
-    <string name="home_webdav_backup_confirmation">立即將目前資料備份到 WebDAV？</string>
-    <string name="home_webdav_restore_confirmation">恢復 WebDAV 備份 %1$s？目前資料可能被覆蓋。</string>
     <string name="homepage_no_source_sets_selected">未選擇任何書源集</string>
     <string name="homepage_add_module_definition">請在書源中添加首頁模塊定義</string>
     <string name="homepage_collapse">收起</string>
@@ -3099,6 +3102,9 @@
     <string name="cloud_tts_no_available_engine">請先安裝系統 TTS、新增雲端 TTS 引擎或匯入 HTTP TTS</string>
     <string name="cloud_tts_voice_engine_unavailable">此音色使用的引擎目前不可用</string>
     <string name="cloud_tts_cannot_change_engine">編輯預設時不能更換引擎，請新增音色預設</string>
+    <string name="cloud_tts_restore_excluded_voices">還原已排除的音色（%1$d）</string>
+    <string name="cloud_tts_no_excluded_voices">沒有已排除的音色</string>
+    <string name="cloud_tts_restored_voices">已還原 %1$d 個音色</string>
     <string name="cloud_tts_engine_default_voice">引擎預設音色</string>
     <string name="cloud_tts_voice_count">已取得 %1$d 個音色</string>
     <string name="cloud_tts_cannot_change_native_voice">編輯預設時不能更換原生音色，請新增音色預設</string>
@@ -3298,5 +3304,7 @@
     <string name="hyper_os4_components">HyperOS 4 風格元件</string>
     <string name="hyper_os4_components_summary">在 Miuix 主題下使用玻璃頂欄、標籤頁與下拉選單。需要 Android 13 與系統模糊支援。</string>
     <string name="paragraph_comment_height_percent">%1$d%%</string>
+    <string name="voice_effect_restore">還原內建預設</string>
+    <string name="voice_effect_restored">已還原內建預設</string>
 
 </resources>

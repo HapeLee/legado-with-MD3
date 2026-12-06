@@ -19,6 +19,8 @@ enum class RestoreWarningReason {
 
 enum class RestoreFailureReason {
     INVALID_BACKUP,
+    INVALID_CATEGORY_DATA,
+    DECRYPTION,
     MISSING_PAYLOAD,
     FILE_ACCESS,
     STORAGE,

@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.sp
 import io.legado.app.R
 import io.legado.app.domain.model.RestoreMode
 import io.legado.app.domain.model.RestorePreview
+import io.legado.app.ui.main.SubPageBackSuppression
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.LocalBottomOverlayPadding
 import io.legado.app.ui.theme.adaptiveContentPadding
@@ -50,6 +51,7 @@ internal fun RestorePreviewScreen(
     state: RestorePreviewState,
     onIntent: (BackupConfigIntent) -> Unit,
 ) {
+    SubPageBackSuppression()
     BackHandler { onIntent(BackupConfigIntent.CloseRestorePreview) }
     val preview = state.preview
     val displayCategories = (preview.categories.keys +
@@ -121,12 +123,12 @@ internal fun RestorePreviewScreen(
                                     onIntent(BackupConfigIntent.ConfirmRestorePreview)
                                 }
                             },
-                            modifier = Modifier.weight(1f).height(48.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         )
                         SecondaryButton(
                             text = stringResource(R.string.restore_change_mode),
                             onClick = { showRestoreModeSheet = true },
-                            modifier = Modifier.weight(1f).height(48.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         )
                     }
                 }
@@ -184,8 +186,8 @@ internal fun RestorePreviewScreen(
                     if (state.mode == RestoreMode.BY_CATEGORY) {
                         AppText(
                             text = stringResource(R.string.restore_mode_batch_title),
-                            color = LegadoTheme.colorScheme.onSurface,
-                            style = LegadoTheme.typography.titleMedium,
+                            color = LegadoTheme.colorScheme.primary,
+                            style = LegadoTheme.typography.bodyLarge,
                             modifier = Modifier.padding(top = 4.dp),
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -242,7 +244,7 @@ internal fun RestorePreviewScreen(
                     AppText(
                         text = description,
                         color = LegadoTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 15.sp,
+                        fontSize = 14.sp,
                     )
                     val example = when {
                         state.mode == RestoreMode.CLEAR_THEN_RESTORE ->
@@ -257,7 +259,7 @@ internal fun RestorePreviewScreen(
                         AppText(
                             text = it,
                             color = LegadoTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 15.sp,
+                            fontSize = 14.sp,
                         )
                     }
                 }
@@ -285,7 +287,9 @@ internal fun RestorePreviewScreen(
                     items = categories,
                     key = { "preview-category:$it" },
                 ) { category ->
-                    val available = category in preview.categories
+                    val isMissing = category in preview.missingCategories || category !in preview.categories
+                    val isIgnored = category in preview.ignoredCategories
+                    val available = !isMissing && !isIgnored
                     val count = preview.categories[category] ?: 0
                     val categoryMode = state.categoryModes[category] ?: RestoreMode.KEEP_APPLICATION
                     Column(
@@ -294,10 +298,11 @@ internal fun RestorePreviewScreen(
                     ) {
                         CheckboxItem(
                             title = restoreCategoryTitle(category),
-                            checked = category in state.selectedCategories,
+                            checked = available && category in state.selectedCategories,
                             enabled = available,
                             description = when {
-                                !available -> stringResource(R.string.restore_preview_missing_category_short)
+                                isMissing -> stringResource(R.string.restore_preview_missing_category_short)
+                                isIgnored -> stringResource(R.string.restore_preview_ignored_category_short)
                                 else -> stringResource(
                                     R.string.restore_category_counts,
                                     preview.applicationCounts[category] ?: 0,

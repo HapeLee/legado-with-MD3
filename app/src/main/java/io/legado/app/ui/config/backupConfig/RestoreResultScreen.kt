@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,12 +23,14 @@ import io.legado.app.R
 
 import io.legado.app.domain.model.RestoreCategoryStatus
 import io.legado.app.domain.model.RestoreOperationResult
+import io.legado.app.ui.main.SubPageBackSuppression
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.LocalBottomOverlayPadding
 import io.legado.app.ui.theme.adaptiveContentPadding
 import io.legado.app.ui.widget.components.AppScaffold
 import io.legado.app.ui.widget.components.CollapsibleHeader
 import io.legado.app.ui.widget.components.button.series.MediumTonalButton
+import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.ui.widget.components.topbar.GlassMediumFlexibleTopAppBar
 import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
 import io.legado.app.ui.widget.components.topbar.TopBarNavigationButton
@@ -39,6 +40,7 @@ internal fun RestoreResultScreen(
     source: RestoreSource?,
     onBackClick: () -> Unit,
 ) {
+    SubPageBackSuppression()
     BackHandler(onBack = onBackClick)
     // Miuix 主题下 error 色可能接近普通文本，失败结果必须保持稳定的红色。
     val restoreErrorColor = stableRestoreErrorColor()
@@ -80,7 +82,7 @@ internal fun RestoreResultScreen(
             item {
                 BackupRestoreSummaryCard(modifier = Modifier.padding(horizontal = 16.dp)) {
                     source?.let {
-                        Text(
+                        AppText(
                             text = stringResource(
                                 R.string.restore_result_source,
                                 restoreSourceText(it.isWebDav, it.detail),
@@ -90,14 +92,14 @@ internal fun RestoreResultScreen(
                         )
                     }
                     val summary = restoreResultSummary(result)
-                    Text(
+                    AppText(
                         text = summary.text,
                         color = if (summary.hasFailure) restoreErrorColor
                         else LegadoTheme.colorScheme.onSurfaceVariant,
                         fontSize = 18.sp,
                     )
                     if (summary.hasFailure && result.failureReason != null && result.categories.isEmpty()) {
-                        Text(
+                        AppText(
                             text = restoreFailureReasonTitle(result.failureReason),
                             color = restoreErrorColor,
                             fontSize = 18.sp,

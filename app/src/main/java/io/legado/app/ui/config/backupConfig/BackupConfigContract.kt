@@ -49,7 +49,7 @@ data class RestorePreviewState(
     val preview: RestorePreview,
     val selectedCategories: ImmutableSet<String> = persistentSetOf(),
     val categoryModes: ImmutableMap<String, RestoreMode> = persistentMapOf(),
-    val batchRestoreMode: RestoreMode = RestoreMode.KEEP_APPLICATION,
+    val batchRestoreMode: RestoreMode? = RestoreMode.KEEP_APPLICATION,
 )
 
 @Stable

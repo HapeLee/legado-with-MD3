@@ -76,7 +76,12 @@ fun AppAlertDialog(
     contentMaxHeight: Dp? = null,
     fixedContentHeight: Boolean = false,
     actionTopPadding: Dp = 24.dp,
+    /** 为 false 时禁止点遮罩或按返回键关闭（用于进行中的备份/恢复等不可中断进度弹窗）。 */
+    dismissible: Boolean = true,
 ) {
+    val safeOnDismissRequest: () -> Unit = {
+        if (dismissible) onDismissRequest()
+    }
     when (composeEngine) {
         ComposeEngine.Miuix -> {
             val themeSettings = LocalAppUiConfiguration.current.theme
@@ -172,7 +177,7 @@ fun AppAlertDialog(
             }
             if (useGlassContainer) {
                 GlassDialog(
-                    onDismissRequest = onDismissRequest,
+                    onDismissRequest = safeOnDismissRequest,
                     show = show,
                     backdrop = backdrop,
                     modifier = modifier,
@@ -186,7 +191,7 @@ fun AppAlertDialog(
                     modifier = modifier,
                     title = title,
                     summary = text,
-                    onDismissRequest = onDismissRequest,
+                    onDismissRequest = safeOnDismissRequest,
                     content = dialogBody,
                 )
             }
@@ -197,17 +202,17 @@ fun AppAlertDialog(
             CompositionLocalProvider(LocalMochiBackdrop provides backdrop) {
                 MochiDialog(
                     visible = show,
-                    onDismissRequest = onDismissRequest,
+                    onDismissRequest = safeOnDismissRequest,
                     title = title.orEmpty(),
                     modifier = modifier,
-                    dismissOnOutsideTap = true,
+                    dismissOnOutsideTap = dismissible,
                     // Native actions auto-dismiss. Forms keep ownership of their asynchronous
                     // confirmation and validation, so render the app buttons in the content slot.
                     actions = persistentListOf(),
                 ) {
                     ProvideAppDensity {
                         Column(
-                            modifier = mochiOverlayContentModifier(onDismissRequest, title)
+                            modifier = mochiOverlayContentModifier(safeOnDismissRequest, title)
                         ) {
                             if (text != null) SelectionContainer {
                                 Text(text, Modifier.padding(bottom = if (content != null) 16.dp else 0.dp))
@@ -255,7 +260,11 @@ fun AppAlertDialog(
         ComposeEngine.Material -> {
             if (show) {
                 AlertDialog(
-                    onDismissRequest = onDismissRequest,
+                    onDismissRequest = safeOnDismissRequest,
+                    properties = DialogProperties(
+                        dismissOnBackPress = dismissible,
+                        dismissOnClickOutside = dismissible,
+                    ),
                     modifier = modifier,
                     containerColor = LegadoTheme.colorScheme.surfaceContainer,
                     iconContentColor = LegadoTheme.colorScheme.primary,
@@ -326,7 +335,7 @@ fun AppAlertDialog(
             val dark = CouiTheme.isDark
             CouiDialog(
                 modifier = modifier,
-                onDismissRequest = onDismissRequest,
+                onDismissRequest = safeOnDismissRequest,
                 title = title,
                 message = text,
                 dark = dark,
@@ -344,6 +353,8 @@ fun AppAlertDialog(
                 material = if (useMaterial) CouiDialogDefaults.material(dark) else null,
                 backdrop = windowBackdrop.takeIf { useMaterial },
                 properties = DialogProperties(
+                    dismissOnBackPress = dismissible,
+                    dismissOnClickOutside = dismissible,
                     usePlatformDefaultWidth = false,
                     windowTitle = title.orEmpty(),
                 ),

@@ -1,18 +1,12 @@
 package io.legado.app.ui.config.backupConfig
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import io.legado.app.R
 import io.legado.app.ui.widget.components.modalBottomSheet.OptionCard
 import io.legado.app.ui.widget.components.modalBottomSheet.OptionSheet
@@ -63,27 +57,19 @@ fun RestoreOptionSheet(
     OptionSheet(
         show = show,
         onDismissRequest = onDismissRequest,
-        modifier = Modifier.heightIn(min = 220.dp, max = 320.dp),
         title = stringResource(R.string.restore_choose_source),
     ) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            maxItemsInEachRow = 2,
-        ) {
-            OptionCard(
-                Icons.Default.PhoneAndroid,
-                stringResource(R.string.backup_source_local),
-                description = stringResource(R.string.restore_source_local_desc),
-                onClick = onRestoreFromLocal,
-            )
-            OptionCard(
-                Icons.Default.Cloud,
-                stringResource(R.string.restore_source_webdav),
-                description = stringResource(R.string.restore_source_webdav_desc),
-                onClick = onRestoreFromNetwork,
-            )
-        }
+        OptionCard(
+            Icons.Default.PhoneAndroid,
+            stringResource(R.string.backup_source_local),
+            description = stringResource(R.string.restore_source_local_desc),
+            onClick = onRestoreFromLocal,
+        )
+        OptionCard(
+            Icons.Default.Cloud,
+            stringResource(R.string.restore_source_webdav),
+            description = stringResource(R.string.restore_source_webdav_desc),
+            onClick = onRestoreFromNetwork,
+        )
     }
 }

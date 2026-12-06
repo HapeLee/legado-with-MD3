@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,12 +23,14 @@ import io.legado.app.R
 import io.legado.app.domain.model.BackupCategoryStatus
 
 import io.legado.app.domain.model.BackupOperationResult
+import io.legado.app.ui.main.SubPageBackSuppression
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.LocalBottomOverlayPadding
 import io.legado.app.ui.theme.adaptiveContentPadding
 import io.legado.app.ui.widget.components.AppScaffold
 import io.legado.app.ui.widget.components.CollapsibleHeader
 import io.legado.app.ui.widget.components.button.series.MediumTonalButton
+import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.ui.widget.components.topbar.GlassMediumFlexibleTopAppBar
 import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
 import io.legado.app.ui.widget.components.topbar.TopBarNavigationButton
@@ -39,6 +40,7 @@ internal fun BackupManifestScreen(
     result: BackupOperationResult,
     onBackClick: () -> Unit,
 ) {
+    SubPageBackSuppression()
     BackHandler(onBack = onBackClick)
     val categoryGroups = listOf(
         R.string.backup_manifest_data_title to result.categories.filterNot {
@@ -85,16 +87,18 @@ internal fun BackupManifestScreen(
             item {
                 BackupRestoreSummaryCard(modifier = Modifier.padding(horizontal = 16.dp)) {
                     BackupTargetStatus(result = result)
-                    Text(
+                    val hasPartialFailure = result.webDavFailureKind != null || result.localBackupError != null
+                    AppText(
                         text = when {
                             !result.success -> stringResource(R.string.backup_result_failed)
                             result.webDavFailureKind != null -> stringResource(
                                 R.string.backup_result_webdav_failed,
                                 result.categories.size,
                             )
+                            result.localBackupError != null -> stringResource(R.string.backup_result_partial)
                             else -> stringResource(R.string.backup_result_summary, result.categories.size)
                         },
-                        color = if (!result.success || result.webDavFailureKind != null) {
+                        color = if (!result.success || hasPartialFailure) {
                             stableRestoreErrorColor()
                         } else {
                             LegadoTheme.colorScheme.onSurfaceVariant
@@ -137,7 +141,7 @@ internal fun BackupManifestScreen(
                 }
             }
             item {
-                Text(
+                AppText(
                     text = stringResource(R.string.backup_manifest_non_empty_categories_title),
                     color = LegadoTheme.colorScheme.primary,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
