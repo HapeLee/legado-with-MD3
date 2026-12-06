@@ -61,7 +61,6 @@ data class BackupIgnoreItem(
 
 sealed interface BackupConfigSheet {
     data object ChooseBackupPath : BackupConfigSheet
-    data object ChooseBackupAndRun : BackupConfigSheet
     data object BackupOptions : BackupConfigSheet
     data object RestoreOptions : BackupConfigSheet
     data object RestoreFiles : BackupConfigSheet
@@ -111,12 +110,9 @@ sealed interface BackupConfigIntent {
     data class ToggleBackupIgnoreItem(val key: String, val value: Boolean) : BackupConfigIntent
     data object SaveBackupIgnoreItems : BackupConfigIntent
     data class ToggleDbIgnoreItem(val key: String, val value: Boolean) : BackupConfigIntent
-    data object SaveDbIgnoreItems : BackupConfigIntent
     data class ToggleBackupDbIgnoreItem(val key: String, val value: Boolean) : BackupConfigIntent
-    data object SaveBackupDbIgnoreItems : BackupConfigIntent
     data object DismissDialog : BackupConfigIntent
     data object SelectBackupDirectory : BackupConfigIntent
-    data object SelectBackupAndRunDirectory : BackupConfigIntent
     data class BackupDirectorySelected(val path: String, val runBackup: Boolean) : BackupConfigIntent
     data object BackupDirectorySelectionCancelled : BackupConfigIntent
     data object RestoreFileSelectionCancelled : BackupConfigIntent

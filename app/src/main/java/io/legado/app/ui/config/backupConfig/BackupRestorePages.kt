@@ -152,16 +152,18 @@ internal fun BackupManifestCategoryRow(
                 fontSize = 18.sp,
             )
         }
-        AppText(
-            text = if (item.categoryId == "settings") {
-                stringResource(R.string.backup_app_settings_detail, item.itemCount)
-            } else {
-                stringResource(R.string.backup_manifest_category_count, item.itemCount)
-            },
-            modifier = Modifier.padding(start = 16.dp),
-            fontSize = 14.sp,
-            color = LegadoTheme.colorScheme.onSurfaceVariant,
-        )
+        if (item.status != BackupCategoryStatus.EMPTY && item.itemCount > 0) {
+            AppText(
+                text = if (item.categoryId == "settings") {
+                    stringResource(R.string.backup_app_settings_detail, item.itemCount)
+                } else {
+                    stringResource(R.string.backup_manifest_category_count, item.itemCount)
+                },
+                modifier = Modifier.padding(start = 16.dp),
+                fontSize = 14.sp,
+                color = LegadoTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -327,8 +329,8 @@ internal fun restoreCategoryTitle(categoryId: String): String = when (categoryId
     "httpTTS" -> stringResource(R.string.http_tts)
     "keyboardAssists" -> stringResource(R.string.keyboard_assists)
     "dictRule" -> stringResource(R.string.dict_rule)
-    "homepageModules" -> stringResource(R.string.homepage_modules)
-    "homepageCustomSets" -> stringResource(R.string.homepage_custom_sets)
+    "homepageModules" -> stringResource(R.string.backup_homepage_modules)
+    "homepageCustomSets" -> stringResource(R.string.backup_homepage_custom_sets)
     "highlightRule" -> stringResource(R.string.highlight_rule_config)
     "highlightTagRule" -> stringResource(R.string.highlight_tag_config)
     "tagGroupRule" -> stringResource(R.string.tag_group_rules)

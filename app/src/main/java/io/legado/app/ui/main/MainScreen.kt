@@ -359,13 +359,14 @@ fun MainScreen(
         else
             WideNavigationRailValue.Collapsed
     )
+    var homeFullScreenOverlayVisible by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(mainAdaptiveInsets.only(WindowInsetsSides.Horizontal))
     ) {
-        if (useRail && mainUiState.showBottomView) {
+        if (useRail && mainUiState.showBottomView && !homeFullScreenOverlayVisible) {
             if (LegadoTheme.composeEngine == ComposeEngine.Miuix) {
                 val miuixNavState = rememberNavigationRailState(
                     initialValue = if (mainUiState.navExtended) {
@@ -545,7 +546,7 @@ fun MainScreen(
 
         AppScaffold(
             modifier = Modifier.weight(1f),
-            bottomBar = if (!useRail && mainUiState.showBottomView && !useFloatingBottomBar) {
+            bottomBar = if (!useRail && mainUiState.showBottomView && !useFloatingBottomBar && !homeFullScreenOverlayVisible) {
                 {
                     if (isMochi) AppMochiNavigationBar(
                         mochiTabs, pagerState.targetPage, onMochiTabSelect,
@@ -633,7 +634,7 @@ fun MainScreen(
                                     if (this != null) Modifier.skipToLookaheadSize() else Modifier
                                 }
                             ),
-                        userScrollEnabled = true,
+                        userScrollEnabled = !homeFullScreenOverlayVisible,
                         beyondViewportPageCount = 4
                     ) { page ->
                         val destination = destinations.getOrNull(page) ?: return@HorizontalPager
@@ -643,7 +644,7 @@ fun MainScreen(
                         CompositionLocalProvider(
                             LocalLifecycleOwner provides pageLifecycleOwner,
                             LocalBottomOverlayPadding provides
-                                if (useFloatingBottomBar) floatingFooterHeight + 12.dp else 0.dp,
+                                if (useFloatingBottomBar && !homeFullScreenOverlayVisible) floatingFooterHeight + 12.dp else 0.dp,
                         ) {
                             when (destination) {
                             MainDestination.Home -> HomeRouteScreen(
@@ -664,6 +665,7 @@ fun MainScreen(
                                 onOpenBackupSettings = onNavigateToBackupSettings,
                                 onNavigateToReadRecord = onNavigateToReadRecord,
                                 onNavigateToReadRecordOverview = onNavigateToReadRecordOverview,
+                                onFullScreenOverlayVisibleChange = { homeFullScreenOverlayVisible = it },
                                 sharedTransitionScope = sharedTransitionScope,
                                 animatedVisibilityScope = animatedVisibilityScope,
                             )
@@ -757,7 +759,7 @@ fun MainScreen(
                     }
                 }
 
-                if (useFloatingBottomBar) {
+                if (useFloatingBottomBar && !homeFullScreenOverlayVisible) {
                     var readAloudCapsuleShown by remember { mutableStateOf(false) }
                     var playbackControlsExpanded by rememberSaveable { mutableStateOf(false) }
                     val expansion by animateFloatAsState(

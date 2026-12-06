@@ -109,13 +109,10 @@
     <string name="backup_manifest_data_title">数据内容</string>
     <string name="backup_manifest_expand_all">展开全部分组</string>
     <string name="backup_manifest_hide_empty">隐藏无内容类别</string>
-    <string name="backup_manifest_no_issues">没有需要处理的项目</string>
     <string name="backup_manifest_non_empty_categories_title">已备份内容</string>
-    <string name="backup_manifest_only_issues">只看需要处理的项目</string>
     <string name="backup_manifest_resource_title">资源文件</string>
     <string name="restore_resource_title">独立资源</string>
     <string name="backup_manifest_show_empty">显示无内容类别</string>
-    <string name="backup_manifest_show_normal">查看全部项目</string>
     <string name="backup_manifest_status_configured">已设置</string>
     <string name="backup_manifest_status_empty">无内容</string>
     <string name="backup_category_status_backed_up">已备份</string>
@@ -145,7 +142,9 @@
     <string name="backup_theme_settings">主题与外观设置</string>
     <string name="backup_cover_settings">封面生成与显示设置</string>
     <string name="backup_main_navigation_settings">主界面导航与底栏设置</string>
-    <string name="backup_homepage_settings">首页组件与布局设置</string>
+    <string name="backup_homepage_modules">首页书源模块</string>
+    <string name="backup_homepage_custom_sets">首页自定义合集</string>
+    <string name="backup_homepage_settings">首页仪表盘与显示设置</string>
     <string name="backup_bookshelf_settings">书架布局与显示设置</string>
     <string name="backup_manga_settings">漫画阅读与显示设置</string>
     <string name="restore_result_after_count">恢复后 %1$d 项</string>
@@ -204,6 +203,14 @@
     <string name="webdav_restore_reason_password_missing">WebDAV 密码未配置。</string>
     <string name="webdav_restore_reason_server">WebDAV 服务器不支持当前操作或暂时无法处理请求，请检查服务商配置。</string>
     <string name="webdav_restore_reason_unknown">无法读取 WebDAV 备份列表</string>
+    <string name="webdav_test_invalid_address">WebDAV 地址为空或格式不正确</string>
+    <string name="webdav_test_account_empty">WebDAV 账号为空</string>
+    <string name="webdav_test_password_empty">WebDAV 密码为空</string>
+    <string name="webdav_test_authentication_failed">WebDAV 账号或密码验证失败</string>
+    <string name="webdav_test_network_failed">无法连接 WebDAV 服务，请检查网络和地址</string>
+    <string name="webdav_test_remote_failed">WebDAV 服务拒绝了请求，或不支持所需操作</string>
+    <string name="webdav_test_unknown_failure">WebDAV 配置测试失败，请检查地址和账号设置</string>
+    <string name="webdav_no_backup_file">WebDAV 中没有找到备份文件</string>
     <string name="backup_result">备份结果</string>
     <string name="backup_webdav_precondition_failed">WebDAV 备份未完成，请检查地址、账号、密码和网络。</string>
     <string name="restore_background_resources">阅读背景图</string>
@@ -4195,13 +4202,5 @@
     <string name="a11y_reorder_position">第 %1$d 项，共 %2$d 项</string>
     <string name="hyper_os4_components">HyperOS 4 风格组件</string>
     <string name="hyper_os4_components_summary">在 Miuix 主题下使用玻璃顶栏、标签页与下拉菜单。需要 Android 13 与系统模糊支持。</string>
-    <string name="webdav_test_invalid_address">WebDAV 地址为空或格式不正确</string>
-    <string name="webdav_test_account_empty">WebDAV 账号为空</string>
-    <string name="webdav_test_password_empty">WebDAV 密码为空</string>
-    <string name="webdav_test_authentication_failed">WebDAV 账号或密码验证失败</string>
-    <string name="webdav_test_network_failed">无法连接 WebDAV 服务，请检查网络和地址</string>
-    <string name="webdav_test_remote_failed">WebDAV 服务拒绝了请求，或不支持所需操作</string>
-    <string name="webdav_test_unknown_failure">WebDAV 配置测试失败，请检查地址和账号设置</string>
-    <string name="webdav_no_backup_file">WebDAV 中没有找到备份文件</string>
 
 </resources>

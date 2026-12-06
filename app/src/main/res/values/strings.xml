@@ -110,13 +110,10 @@
     <string name="backup_manifest_data_title">Data</string>
     <string name="backup_manifest_expand_all">Expand all sections</string>
     <string name="backup_manifest_hide_empty">Hide categories without content</string>
-    <string name="backup_manifest_no_issues">No items need attention</string>
     <string name="backup_manifest_non_empty_categories_title">Backed-up content</string>
-    <string name="backup_manifest_only_issues">Show only items needing attention</string>
     <string name="backup_manifest_resource_title">Resource files</string>
     <string name="restore_resource_title">Independent resources</string>
     <string name="backup_manifest_show_empty">Show categories without content</string>
-    <string name="backup_manifest_show_normal">Show all items</string>
     <string name="backup_manifest_status_configured">Configured</string>
     <string name="backup_manifest_status_empty">No content</string>
     <string name="backup_category_status_backed_up">Backed up</string>
@@ -146,7 +143,9 @@
     <string name="backup_theme_settings">Theme and appearance settings</string>
     <string name="backup_cover_settings">Cover generation and display settings</string>
     <string name="backup_main_navigation_settings">Main navigation and bottom bar settings</string>
-    <string name="backup_homepage_settings">Home components and layout settings</string>
+    <string name="backup_homepage_modules">Homepage source modules</string>
+    <string name="backup_homepage_custom_sets">Homepage custom collections</string>
+    <string name="backup_homepage_settings">Home dashboard and display settings</string>
     <string name="backup_bookshelf_settings">Bookshelf layout and display settings</string>
     <string name="backup_manga_settings">Manga reading and display settings</string>
     <string name="restore_result_after_count">After restore %1$d items</string>
@@ -205,6 +204,14 @@
     <string name="webdav_restore_reason_password_missing">The WebDAV password is not configured.</string>
     <string name="webdav_restore_reason_server">The WebDAV server does not support this operation or is temporarily unavailable.</string>
     <string name="webdav_restore_reason_unknown">The WebDAV backup list could not be loaded</string>
+    <string name="webdav_test_invalid_address">WebDAV address is empty or invalid</string>
+    <string name="webdav_test_account_empty">WebDAV account is empty</string>
+    <string name="webdav_test_password_empty">WebDAV password is empty</string>
+    <string name="webdav_test_authentication_failed">WebDAV account or password verification failed</string>
+    <string name="webdav_test_network_failed">Unable to connect to the WebDAV service. Check the network and address</string>
+    <string name="webdav_test_remote_failed">The WebDAV service rejected the request or does not support the required operation</string>
+    <string name="webdav_test_unknown_failure">WebDAV configuration test failed. Check the address and account settings</string>
+    <string name="webdav_no_backup_file">No backup file was found on WebDAV</string>
     <string name="backup_result">Backup result</string>
     <string name="backup_webdav_precondition_failed">WebDAV backup did not complete. Check the URL, account, password, and network.</string>
     <string name="restore_background_resources">Reading backgrounds</string>
@@ -4199,13 +4206,5 @@
     <string name="a11y_reorder_position">Position %1$d of %2$d</string>
     <string name="hyper_os4_components">HyperOS 4 components</string>
     <string name="hyper_os4_components_summary">Use the glass top app bar, tabs and dropdowns in the Miuix theme. Requires Android 13 and system blur.</string>
-    <string name="webdav_test_invalid_address">WebDAV address is empty or invalid</string>
-    <string name="webdav_test_account_empty">WebDAV account is empty</string>
-    <string name="webdav_test_password_empty">WebDAV password is empty</string>
-    <string name="webdav_test_authentication_failed">WebDAV account or password verification failed</string>
-    <string name="webdav_test_network_failed">Unable to connect to the WebDAV service. Check the network and address</string>
-    <string name="webdav_test_remote_failed">The WebDAV service rejected the request or does not support the required operation</string>
-    <string name="webdav_test_unknown_failure">WebDAV configuration test failed. Check the address and account settings</string>
-    <string name="webdav_no_backup_file">No backup file was found on WebDAV</string>
 
 </resources>

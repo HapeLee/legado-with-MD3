@@ -81,6 +81,7 @@ import io.legado.app.ui.widget.components.settingItem.SwitchSettingItem
 import io.legado.app.ui.widget.components.tabRow.CardTabRow
 import io.legado.app.ui.widget.components.topbar.GlassMediumFlexibleTopAppBar
 import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
+import io.legado.app.ui.widget.components.topbar.GlassTopAppBarScrollBehavior
 import io.legado.app.ui.widget.components.topbar.TopBarNavigationButton
 import io.legado.app.utils.isContentScheme
 import io.legado.app.utils.takePersistablePermissionSafely
@@ -88,6 +89,7 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.flow.collectLatest
 import org.koin.androidx.compose.koinViewModel
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BackupConfigRouteScreen(
     onBackClick: () -> Unit,
@@ -95,6 +97,8 @@ fun BackupConfigRouteScreen(
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val backupRestoreListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    // 与列表滚动位置同级提升，避免进入清单/预览/结果页返回后顶栏重置为展开大标题与已滚动列表重叠。
+    val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
 
     BackupRestoreWorkflowHost(
         viewModel = viewModel,
@@ -110,6 +114,7 @@ fun BackupConfigRouteScreen(
         BackupConfigScreen(
             state = state,
             listState = backupRestoreListState,
+            scrollBehavior = scrollBehavior,
             onIntent = onIntent,
             onBackClick = onBackClick,
             snackbarHostState = snackbarHostState,
@@ -247,12 +252,12 @@ private data class BackupConfigSnackbarVisuals(
 fun BackupConfigScreen(
     state: BackupConfigUiState,
     listState: LazyListState,
+    scrollBehavior: GlassTopAppBarScrollBehavior,
     onIntent: (BackupConfigIntent) -> Unit,
     onBackClick: () -> Unit,
     snackbarHostState: SnackbarHostState,
 ) {
     val settings = state.settings
-    val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
     AppScaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         snackbarHost = {
@@ -445,11 +450,6 @@ private fun BackupConfigSheets(
         show = state.activeSheet == BackupConfigSheet.ChooseBackupPath,
         onDismissRequest = { onIntent(BackupConfigIntent.DismissSheet) },
         onSelectSysDir = { onIntent(BackupConfigIntent.SelectBackupDirectory) },
-    )
-    FilePickerSheet(
-        show = state.activeSheet == BackupConfigSheet.ChooseBackupAndRun,
-        onDismissRequest = { onIntent(BackupConfigIntent.DismissSheet) },
-        onSelectSysDir = { onIntent(BackupConfigIntent.SelectBackupAndRunDirectory) },
     )
     BackupOptionSheet(
         show = state.activeSheet == BackupConfigSheet.BackupOptions,
@@ -698,7 +698,10 @@ private fun BackupConfigDialogs(
     var clearCategoriesExpanded by remember(clearRestore?.selectedCategories) {
         mutableStateOf(false)
     }
-    val clearCategories = clearRestore?.selectedCategories.orEmpty().toList().sorted()
+    val clearCategories = clearRestore?.selectedCategories
+        .orEmpty()
+        .filterNot { it in associatedResourceCategoryIds }
+        .sorted()
     AppAlertDialog(
         show = clearRestore != null,
         contentMaxHeight = adaptiveBackupDialogHeight(fraction = 0.45f),

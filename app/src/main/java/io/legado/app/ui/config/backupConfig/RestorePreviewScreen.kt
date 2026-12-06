@@ -1,7 +1,5 @@
 package io.legado.app.ui.config.backupConfig
 
-import androidx.compose.ui.text.font.FontWeight
-
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,6 +15,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.automirrored.filled.CallMerge
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,17 +54,8 @@ internal fun RestorePreviewScreen(
     val preview = state.preview
     val displayCategories = (preview.categories.keys +
         if (state.mode == RestoreMode.CLEAR_THEN_RESTORE) emptySet() else preview.missingCategories
-    ).distinct()
-    val recoverableCategories = preview.categories
-        .filterValues { it > 0 }
-        .keys
-        .filterNot {
-            it in preview.emptyCategories ||
-                it in preview.missingCategories ||
-                it in preview.ignoredCategories
-        }
-        .toSet()
-    val batchTargetCategories = state.selectedCategories.ifEmpty { recoverableCategories }
+    ).distinct().filterNot { it in associatedResourceCategoryIds }
+    val visibleSelectedCount = state.selectedCategories.count { it !in associatedResourceCategoryIds }
     val selectedBatchMode = state.batchRestoreMode
     val categoryGroups = listOf(
         R.string.backup_manifest_data_title to displayCategories.filterNot {
@@ -94,43 +85,51 @@ internal fun RestorePreviewScreen(
             )
         },
         bottomBar = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .let {
-                        if (bottomOverlayPadding > 0.dp) {
-                            it.padding(bottom = bottomOverlayPadding)
-                        } else {
-                            it.navigationBarsPadding()
-                        }
-                    }
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = LegadoTheme.colorScheme.surface,
             ) {
-                PrimaryButton(
-                    text = stringResource(
-                        when (state.mode) {
-                            RestoreMode.BY_CATEGORY -> R.string.restore_selected_contents
-                            RestoreMode.CLEAR_THEN_RESTORE -> R.string.restore_clear_restore
-                            RestoreMode.KEEP_APPLICATION,
-                            RestoreMode.USE_BACKUP -> R.string.restore_start_merge
-                        },
-                    ),
-                    enabled = state.selectedCategories.isNotEmpty(),
-                    onClick = {
-                        if (state.mode == RestoreMode.CLEAR_THEN_RESTORE) {
-                            onIntent(BackupConfigIntent.RequestClearRestore)
-                        } else {
-                            onIntent(BackupConfigIntent.ConfirmRestorePreview)
-                        }
-                    },
-                    modifier = Modifier.weight(1f).height(48.dp),
-                )
-                SecondaryButton(
-                    text = stringResource(R.string.restore_change_mode),
-                    onClick = { showRestoreModeSheet = true },
-                    modifier = Modifier.weight(1f).height(48.dp),
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = LegadoTheme.colorScheme.outlineVariant)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .let {
+                                if (bottomOverlayPadding > 0.dp) {
+                                    it.padding(bottom = bottomOverlayPadding)
+                                } else {
+                                    it.navigationBarsPadding()
+                                }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PrimaryButton(
+                            text = stringResource(
+                                when (state.mode) {
+                                    RestoreMode.BY_CATEGORY -> R.string.restore_selected_contents
+                                    RestoreMode.CLEAR_THEN_RESTORE -> R.string.restore_clear_restore
+                                    RestoreMode.KEEP_APPLICATION,
+                                    RestoreMode.USE_BACKUP -> R.string.restore_start_merge
+                                },
+                            ),
+                            enabled = visibleSelectedCount > 0,
+                            onClick = {
+                                if (state.mode == RestoreMode.CLEAR_THEN_RESTORE) {
+                                    onIntent(BackupConfigIntent.RequestClearRestore)
+                                } else {
+                                    onIntent(BackupConfigIntent.ConfirmRestorePreview)
+                                }
+                            },
+                            modifier = Modifier.weight(1f).height(48.dp),
+                        )
+                        SecondaryButton(
+                            text = stringResource(R.string.restore_change_mode),
+                            onClick = { showRestoreModeSheet = true },
+                            modifier = Modifier.weight(1f).height(48.dp),
+                        )
+                    }
+                }
             }
         },
     ) { paddingValues ->
@@ -158,7 +157,7 @@ internal fun RestorePreviewScreen(
                         detail = state.networkName,
                     ),
                     preview = preview,
-                    selectedCount = state.selectedCategories.size,
+                    selectedCount = visibleSelectedCount,
                     displayCount = displayCategories.size,
                     mode = state.mode,
                 )
@@ -228,7 +227,7 @@ internal fun RestorePreviewScreen(
                     AppText(
                         text = stringResource(R.string.restore_mode_title),
                         color = LegadoTheme.colorScheme.primary,
-                        style = LegadoTheme.typography.titleSmall,
+                        style = LegadoTheme.typography.bodyLarge,
                         fontSize = 18.sp,
                     )
                     val description = when {
@@ -268,7 +267,7 @@ internal fun RestorePreviewScreen(
                     text = stringResource(R.string.restore_preview_contents_title),
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     color = LegadoTheme.colorScheme.primary,
-                    style = LegadoTheme.typography.titleSmall,
+                    style = LegadoTheme.typography.bodyLarge,
                     fontSize = 18.sp,
                 )
             }
@@ -278,7 +277,7 @@ internal fun RestorePreviewScreen(
                         text = stringResource(titleRes),
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         color = LegadoTheme.colorScheme.primary,
-                        style = LegadoTheme.typography.titleSmall,
+                        style = LegadoTheme.typography.bodyLarge,
                         fontSize = 18.sp,
                     )
                 }
@@ -360,6 +359,9 @@ private fun RestoreModeSheet(
     onDismissRequest: () -> Unit,
     onModeSelected: (RestoreMode) -> Unit,
 ) {
+    fun optionLabel(label: String, selected: Boolean): String =
+        if (selected) "✓ $label" else label
+
     OptionSheet(
         show = show,
         onDismissRequest = onDismissRequest,
@@ -367,19 +369,28 @@ private fun RestoreModeSheet(
     ) {
         OptionCard(
             icon = Icons.AutoMirrored.Filled.CallMerge,
-            text = stringResource(R.string.restore_strategy_merge),
+            text = optionLabel(
+                stringResource(R.string.restore_strategy_merge),
+                selectedMode == RestoreMode.USE_BACKUP || selectedMode == RestoreMode.KEEP_APPLICATION,
+            ),
             description = stringResource(R.string.restore_merge_desc),
             onClick = { onModeSelected(RestoreMode.USE_BACKUP) },
         )
         OptionCard(
             icon = Icons.Default.Tune,
-            text = stringResource(R.string.restore_custom_content),
+            text = optionLabel(
+                stringResource(R.string.restore_custom_content),
+                selectedMode == RestoreMode.BY_CATEGORY,
+            ),
             description = stringResource(R.string.restore_custom_desc),
             onClick = { onModeSelected(RestoreMode.BY_CATEGORY) },
         )
         OptionCard(
             icon = Icons.Default.DeleteSweep,
-            text = stringResource(R.string.restore_clear_restore),
+            text = optionLabel(
+                stringResource(R.string.restore_clear_restore),
+                selectedMode == RestoreMode.CLEAR_THEN_RESTORE,
+            ),
             description = stringResource(R.string.restore_mode_clear_then_restore_desc),
             onClick = { onModeSelected(RestoreMode.CLEAR_THEN_RESTORE) },
         )
@@ -394,6 +405,7 @@ private fun RestorePreviewSummaryCard(
     displayCount: Int,
     mode: RestoreMode,
 ) {
+    val visibleCategories = preview.categories.filterKeys { it !in associatedResourceCategoryIds }
     BackupRestoreSummaryCard {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -407,8 +419,8 @@ private fun RestorePreviewSummaryCard(
             AppText(
                 text = stringResource(
                     R.string.restore_preview_summary,
-                    preview.categories.size,
-                    preview.categories.values.sum(),
+                    visibleCategories.size,
+                    visibleCategories.values.sum(),
                 ),
                 color = LegadoTheme.colorScheme.onSurfaceVariant,
                 fontSize = 18.sp,

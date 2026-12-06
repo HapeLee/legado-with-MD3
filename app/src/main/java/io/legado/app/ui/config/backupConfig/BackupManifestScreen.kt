@@ -54,18 +54,13 @@ internal fun BackupManifestScreen(
     var expandedGroups by rememberSaveable(result) {
         mutableStateOf(emptySet<Int>())
     }
-    var onlyIssues by rememberSaveable(result) { mutableStateOf(false) }
     var showEmpty by rememberSaveable(result) { mutableStateOf(false) }
+    val hasEmptyCategories = result.categories.any { it.status == BackupCategoryStatus.EMPTY }
     val visibleCategoryGroups = categoryGroups.map { (title, categories) ->
         title to categories.filter { item ->
-            (!onlyIssues || item.status == BackupCategoryStatus.EMPTY) &&
-                (showEmpty || item.status != BackupCategoryStatus.EMPTY)
+            showEmpty || item.status != BackupCategoryStatus.EMPTY
         }
     }.filter { it.second.isNotEmpty() }
-    val hasIssues = result.categories.any { it.status == BackupCategoryStatus.EMPTY } ||
-        !result.success ||
-        result.webDavFailureKind != null ||
-        result.localBackupError != null
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
     val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
     AppScaffold(
@@ -127,28 +122,17 @@ internal fun BackupManifestScreen(
                     )
                 }
             }
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    MediumTonalButton(
-                        text = stringResource(
-                            if (onlyIssues) R.string.backup_manifest_show_normal
-                            else R.string.backup_manifest_only_issues,
-                        ),
-                        onClick = { onlyIssues = !onlyIssues },
-                        modifier = Modifier.weight(1f),
-                    )
+            if (hasEmptyCategories) {
+                item {
                     MediumTonalButton(
                         text = stringResource(
                             if (showEmpty) R.string.backup_manifest_hide_empty
                             else R.string.backup_manifest_show_empty,
                         ),
                         onClick = { showEmpty = !showEmpty },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
                     )
                 }
             }
@@ -158,16 +142,6 @@ internal fun BackupManifestScreen(
                     color = LegadoTheme.colorScheme.primary,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
-            }
-            if (onlyIssues && !hasIssues) {
-                item {
-                    Text(
-                        text = stringResource(R.string.backup_manifest_no_issues),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        color = LegadoTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 14.sp,
-                    )
-                }
             }
             visibleCategoryGroups.forEach { (titleRes, categories) ->
                 item(key = "group:$titleRes") {

@@ -48,6 +48,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -149,6 +150,7 @@ fun HomeRouteScreen(
     onOpenBackupSettings: () -> Unit,
     onNavigateToReadRecord: () -> Unit,
     onNavigateToReadRecordOverview: () -> Unit,
+    onFullScreenOverlayVisibleChange: (Boolean) -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     viewModel: HomeViewModel = koinViewModel(),
@@ -232,6 +234,17 @@ fun HomeRouteScreen(
                 homepageViewModel.assignModuleToCustomSet(id, setId)
             },
         )
+    }
+
+    val isBackupSubPageVisible =
+        (backupState.showBackupManifest && backupState.backupResult != null) ||
+            (backupState.showRestoreDetails && backupState.restoreResult != null) ||
+            (backupState.showRestorePreview && backupState.restorePreview != null)
+    LaunchedEffect(isBackupSubPageVisible) {
+        onFullScreenOverlayVisibleChange(isBackupSubPageVisible)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onFullScreenOverlayVisibleChange(false) }
     }
 
     LaunchedEffect(viewModel) {

@@ -70,27 +70,26 @@
     <string name="restore_source_local_desc">從裝置上的備份檔案恢復</string>
     <string name="restore_source_webdav">從 WebDAV 復原</string>
     <string name="restore_source_webdav_desc">從 WebDAV 伺服器下載並恢復</string>
+    <string name="restore_preview_clear_all">全不選類別</string>
     <string name="restore_preview_contents_title">選擇復原內容</string>
+    <string name="restore_preview_legacy">舊版備份，檔案中沒有清單</string>
     <string name="restore_preview_missing_category_short">備份中沒有</string>
     <string name="restore_preview_mode">復原方式：%1$s</string>
+    <string name="restore_preview_select_all">全選類別</string>
     <string name="restore_preview_selected_summary">已選擇 %1$d/%2$d 個類別</string>
+    <string name="restore_preview_summary">備份包含 %1$d 個類別、%2$d 項資料</string>
 
     <!-- 恢复预览 -->
     <string name="restore_preview_title">復原預覽</string>
-    <string name="restore_preview_clear_all">全不選類別</string>
-    <string name="restore_preview_legacy">舊版備份，檔案中沒有清單</string>
-    <string name="restore_preview_select_all">全選類別</string>
-    <string name="restore_preview_summary">備份包含 %1$d 個類別、%2$d 項資料</string>
-    <string name="restore_mode_clear_then_restore">清空所選資料後復原</string>
-    <string name="restore_mode_keep_application">保留應用內容</string>
-    <string name="restore_background_resources">閱讀背景圖</string>
     <string name="restore_category_counts">本機：%1$d 項　備份：%2$d 項</string>
     <string name="restore_category_keep_application">應用優先</string>
 
     <!-- 恢复方式与类别选择 -->
     <string name="restore_category_use_backup">備份優先</string>
     <string name="restore_mode_batch_title">批次復原方式</string>
+    <string name="restore_mode_clear_then_restore">清空所選資料後復原</string>
     <string name="restore_mode_clear_then_restore_desc">先清空選取的類別，再使用備份內容完整還原。</string>
+    <string name="restore_mode_keep_application">保留應用內容</string>
     <string name="restore_mode_keep_application_desc">應用優先：保留目前現有項目，只補上本機缺少的項目。</string>
     <string name="restore_mode_title">還原方式</string>
     <string name="restore_mode_use_backup_desc">備份優先：用備份內容更新現有項目，補上缺少的項目；只在本機存在的項目會保留。</string>
@@ -110,13 +109,10 @@
     <string name="backup_manifest_data_title">資料內容</string>
     <string name="backup_manifest_expand_all">展開全部分組</string>
     <string name="backup_manifest_hide_empty">隱藏沒有內容的類別</string>
-    <string name="backup_manifest_no_issues">沒有需要處理的項目</string>
     <string name="backup_manifest_non_empty_categories_title">已備份內容</string>
-    <string name="backup_manifest_only_issues">只看需要處理的項目</string>
     <string name="backup_manifest_resource_title">資源檔案</string>
     <string name="restore_resource_title">獨立資源</string>
     <string name="backup_manifest_show_empty">顯示沒有內容的類別</string>
-    <string name="backup_manifest_show_normal">查看全部項目</string>
     <string name="backup_manifest_status_configured">已設定</string>
     <string name="backup_manifest_status_empty">無內容</string>
     <string name="backup_category_status_backed_up">已備份</string>
@@ -146,7 +142,9 @@
     <string name="backup_theme_settings">主題與外觀設定</string>
     <string name="backup_cover_settings">封面生成與顯示設定</string>
     <string name="backup_main_navigation_settings">主介面導覽與底欄設定</string>
-    <string name="backup_homepage_settings">首頁元件與版面設定</string>
+    <string name="backup_homepage_modules">首頁書源模組</string>
+    <string name="backup_homepage_custom_sets">首頁自訂合集</string>
+    <string name="backup_homepage_settings">首頁儀表板與顯示設定</string>
     <string name="backup_bookshelf_settings">書架版面與顯示設定</string>
     <string name="backup_manga_settings">漫畫閱讀與顯示設定</string>
     <string name="restore_result_after_count">復原後 %1$d 項</string>
@@ -205,8 +203,17 @@
     <string name="webdav_restore_reason_password_missing">WebDAV 密碼尚未設定。</string>
     <string name="webdav_restore_reason_server">WebDAV 伺服器不支援目前操作或暫時無法處理請求，請檢查服務商設定。</string>
     <string name="webdav_restore_reason_unknown">無法讀取 WebDAV 備份清單</string>
+    <string name="webdav_test_invalid_address">WebDAV 位址為空或格式不正確</string>
+    <string name="webdav_test_account_empty">WebDAV 帳號為空</string>
+    <string name="webdav_test_password_empty">WebDAV 密碼為空</string>
+    <string name="webdav_test_authentication_failed">WebDAV 帳號或密碼驗證失敗</string>
+    <string name="webdav_test_network_failed">無法連線 WebDAV 服務，請檢查網路和位址</string>
+    <string name="webdav_test_remote_failed">WebDAV 服務拒絕了請求，或不支援所需操作</string>
+    <string name="webdav_test_unknown_failure">WebDAV 設定測試失敗，請檢查位址和帳號設定</string>
+    <string name="webdav_no_backup_file">WebDAV 上找不到備份檔案。</string>
     <string name="backup_result">備份結果</string>
     <string name="backup_webdav_precondition_failed">WebDAV 備份未完成，請檢查網址、帳號、密碼和網路。</string>
+    <string name="restore_background_resources">閱讀背景圖</string>
     <string name="restore_config_resources">主題與界面資源</string>
     <string name="restore_default">復原預設</string>
     <string name="restore_read_settings">閱讀介面、選單與操作設定</string>
@@ -1825,7 +1832,6 @@
     <string name="add_tag">新增標籤</string>
     <string name="edit_tag">編輯標籤</string>
     <string name="tag">標籤</string>
-    <string name="webdav_no_backup_file">WebDAV 上找不到備份檔案。</string>
     <string name="pull_to_refresh">下拉重新整理</string>
     <string name="release_to_refresh">釋放重新整理</string>
     <string name="refreshing">正在重新整理</string>
