@@ -110,4 +110,61 @@ class BackupManifestScannerTest {
         assertEquals(4, homepage.itemCount)
         assertTrue(homepage.configKeys.contains(LocalPreferencesKeys.HOME_DASHBOARD_SECTIONS.name))
     }
+
+    @Test
+    fun `chinese manifest scans categories and detects explicit empty and missing payloads`() {
+        val root = folder.root
+        File(root, "bookshelf.json").writeText("[{}]")
+        File(root, BACKUP_MANIFEST_FILE_NAME).writeText(
+            BackupManifestCodec.toJson(
+                BackupManifestDocument(
+                    appVersion = "3.26.28",
+                    createdAt = 1_764_950_400_000L,
+                    categories = listOf(
+                        BackupManifestCategory("bookshelf", BACKUP_MANIFEST_STATUS_DATA, 1),
+                        BackupManifestCategory("bookmark", BACKUP_MANIFEST_STATUS_EMPTY, 0),
+                        BackupManifestCategory("bookSource", BACKUP_MANIFEST_STATUS_DATA, 3),
+                    ),
+                ),
+            ),
+        )
+
+        val scan = BackupManifestScanner.scan(root)
+        val byId = scan.categories.associateBy { it.id }
+
+        assertTrue(scan.hasManifest)
+        assertEquals(BACKUP_MANIFEST_STATUS_DATA, byId.getValue("bookshelf").status)
+        assertEquals(1, byId.getValue("bookshelf").itemCount)
+        assertEquals(BACKUP_MANIFEST_STATUS_EMPTY, byId.getValue("bookmark").status)
+        assertEquals(0, byId.getValue("bookmark").itemCount)
+        assertEquals(BACKUP_MANIFEST_STATUS_MISSING, byId.getValue("bookSource").status)
+    }
+
+    @Test
+    fun `readerSettings counts concrete setting keys and styles and encrypted server falls back to manifest count`() {
+        val root = folder.root
+        File(root, BackupRestoreCategoryCatalog.readSettingsFileName).writeText(
+            """{"formatVersion":1,"settings":{"a":1,"b":true,"c":"x"},"styles":[{},{}],"shareStyle":{"fontSize":18}}""",
+        )
+        File(root, "servers.json").writeText("ZW5jcnlwdGVk")
+        File(root, BACKUP_MANIFEST_FILE_NAME).writeText(
+            BackupManifestCodec.toJson(
+                BackupManifestDocument(
+                    appVersion = "3.26.28",
+                    createdAt = 1_764_950_400_000L,
+                    categories = listOf(
+                        BackupManifestCategory("readSettings", BACKUP_MANIFEST_STATUS_CONFIGURED, 6),
+                        BackupManifestCategory("server", BACKUP_MANIFEST_STATUS_DATA, 3),
+                    ),
+                ),
+            ),
+        )
+
+        val scan = BackupManifestScanner.scan(root)
+        val byId = scan.categories.associateBy { it.id }
+
+        assertEquals(6, byId.getValue("readSettings").itemCount)
+        assertEquals(BACKUP_MANIFEST_STATUS_DATA, byId.getValue("server").status)
+        assertEquals(3, byId.getValue("server").itemCount)
+    }
 }

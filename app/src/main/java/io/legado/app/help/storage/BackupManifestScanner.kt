@@ -1,7 +1,6 @@
 package io.legado.app.help.storage
 
 import com.google.gson.JsonParser
-import io.legado.app.utils.GSON
 import java.io.File
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
@@ -45,12 +44,12 @@ object BackupManifestScanner {
                 if (id in directoryCategories) {
                     scanDirectoryCategory(root, id, category.status)
                 } else {
-                    scanCategory(root, id, category.status)
+                    scanCategory(root, id, category.status, category.itemCount)
                 }
             }.distinctBy { it.id }.toMutableList()
         } else {
             BackupRestoreCategoryCatalog.filesByCategory.keys.filterNot { it in BackupConfig.configCategoryIds }.mapNotNull { category ->
-                scanCategory(root, category, null)
+                scanCategory(root, category, null, null)
             }.distinctBy { it.id }.toMutableList()
         }
 
@@ -128,8 +127,8 @@ object BackupManifestScanner {
                 .filterNot { it == preferenceFileName }
                 .map { countPayloadItems(File(root, it)) }
             val invalidXml = xmlResult?.isFailure == true &&
-                (source?.configKeys.orEmpty().isNotEmpty() ||
-                    keys.isNotEmpty() ||
+                (keys.isNotEmpty() ||
+                    (source != null && source.status != BACKUP_MANIFEST_STATUS_EMPTY) ||
                     (manifest == null && id == BackupConfig.configCategorySettings))
             val invalidPayload = independentValuesResult?.isFailure == true ||
                 nonPreferenceCounts.any { it == null }
@@ -143,7 +142,6 @@ object BackupManifestScanner {
                 declaredExpectedMissing ||
                 (source != null && source.status != BACKUP_MANIFEST_STATUS_EMPTY &&
                     (files.isEmpty() ||
-                        !keys.containsAll(source.configKeys.orEmpty()) ||
                         (count != null && source.itemCount?.let { count < it } == true)))
             val status = when {
                 missing -> BACKUP_MANIFEST_STATUS_MISSING
@@ -162,12 +160,15 @@ object BackupManifestScanner {
     private fun readManifest(root: File): BackupManifestDocument? {
         val file = File(root, BACKUP_MANIFEST_FILE_NAME)
         if (!file.isFile) return null
-        return runCatching {
-            GSON.fromJson(file.readText(), BackupManifestDocument::class.java)
-        }.getOrNull()
+        return BackupManifestCodec.fromJson(file.readText())
     }
 
-    private fun scanCategory(root: File, id: String, manifestStatus: String?): BackupScanCategory? {
+    private fun scanCategory(
+        root: File,
+        id: String,
+        manifestStatus: String?,
+        manifestItemCount: Int? = null,
+    ): BackupScanCategory? {
         val expectedFiles = BackupRestoreCategoryCatalog.payloadFiles(root, id)
         val files = expectedFiles.filter { File(root, it).isFile }
         if (files.isEmpty()) {
@@ -207,7 +208,14 @@ object BackupManifestScanner {
             )
         }
 
-        val countsByFile = files.associateWith { countPayloadItems(File(root, it)) }
+        val countsByFile = files.associateWith { fileName ->
+            val file = File(root, fileName)
+            if (fileName == BackupRestoreCategoryCatalog.readSettingsFileName) {
+                countReaderSettingsItems(file)
+            } else {
+                countPayloadItems(file)
+            }
+        }
         val invalidPayload = countsByFile.any { (file, count) ->
             count == null && !(id == "server" && File(root, file).length() > 0)
         }
@@ -220,7 +228,7 @@ object BackupManifestScanner {
             )
         }
         val counts = countsByFile.values.filterNotNull()
-        val itemCount = counts.takeIf { it.size == files.size }?.sum()
+        val itemCount = counts.takeIf { it.size == files.size }?.sum() ?: manifestItemCount
         val status = manifestStatus ?: if (itemCount == 0) {
             BACKUP_MANIFEST_STATUS_EMPTY
         } else {
@@ -266,6 +274,30 @@ object BackupManifestScanner {
             files = listOf(directory.relativeTo(root).path),
         )
     }
+
+    internal fun countReaderSettingsItems(file: File): Int? = runCatching {
+        val json = JsonParser.parseString(file.readText())
+        if (!json.isJsonObject) return@runCatching null
+        val obj = json.asJsonObject
+        val settings = obj.get("settings")?.takeIf { it.isJsonObject }?.asJsonObject
+        if (settings != null) {
+            val stylesCount = obj.get("styles")
+                ?.takeIf { it.isJsonArray }
+                ?.asJsonArray
+                ?.size()
+                ?: 0
+            val shareCount = obj.get("shareStyle")
+                ?.takeIf { it.isJsonObject }
+                ?.asJsonObject
+                ?.entrySet()
+                ?.isNotEmpty()
+                ?.let { if (it) 1 else 0 }
+                ?: 0
+            settings.entrySet().size + stylesCount + shareCount
+        } else {
+            if (obj.entrySet().isEmpty()) 0 else obj.entrySet().size
+        }
+    }.getOrNull()
 
     internal fun countPayloadItems(file: File): Int? = runCatching {
         val text = file.readText()

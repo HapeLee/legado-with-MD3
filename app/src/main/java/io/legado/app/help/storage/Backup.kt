@@ -207,7 +207,7 @@ object Backup {
         LogUtils.d(TAG, "开始备份 path:$path")
         val operationId = UUID.randomUUID().toString()
         var completedProgressStages = 0
-        val totalProgressStages = if (mode == "both") 7 else 6
+        var totalProgressStages = if (mode == "both") 7 else 6
         val exportCategoryTotal = 1 + listOf(
             "bookmark",
             "bookGroup",
@@ -280,6 +280,10 @@ object Backup {
                         webDavUploadSucceeded = false,
                         webDavError = webDavError,
                     )
+                }
+                if (mode == "both") {
+                    // WebDAV 预检已失败时不会进入上传阶段，动态扣减总阶段数避免进度条提前结束。
+                    totalProgressStages = 6
                 }
             }
         }
@@ -377,9 +381,12 @@ object Backup {
             emitBackupCategoryProgress("tagGroupRule")
             writeListToJson(appDb.tagGroupRuleDao.getAll(), "tagGroupRule.json", backupPath)
         }
+        var serverItemCount: Int? = null
         if (BackupConfig.dbIsNotIgnored("server", true)) {
             emitBackupCategoryProgress("server")
-            GSON.toJson(appDb.serverDao.all).let { json ->
+            val servers = appDb.serverDao.all
+            serverItemCount = servers.size
+            GSON.toJson(servers).let { json ->
                 // 服务配置属于加密载荷，加密失败时必须终止备份，不能把明文写入备份文件。
                 aes.encryptBase64(json).let {
                     FileUtils.createFileIfNotExist(backupPath + File.separator + "servers.json")
@@ -599,10 +606,10 @@ object Backup {
         }
 
         currentCoroutineContext().ensureActive()
-        emitBackupProgress(BackupRestoreStage.GENERATE_MANIFEST)
         backupBackgrounds(backupPath)
         backupBubblePackages(backupPath)
-        writeBackupManifest(backupPath)
+        emitBackupProgress(BackupRestoreStage.GENERATE_MANIFEST)
+        writeBackupManifest(backupPath, serverItemCount)
         val zipFileName = getNowZipFileName()
         emitBackupProgress(BackupRestoreStage.GENERATE_ZIP)
         val paths = (
@@ -880,18 +887,26 @@ object Backup {
      * 写入用户层清单。清单只从实际生成的载荷文件推导，不把忽略项、永久排除项或恢复技术字段写入。
      * 旧备份没有该文件时，恢复扫描仍应按 [BackupRestoreCategoryCatalog] 做兼容判断。
      */
-    private fun writeBackupManifest(path: String) {
+    private fun writeBackupManifest(path: String, serverItemCount: Int? = null) {
         val root = File(path)
         val categories = BackupRestoreCategoryCatalog.filesByCategory.mapNotNull { (category, files) ->
             if (category in BackupConfig.configCategoryIds) return@mapNotNull null
             val payloads = files.map { File(root, it) }.filter(File::isFile)
             if (payloads.isEmpty()) return@mapNotNull null
             val isConfig = category in setOf("directLinkUploadRule", "readConfig", "readSettings")
-            val counts = payloads.map(BackupManifestScanner::countPayloadItems)
-            val count = if (counts.any { it == null }) null else if (isConfig) {
-                counts.count { it != 0 }
-            } else {
-                counts.filterNotNull().sum()
+            val count = when {
+                category == "server" -> serverItemCount
+                category == "readSettings" -> payloads.firstOrNull {
+                    it.name == BackupRestoreCategoryCatalog.readSettingsFileName
+                }?.let(BackupManifestScanner::countReaderSettingsItems)
+                else -> {
+                    val counts = payloads.map(BackupManifestScanner::countPayloadItems)
+                    if (counts.any { it == null }) null else if (isConfig) {
+                        counts.count { it != 0 }
+                    } else {
+                        counts.filterNotNull().sum()
+                    }
+                }
             }
             BackupManifestCategory(
                 id = category,
@@ -904,28 +919,29 @@ object Backup {
             )
         } + BackupManifestScanner.scanConfigCategories(root).map { category ->
             check(category.status != BACKUP_MANIFEST_STATUS_MISSING) { "无法读取已生成的配置载荷" }
-            BackupManifestCategory(category.id, category.status, category.itemCount, category.configKeys)
+            BackupManifestCategory(category.id, category.status, category.itemCount)
         }
 
         val resourceCategories = buildList {
-            if (File(path, backgroundDirName).isDirectory) {
-                add(
-                    BackupManifestCategory(
-                        id = "backgroundResources",
-                        status = BACKUP_MANIFEST_STATUS_DATA,
-                        itemCount = File(path, backgroundDirName).walkTopDown().count { it.isFile },
+            fun addDirectoryCategory(id: String, dirName: String) {
+                val count = File(path, dirName)
+                    .takeIf { it.isDirectory }
+                    ?.walkTopDown()
+                    ?.count { it.isFile }
+                    ?: 0
+                if (count > 0) {
+                    add(
+                        BackupManifestCategory(
+                            id = id,
+                            status = BACKUP_MANIFEST_STATUS_DATA,
+                            itemCount = count,
+                        )
                     )
-                )
+                }
             }
-            if (File(path, configResourceDirName).isDirectory) {
-                add(
-                    BackupManifestCategory(
-                        id = "configResources",
-                        status = BACKUP_MANIFEST_STATUS_DATA,
-                        itemCount = File(path, configResourceDirName).walkTopDown().count { it.isFile },
-                    )
-                )
-            }
+            addDirectoryCategory("bubblePackages", bubblePackagesDirName)
+            addDirectoryCategory("backgroundResources", backgroundDirName)
+            addDirectoryCategory("configResources", configResourceDirName)
         }
         val manifest = BackupManifestDocument(
             appVersion = BuildConfig.VERSION_NAME,
@@ -933,7 +949,7 @@ object Backup {
             categories = (categories + resourceCategories).distinctBy { it.id },
         )
         FileUtils.createFileIfNotExist(path + File.separator + BACKUP_MANIFEST_FILE_NAME)
-            .writeText(GSON.toJson(manifest))
+            .writeText(BackupManifestCodec.toJson(manifest))
     }
 
     /** 只复制阅读配置实际引用的背景图，按文件名复用，避免把整个用户目录放进备份。 */
