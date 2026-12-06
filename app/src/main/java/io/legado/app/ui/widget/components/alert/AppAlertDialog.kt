@@ -208,25 +208,34 @@ fun AppAlertDialog(
                     ProvideAppDensity {
                         Column(
                             modifier = mochiOverlayContentModifier(onDismissRequest, title)
-                                .then(
-                                    when {
-                                        contentMaxHeight == null -> Modifier
-                                        fixedContentHeight -> Modifier.height(contentMaxHeight)
-                                        else -> Modifier.heightIn(max = contentMaxHeight)
-                                    }
-                                )
-                                .then(
-                                    if (fixedContentHeight) Modifier
-                                    else Modifier.verticalScroll(rememberScrollState())
-                                )
                         ) {
                             if (text != null) SelectionContainer {
                                 Text(text, Modifier.padding(bottom = if (content != null) 16.dp else 0.dp))
                             }
-                            content?.invoke()
+                            if (content != null) {
+                                // 与 Miuix 分支保持一致：定高/限高只作用在内容区容器，
+                                // 避免 fillMaxHeight 内容把底部操作按钮挤出弹窗可视区域。
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(
+                                            when {
+                                                contentMaxHeight == null -> Modifier
+                                                fixedContentHeight -> Modifier.height(contentMaxHeight)
+                                                else -> Modifier.heightIn(max = contentMaxHeight)
+                                            }
+                                        )
+                                        .then(
+                                            if (fixedContentHeight) Modifier
+                                            else Modifier.verticalScroll(rememberScrollState())
+                                        )
+                                ) {
+                                    content()
+                                }
+                            }
                             if (onDismiss != null || onConfirm != null) {
                                 Row(
-                                    Modifier.fillMaxWidth().padding(top = 20.dp),
+                                    Modifier.fillMaxWidth().padding(top = actionTopPadding),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     if (onDismiss != null) SecondaryButton(
@@ -247,11 +256,7 @@ fun AppAlertDialog(
             if (show) {
                 AlertDialog(
                     onDismissRequest = onDismissRequest,
-                    modifier = modifier.then(
-                        if (contentMaxHeight == null) Modifier
-                        else if (fixedContentHeight) Modifier.height(contentMaxHeight)
-                        else Modifier.heightIn(max = contentMaxHeight)
-                    ),
+                    modifier = modifier,
                     containerColor = LegadoTheme.colorScheme.surfaceContainer,
                     iconContentColor = LegadoTheme.colorScheme.primary,
                     titleContentColor = LegadoTheme.colorScheme.onSurface,
@@ -320,11 +325,7 @@ fun AppAlertDialog(
             val useMaterial = windowBackdrop != null && CouiDialogDefaults.isMaterialSupported()
             val dark = CouiTheme.isDark
             CouiDialog(
-                modifier = modifier.then(
-                    if (contentMaxHeight == null) Modifier
-                    else if (fixedContentHeight) Modifier.height(contentMaxHeight)
-                    else Modifier.heightIn(max = contentMaxHeight)
-                ),
+                modifier = modifier,
                 onDismissRequest = onDismissRequest,
                 title = title,
                 message = text,
@@ -350,6 +351,8 @@ fun AppAlertDialog(
             ) {
                 if (content != null) {
                     ProvideAppDensity {
+                        // CouiDialog 外层自带 verticalScroll（会传无限高度约束）；
+                        // 这里直接把定高/限高加在内容容器上，保证内部 LazyColumn/weight 能获得有限高度并正常显示。
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -366,6 +369,13 @@ fun AppAlertDialog(
                                     } else {
                                         0.dp
                                     },
+                                )
+                                .then(
+                                    when {
+                                        contentMaxHeight == null -> Modifier
+                                        fixedContentHeight -> Modifier.height(contentMaxHeight)
+                                        else -> Modifier.heightIn(max = contentMaxHeight)
+                                    }
                                 )
                         ) {
                             content()
