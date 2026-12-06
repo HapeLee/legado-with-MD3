@@ -3,11 +3,14 @@ package io.legado.app.ui.main.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.legado.app.data.repository.BookRepository
+import io.legado.app.domain.gateway.BackupSettingsGateway
+import io.legado.app.domain.model.BackupRestoreStage
 import io.legado.app.domain.model.HomeDashboardSection
 import io.legado.app.domain.model.HomeReadingBook
 import io.legado.app.domain.model.WebDavBackup
 import io.legado.app.domain.usecase.HomeDashboardUseCase
 import io.legado.app.domain.usecase.WebDavBackupUseCase
+import io.legado.app.help.storage.BackupRestoreProgressBus
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.CancellationException
@@ -19,7 +22,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -28,6 +33,7 @@ class HomeViewModel(
     private val homeDashboardUseCase: HomeDashboardUseCase,
     private val bookRepository: BookRepository,
     private val webDavBackupUseCase: WebDavBackupUseCase,
+    private val backupSettingsGateway: BackupSettingsGateway,
 ) : ViewModel() {
 
     private val _backupState = MutableStateFlow(HomeBackupState())
@@ -78,10 +84,22 @@ class HomeViewModel(
     )
 
     init {
+        val backupSectionVisible = homeDashboardUseCase.observeVisibleSections()
+            .map { HomeDashboardSection.WebDavBackup in it }
+            .distinctUntilChanged()
+        val webDavConfigSignature = backupSettingsGateway.settings
+            .map { listOf(it.webDavUrl, it.webDavDir, it.webDavAccount, it.webDavPassword) }
+            .distinctUntilChanged()
+        val backupCompletedTicks = BackupRestoreProgressBus.events
+            .filter { it.stage == BackupRestoreStage.COMPLETE }
+            .map { it.operationId }
+            .onStart { emit("") }
         viewModelScope.launch {
-            homeDashboardUseCase.observeVisibleSections()
-                .map { HomeDashboardSection.WebDavBackup in it }
-                .distinctUntilChanged()
+            combine(
+                backupSectionVisible,
+                webDavConfigSignature,
+                backupCompletedTicks,
+            ) { visible, _, _ -> visible }
                 .collect { visible ->
                     if (visible) {
                         refreshLatestBackup()
@@ -191,6 +209,7 @@ class HomeViewModel(
         } catch (_: Exception) {
             _backupState.update {
                 it.copy(
+                    latest = null,
                     isLoading = false,
                     isLoadError = true,
                 )

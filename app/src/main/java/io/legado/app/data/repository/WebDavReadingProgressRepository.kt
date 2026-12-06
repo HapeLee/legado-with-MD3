@@ -4,7 +4,6 @@ import io.legado.app.data.entities.BookProgress
 import io.legado.app.domain.gateway.ReadingProgressGateway
 import io.legado.app.domain.model.ReadingProgress
 import io.legado.app.help.AppWebDav
-import io.legado.app.help.WebDavConfigState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -20,7 +19,7 @@ class WebDavReadingProgressRepository : ReadingProgressGateway {
         get() = AppWebDav.isConfigured
 
     override val isConfiguredFlow: Flow<Boolean> = AppWebDav.configState
-        .map { it == WebDavConfigState.Ready }
+        .map { AppWebDav.isConfigured }
 
     override suspend fun ensureConfigured() {
         AppWebDav.ensureConfigured()

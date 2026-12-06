@@ -1160,6 +1160,7 @@ private fun WebDavBackupCard(
 ) {
     val lastBackupText = when {
         isLoading -> stringResource(R.string.home_loading_webdav_backup)
+        isLoadError -> stringResource(R.string.home_webdav_backup_load_error)
         latestBackup != null -> {
             val date = remember(latestBackup.lastModify) {
                 DateFormat.getDateTimeInstance(
@@ -1170,7 +1171,6 @@ private fun WebDavBackupCard(
             stringResource(R.string.home_latest_backup_value, date)
         }
 
-        isLoadError -> stringResource(R.string.home_webdav_backup_load_error)
         else -> stringResource(R.string.home_no_webdav_backup)
     }
 
@@ -1214,12 +1214,23 @@ private fun WebDavBackupCard(
             }
 
             if (isLoadError && !isLoading) {
-                SmallTonalButton(
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    onClick = onRetry,
-                    icon = Icons.Default.Refresh,
-                    text = stringResource(R.string.retry),
-                )
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SmallTonalButton(
+                        modifier = Modifier.weight(1f),
+                        onClick = onRetry,
+                        icon = Icons.Default.Refresh,
+                        text = stringResource(R.string.retry),
+                    )
+                    SmallTonalButton(
+                        modifier = Modifier.weight(1f),
+                        onClick = onOpenSettings,
+                        icon = Icons.Default.Settings,
+                        text = stringResource(R.string.setting),
+                    )
+                }
             } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
