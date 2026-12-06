@@ -4,7 +4,6 @@ import com.google.gson.JsonParser
 import java.io.File
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
-import java.io.FileInputStream
 
 /** 扫描结果中的技术信息，不写回 manifest.json。 */
 data class BackupScanCategory(
@@ -38,9 +37,10 @@ object BackupManifestScanner {
 
     fun scan(root: File): BackupScanResult {
         val manifest = readManifest(root)
+        val hasReadSettings = File(root, BackupRestoreCategoryCatalog.readSettingsFileName).isFile
         val categories = if (manifest != null) {
             manifest.categories.filterNot { it.id in BackupConfig.configCategoryIds }.mapNotNull { category ->
-                val id = if (category.id == "readConfig") "readSettings" else category.id
+                val id = category.id
                 if (id in directoryCategories) {
                     scanDirectoryCategory(root, id, category.status)
                 } else {
@@ -48,9 +48,12 @@ object BackupManifestScanner {
                 }
             }.distinctBy { it.id }.toMutableList()
         } else {
-            BackupRestoreCategoryCatalog.filesByCategory.keys.filterNot { it in BackupConfig.configCategoryIds }.mapNotNull { category ->
-                scanCategory(root, category, null, null)
-            }.distinctBy { it.id }.toMutableList()
+            BackupRestoreCategoryCatalog.filesByCategory.keys
+                .filterNot { it in BackupConfig.configCategoryIds }
+                .filterNot { it == "readSettings" && !hasReadSettings }
+                .mapNotNull { category ->
+                    scanCategory(root, category, null, null)
+                }.distinctBy { it.id }.toMutableList()
         }
 
         // 旧备份没有 manifest，或 manifest 没有记录目录类别时，按实际目录补充。
@@ -108,7 +111,6 @@ object BackupManifestScanner {
                 source.status != BACKUP_MANIFEST_STATUS_EMPTY &&
                 expectedFiles.any { !File(root, it).isFile }
             val legacyConfigUsed = id == BackupConfig.configCategorySettings ||
-                id == "readSettings" ||
                 (independentValues == null && keys.isNotEmpty())
             val files = independentFiles + if (legacyConfigUsed && configFile.isFile) {
                 listOf("config.xml")
@@ -228,7 +230,9 @@ object BackupManifestScanner {
             )
         }
         val counts = countsByFile.values.filterNotNull()
-        val itemCount = counts.takeIf { it.size == files.size }?.sum() ?: manifestItemCount
+        val itemCount = counts.takeIf { it.size == files.size }?.sum()
+            ?: manifestItemCount
+            ?: if (id == "server" && files.any { File(root, it).length() > 0 }) 1 else null
         val status = manifestStatus ?: if (itemCount == 0) {
             BACKUP_MANIFEST_STATUS_EMPTY
         } else {
@@ -311,11 +315,21 @@ object BackupManifestScanner {
 }
 
 internal fun readBackupConfigXml(file: File): Map<String, Any?> {
+    val xmlText = file.readText()
+    require(
+        !xmlText.contains("<!DOCTYPE", ignoreCase = true) &&
+            !xmlText.contains("<!ENTITY", ignoreCase = true)
+    ) {
+        "配置 XML 不允许 DOCTYPE 或实体声明"
+    }
     val map = mutableMapOf<String, Any?>()
     val factory = XmlPullParserFactory.newInstance()
+    runCatching { factory.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false) }
+    runCatching { factory.setFeature("http://xml.org/sax/features/external-general-entities", false) }
+    runCatching { factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
     val parser = factory.newPullParser()
-    FileInputStream(file).use { fis ->
-        parser.setInput(fis, "UTF-8")
+    xmlText.reader().use { reader ->
+        parser.setInput(reader)
         var eventType = parser.eventType
         while (eventType != XmlPullParser.END_DOCUMENT) {
             if (eventType == XmlPullParser.START_TAG) {
@@ -338,7 +352,30 @@ internal fun readBackupConfigXml(file: File): Map<String, Any?> {
                             }
                             map[name] = value.toBoolean()
                         }
-                        else -> error("不支持的配置类型: $tagName")
+                        "set" -> {
+                            val items = linkedSetOf<String>()
+                            var innerEvent = parser.next()
+                            while (!(innerEvent == XmlPullParser.END_TAG && parser.name == "set") &&
+                                innerEvent != XmlPullParser.END_DOCUMENT
+                            ) {
+                                if (innerEvent == XmlPullParser.START_TAG && parser.name == "string") {
+                                    items += parser.nextText()
+                                }
+                                innerEvent = parser.next()
+                            }
+                            map[name] = items
+                        }
+                        else -> {
+                            // 跳过未知或未来版本标签，保持对历史/跨版本 config.xml 的前向兼容。
+                            var depth = 1
+                            while (depth > 0 && eventType != XmlPullParser.END_DOCUMENT) {
+                                eventType = parser.next()
+                                when (eventType) {
+                                    XmlPullParser.START_TAG -> depth++
+                                    XmlPullParser.END_TAG -> depth--
+                                }
+                            }
+                        }
                     }
                 }
             }

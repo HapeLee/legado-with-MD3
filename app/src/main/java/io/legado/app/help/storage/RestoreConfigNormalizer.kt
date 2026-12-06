@@ -7,8 +7,9 @@ import io.legado.app.utils.GSON
 
 /**
  * 把 config.xml 解析出的原始键值规整为可直接批量写入设置存储的 map（纯函数，便于 JVM 单测）：
- * - [PreferKey.webDavPassword]：AES 解密；解密失败时本地无密码则保留原文，否则丢弃；
+ * - [PreferKey.webDavPassword]：AES 解密；解密失败时一律丢弃，禁止将无法解密的密文写成明文；
  * - Double 转 Float（JSON 数字会被解析为 Double）；
+ * - 支持 `Set<String>` 配置项；
  * - 旧版 [PreferKey.bookInfoBackgroundBlur] 拆分补写两个新背景键（备份中缺新键且未被忽略时）；
  * - 过滤忽略键与 null 值。
  */
@@ -16,6 +17,7 @@ internal fun normalizeConfigMap(
     map: Map<String, Any?>,
     keyIsNotIgnore: (String) -> Boolean,
     decryptWebDavPassword: (String) -> String?,
+    @Suppress("UNUSED_PARAMETER")
     hasLocalWebDavPassword: Boolean,
 ): Map<String, Any> {
     val finalMap = mutableMapOf<String, Any>()
@@ -24,14 +26,17 @@ internal fun normalizeConfigMap(
         if (key == PreferKey.showBrightnessView || key == PreferKey.brightnessVwPos) return@forEach
         when (key) {
             PreferKey.webDavPassword -> {
-                val password = decryptWebDavPassword(value.toString())
-                    ?: value.toString().takeIf { !hasLocalWebDavPassword }
+                val raw = value?.toString()?.takeIf { it.isNotEmpty() } ?: return@forEach
+                val password = decryptWebDavPassword(raw)
                 password?.let { finalMap[key] = it }
             }
 
             else -> when (value) {
                 is Double -> finalMap[key] = value.toFloat()
                 is Int, is Boolean, is Long, is Float, is String -> finalMap[key] = value
+                is Set<*> -> if (value.all { it is String }) {
+                    finalMap[key] = value.mapTo(linkedSetOf()) { it as String }
+                }
             }
         }
     }

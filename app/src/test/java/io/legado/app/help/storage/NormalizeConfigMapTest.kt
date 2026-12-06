@@ -75,13 +75,21 @@ class NormalizeConfigMapTest {
     }
 
     @Test
-    fun `webDavPassword 解密失败且本地无密码时保留原文`() {
+    fun `webDavPassword 解密失败且本地无密码时也不写入密文`() {
         val result = normalize(
-            mapOf(PreferKey.webDavPassword to "rawPassword"),
+            mapOf(PreferKey.webDavPassword to "U2FsdGVkX1+ciphertext=="),
             decryptWebDavPassword = { null },
             hasLocalWebDavPassword = false,
         )
-        assertEquals("rawPassword", result[PreferKey.webDavPassword])
+        assertFalse(result.containsKey(PreferKey.webDavPassword))
+    }
+
+    @Test
+    fun `字符串集合配置项原样保留`() {
+        val result = normalize(
+            mapOf("readAloudContentSplitSymbols" to setOf("。", "！")),
+        )
+        assertEquals(setOf("。", "！"), result["readAloudContentSplitSymbols"])
     }
 
     @Test

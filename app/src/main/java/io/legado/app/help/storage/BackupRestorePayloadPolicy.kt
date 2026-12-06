@@ -20,10 +20,6 @@ internal object BackupRestorePayloadPolicy {
                 runCatching {
                     BackupConfigPayloadCodec.readCategoryPayload(root, file.name)
                 }.getOrNull() != null
-            } else if (file.name in BackupConfigPayloadCodec.legacyPreferenceFileByCategory.values) {
-                runCatching {
-                    BackupConfigPayloadCodec.readValues(root, file.name)
-                }.getOrNull() != null
             } else {
                 BackupManifestScanner.countPayloadItems(file) != null ||
                     (category == "server" && file.length() > 0)

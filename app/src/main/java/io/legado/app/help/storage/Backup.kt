@@ -181,9 +181,20 @@ object Backup {
             Coroutine.async {
                 BackupRestoreLock.withLock {
                     if (shouldBackup()) {
+                        val settings = backupSettingsGateway.currentSettings
+                        val syncMode = settings.backupSyncMode
+                            .takeIf { it == "local" || it == "webdav" || it == "both" }
+                            ?: "both"
                         val backupZipFileName = getNowZipFileName()
-                        if (!AppWebDav.hasBackUp(backupZipFileName)) {
-                            backup(context, backupSettingsGateway.currentSettings.backupPath)
+                        val shouldSkipBecauseWebDavExists = syncMode != "local" &&
+                            AppWebDav.hasBackUp(backupZipFileName)
+                        if (!shouldSkipBecauseWebDavExists) {
+                            backup(
+                                context = context,
+                                path = settings.backupPath,
+                                mode = syncMode,
+                                emitProgress = false,
+                            )
                         } else {
                             LocalConfig.lastBackup = System.currentTimeMillis()
                         }
@@ -198,12 +209,17 @@ object Backup {
     suspend fun backupLocked(context: Context, path: String?, mode: String = "both"): BackupOperationResult {
         return BackupRestoreLock.withLock {
             withContext(IO) {
-                backup(context, path, mode)
+                backup(context, path, mode, emitProgress = true)
             }
         }
     }
 
-    private suspend fun backup(context: Context, path: String?, mode: String = "both"): BackupOperationResult {
+    private suspend fun backup(
+        context: Context,
+        path: String?,
+        mode: String = "both",
+        emitProgress: Boolean = true,
+    ): BackupOperationResult {
         LogUtils.d(TAG, "开始备份 path:$path")
         val operationId = UUID.randomUUID().toString()
         var completedProgressStages = 0
@@ -232,6 +248,7 @@ object Backup {
         var exportCategoryCurrent = 0
         fun emitBackupProgress(stage: BackupRestoreStage, failures: Int = 0) {
             completedProgressStages++
+            if (!emitProgress) return
             BackupRestoreProgressBus.emit(
                 BackupRestoreProgress(
                     operationId = operationId,
@@ -246,6 +263,7 @@ object Backup {
         /** 数据库导出按类别补充当前处理对象，阶段计数保持不变。 */
         fun emitBackupCategoryProgress(category: String) {
             exportCategoryCurrent++
+            if (!emitProgress) return
             BackupRestoreProgressBus.emit(
                 BackupRestoreProgress(
                     operationId = operationId,
@@ -272,6 +290,7 @@ object Backup {
                 webDavError = e.localizedMessage ?: e::class.simpleName
                 AppLog.put("备份前 WebDAV 检查失败\n$e", e)
                 if (mode == "webdav") {
+                    emitBackupProgress(BackupRestoreStage.COMPLETE, failures = 1)
                     return BackupOperationResult(
                         success = false,
                         message = appCtx.getString(R.string.backup_fail),
@@ -571,26 +590,39 @@ object Backup {
                 } else value
 
                 try {
+                    val escapedKey = escapeXmlAttr(key)
                     when (finalValue) {
                         is String -> {
-                            xmlBuilder.append("    <string name=\"$key\">${finalValue.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")}</string>\n")
+                            xmlBuilder.append("    <string name=\"$escapedKey\">${escapeXmlText(finalValue)}</string>\n")
                             writtenConfigKeys += key
                         }
                         is Int -> {
-                            xmlBuilder.append("    <int name=\"$key\" value=\"$finalValue\" />\n")
+                            xmlBuilder.append("    <int name=\"$escapedKey\" value=\"$finalValue\" />\n")
                             writtenConfigKeys += key
                         }
                         is Long -> {
-                            xmlBuilder.append("    <long name=\"$key\" value=\"$finalValue\" />\n")
+                            xmlBuilder.append("    <long name=\"$escapedKey\" value=\"$finalValue\" />\n")
                             writtenConfigKeys += key
                         }
                         is Float -> {
-                            xmlBuilder.append("    <float name=\"$key\" value=\"$finalValue\" />\n")
+                            xmlBuilder.append("    <float name=\"$escapedKey\" value=\"$finalValue\" />\n")
                             writtenConfigKeys += key
                         }
                         is Boolean -> {
-                            xmlBuilder.append("    <boolean name=\"$key\" value=\"$finalValue\" />\n")
+                            xmlBuilder.append("    <boolean name=\"$escapedKey\" value=\"$finalValue\" />\n")
                             writtenConfigKeys += key
+                        }
+                        is Set<*> -> {
+                            if (finalValue.all { it is String }) {
+                                xmlBuilder.append("    <set name=\"$escapedKey\">\n")
+                                finalValue.map { it as String }.sorted().forEach { item ->
+                                    xmlBuilder.append("        <string>${escapeXmlText(item)}</string>\n")
+                                }
+                                xmlBuilder.append("    </set>\n")
+                                writtenConfigKeys += key
+                            } else {
+                                unsupportedConfigKeys += key
+                            }
                         }
                         else -> unsupportedConfigKeys += key
                     }
@@ -726,20 +758,22 @@ object Backup {
         FileUtils.delete(backupPath)
         FileUtils.delete(zipFilePath)
         currentCoroutineContext().ensureActive()
-        try {
-            readStyleGateway.allBackgroundImagePaths().map {
-                if (it.contains(File.separator)) {
-                    File(it)
-                } else {
-                    appCtx.externalFiles.getFile("bg", it)
+        if (mode != "local" && webDavError == null) {
+            try {
+                readStyleGateway.allBackgroundImagePaths().map {
+                    if (it.contains(File.separator)) {
+                        File(it)
+                    } else {
+                        appCtx.externalFiles.getFile("bg", it)
+                    }
+                }.let {
+                    AppWebDav.upBgs(it.toTypedArray())
                 }
-            }.let {
-                AppWebDav.upBgs(it.toTypedArray())
+            } catch (e: Exception) {
+                // 背景同步是附加能力，不能覆盖已经成功生成的本地/主备份结果。
+                currentCoroutineContext().ensureActive()
+                AppLog.put("同步 WebDAV 背景失败\n${e.localizedMessage}", e)
             }
-        } catch (e: Exception) {
-            // 背景同步是附加能力，不能覆盖已经成功生成的本地/主备份结果。
-            currentCoroutineContext().ensureActive()
-            AppLog.put("同步 WebDAV 背景失败\n${e.localizedMessage}", e)
         }
         emitBackupProgress(BackupRestoreStage.COMPLETE, failures = listOfNotNull(localBackupError, webDavError).size)
         return result
@@ -893,7 +927,7 @@ object Backup {
             if (category in BackupConfig.configCategoryIds) return@mapNotNull null
             val payloads = files.map { File(root, it) }.filter(File::isFile)
             if (payloads.isEmpty()) return@mapNotNull null
-            val isConfig = category in setOf("directLinkUploadRule", "readConfig", "readSettings")
+            val isConfig = category in setOf("directLinkUploadRule", "readSettings")
             val count = when {
                 category == "server" -> serverItemCount
                 category == "readSettings" -> payloads.firstOrNull {
@@ -983,7 +1017,7 @@ object Backup {
      */
     private suspend fun backupBubblePackages(backupPath: String) = withContext(IO) {
         val target = File(backupPath, bubblePackagesDirName)
-        runCatching {
+        try {
             FileUtils.delete(target)
             val dirs = BubblePackageManager.localPackageDirs()
             if (dirs.isEmpty()) return@withContext
@@ -993,11 +1027,27 @@ object Backup {
                     "failed to copy ${dir.name}"
                 }
             }
-        }.onFailure { error ->
+        } catch (e: CancellationException) {
+            FileUtils.delete(target)
+            throw e
+        } catch (error: Exception) {
             AppLog.put("备份段评气泡出错\n${error.localizedMessage}", error)
             FileUtils.delete(target)
         }
     }
+
+    private fun escapeXmlAttr(value: String): String = value
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&apos;")
+
+    private fun escapeXmlText(value: String): String = value
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\r", "&#13;")
 
     private suspend fun writeListToJson(list: List<Any>, fileName: String, path: String) {
         currentCoroutineContext().ensureActive()

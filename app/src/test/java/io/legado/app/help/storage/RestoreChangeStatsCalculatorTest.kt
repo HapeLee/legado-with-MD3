@@ -67,4 +67,49 @@ class RestoreChangeStatsCalculatorTest {
         assertEquals(1, stats.updatedCount)
         assertEquals(0, stats.deletedCount)
     }
+
+    @Test
+    fun `counts readSettings fields styles and composite entities without false delete-add pairs`() {
+        val readStats = RestoreChangeStatsCalculator.calculate(
+            category = "readSettings",
+            before = mapOf(
+                "readSettings" to """{"keepLight":true,"brightness":50}""",
+                "readSettingsStyles" to """[{"name":"Day","textSize":18}]""",
+            ),
+            after = mapOf(
+                "readSettings" to """{"keepLight":false,"brightness":50}""",
+                "readSettingsStyles" to """[{"name":"Day","textSize":20}]""",
+            ),
+        )
+        assertEquals(0, readStats.addedCount)
+        assertEquals(2, readStats.updatedCount)
+        assertEquals(0, readStats.deletedCount)
+
+        val groupStats = RestoreChangeStatsCalculator.calculate(
+            category = "bookGroup",
+            before = mapOf("bookGroup" to """[{"groupId":1,"groupName":"Old"}]"""),
+            after = mapOf("bookGroup" to """[{"groupId":1,"groupName":"New"}]"""),
+        )
+        assertEquals(0, groupStats.addedCount)
+        assertEquals(1, groupStats.updatedCount)
+        assertEquals(0, groupStats.deletedCount)
+
+        val rssStarStats = RestoreChangeStatsCalculator.calculate(
+            category = "rssStar",
+            before = mapOf("rssStar" to """[{"origin":"o1","link":"l1","title":"old"}]"""),
+            after = mapOf("rssStar" to """[{"origin":"o1","link":"l1","title":"new"}]"""),
+        )
+        assertEquals(0, rssStarStats.addedCount)
+        assertEquals(1, rssStarStats.updatedCount)
+        assertEquals(0, rssStarStats.deletedCount)
+
+        val directLinkStats = RestoreChangeStatsCalculator.calculate(
+            category = "directLinkUploadRule",
+            before = mapOf("directLinkUploadRule" to """{"uploadUrl":"a","downloadUrlRule":"b"}"""),
+            after = mapOf("directLinkUploadRule" to """{"uploadUrl":"c","downloadUrlRule":"b"}"""),
+        )
+        assertEquals(0, directLinkStats.addedCount)
+        assertEquals(1, directLinkStats.updatedCount)
+        assertEquals(0, directLinkStats.deletedCount)
+    }
 }

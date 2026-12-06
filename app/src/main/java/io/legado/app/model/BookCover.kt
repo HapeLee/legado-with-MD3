@@ -274,7 +274,14 @@ object BookCover : KoinComponent {
     }
 
     fun saveCoverRule(json: String) {
-        CacheManager.put(coverRuleConfigKey, json)
+        val parsed = com.google.gson.JsonParser.parseString(json)
+        require(parsed.isJsonObject) { "封面规则格式无效" }
+        if (parsed.asJsonObject.entrySet().isEmpty()) {
+            delCoverRule()
+            return
+        }
+        val rule = GSON.fromJsonObject<CoverRule>(json).getOrThrow()
+        CacheManager.put(coverRuleConfigKey, GSON.toJson(rule))
     }
 
     fun delCoverRule() {

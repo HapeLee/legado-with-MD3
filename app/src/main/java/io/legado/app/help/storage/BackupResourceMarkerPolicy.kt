@@ -8,7 +8,9 @@ import io.legado.app.utils.fromJsonObject
 /** 备份资源标记、阅读资源和高亮规则外部资源的映射规则。 */
 internal object BackupResourceMarkerPolicy {
 
-    private val markerPattern = Regex("""backup-resource:([^"'\n]+)""")
+    private val markerPattern = Regex("""backup-resource:([^"'\\\n\r]+)""")
+
+    private val nestedJsonIconFields = setOf("readMenuCustomIcons", "titleBarCustomIcons")
 
     /** 提取备份载荷中实际引用的资源相对路径。 */
     fun resourceMarkerPaths(json: String): Set<String> =
@@ -21,6 +23,42 @@ internal object BackupResourceMarkerPolicy {
         markerPattern.replace(json) { match ->
             resolvePath(match.groupValues[1]).replace("\\", "\\\\")
         }
+
+    /**
+     * 按 JSON 字段语义解析阅读设置中的资源标记，避免嵌套 JSON 字符串（如自定义图标映射）
+     * 中的转义反斜杠在纯正则替换中被误匹配或破坏 JSON 语法。
+     */
+    fun resolveReadSettingsMarkers(json: String, resolvePath: (String) -> String): String {
+        val root = runCatching { JsonParser.parseString(json) }.getOrNull()
+            ?.takeIf { it.isJsonObject }?.asJsonObject
+            ?: return resolveMarkers(json, resolvePath)
+        root.entrySet().toList().forEach { (key, element) ->
+            if (!element.isJsonPrimitive || !element.asJsonPrimitive.isString) return@forEach
+            val value = element.asString
+            if (!value.contains("backup-resource:")) return@forEach
+            if (key in nestedJsonIconFields) {
+                val innerMap = GSON.fromJsonObject<Map<String, String>>(value).getOrNull()
+                if (innerMap != null) {
+                    val resolvedMap = innerMap.mapValues { (_, iconPath) ->
+                        if (iconPath.startsWith("backup-resource:")) {
+                            resolvePath(iconPath.removePrefix("backup-resource:"))
+                        } else {
+                            iconPath
+                        }
+                    }
+                    root.addProperty(key, GSON.toJson(resolvedMap))
+                    return@forEach
+                }
+            }
+            val resolvedValue = if (value.startsWith("backup-resource:")) {
+                resolvePath(value.removePrefix("backup-resource:"))
+            } else {
+                markerPattern.replace(value) { match -> resolvePath(match.groupValues[1]) }
+            }
+            root.addProperty(key, resolvedValue)
+        }
+        return root.toString()
+    }
 
     fun mergeLocalMarkers(backupJson: String, currentJson: String): String {
         val backupMap = GSON.fromJsonObject<Map<String, String>>(backupJson).getOrNull()

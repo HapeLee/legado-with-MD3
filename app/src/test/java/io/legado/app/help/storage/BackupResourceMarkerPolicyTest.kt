@@ -66,4 +66,26 @@ class BackupResourceMarkerPolicyTest {
         assertEquals("/data/config-resources/highlightRule/rule-1_bgImage.bin", resolvedRule.get("bgImage").asString)
         assertTrue(resolvedRule.get("fontPath").asString.endsWith(".bin"))
     }
+
+    @Test
+    fun `nested escaped json markers do not capture trailing backslash`() {
+        val raw = """{"readMenuCustomIcons":"{\"catalog\":\"backup-resource:read_menu_icons/catalog\"}","bookmarkBadgeImage":"backup-resource:bookmark_badge/star.png"}"""
+
+        assertEquals(
+            setOf("read_menu_icons/catalog", "bookmark_badge/star.png"),
+            BackupResourceMarkerPolicy.resourceMarkerPaths(raw),
+        )
+
+        val resolved = BackupResourceMarkerPolicy.resolveReadSettingsMarkers(raw) {
+            "/data/config-resources/$it"
+        }
+        val parsed = JsonParser.parseString(resolved).asJsonObject
+        val icons = GSON.fromJsonObject<Map<String, String>>(parsed.get("readMenuCustomIcons").asString)
+            .getOrThrow()
+        assertEquals("/data/config-resources/read_menu_icons/catalog", icons["catalog"])
+        assertEquals(
+            "/data/config-resources/bookmark_badge/star.png",
+            parsed.get("bookmarkBadgeImage").asString,
+        )
+    }
 }

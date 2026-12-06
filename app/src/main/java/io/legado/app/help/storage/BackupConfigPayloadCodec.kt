@@ -19,8 +19,6 @@ internal object BackupConfigPayloadCodec {
 
     const val FORMAT_VERSION = 1
 
-    const val themeSettingsFileName = "themeSettings.json"
-    const val coverSettingsFileName = "coverSettings.json"
     const val themeConfigPayloadFileName = "themeConfigPayload.json"
     const val coverConfigPayloadFileName = "coverConfigPayload.json"
     const val mainNavigationSettingsFileName = "mainNavigationSettings.json"
@@ -35,12 +33,6 @@ internal object BackupConfigPayloadCodec {
         BackupConfig.configCategoryHomepage to homepageSettingsFileName,
         BackupConfig.configCategoryBookshelf to bookshelfSettingsFileName,
         BackupConfig.configCategoryManga to mangaSettingsFileName,
-    )
-
-    /** main 旧备份的偏好文件名；只参与读取兼容，不再写入新备份。 */
-    val legacyPreferenceFileByCategory: Map<String, String> = linkedMapOf(
-        BackupConfig.configCategoryTheme to themeSettingsFileName,
-        BackupConfig.configCategoryCover to coverSettingsFileName,
     )
 
     data class EncodeResult(
@@ -216,7 +208,6 @@ internal object BackupConfigPayloadCodec {
     ): Map<String, Any?> {
         val preferenceFile = preferenceFileByCategory[category]
         val independentValues = preferenceFile?.let { readValues(root, it) }
-            ?: legacyPreferenceFileByCategory[category]?.let { readValues(root, it) }
         val sourceValues = independentValues ?: legacyValues
         return sourceValues.filterKeys { categoryForKey(it) == category }
     }

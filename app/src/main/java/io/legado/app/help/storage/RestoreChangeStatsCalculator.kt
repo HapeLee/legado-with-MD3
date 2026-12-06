@@ -15,6 +15,7 @@ internal object RestoreChangeStatsCalculator {
         "settings",
         "themeConfig",
         "coverConfig",
+        "readSettings",
         "mainNavigation",
         "homepageSettings",
         "bookshelfSettings",
@@ -69,6 +70,10 @@ internal object RestoreChangeStatsCalculator {
     private fun snapshotKeys(category: String): List<String> = when (category) {
         "bookmark" -> listOf("bookmark", "bookMarking")
         "readRecord" -> listOf("readRecord", "readRecordDetail", "readRecordSession")
+        "httpTTS" -> listOf("httpTTS", "httpTtsVoices")
+        "readSettings" -> listOf("readSettings", "readSettingsStyles", "readSettingsShareStyle")
+        "themeConfig" -> listOf("themeConfig", "themeConfigExtras")
+        "coverConfig" -> listOf("coverConfig", "coverConfigExtras")
         else -> listOf(category)
     }
 
@@ -78,9 +83,16 @@ internal object RestoreChangeStatsCalculator {
         item: JsonElement,
         index: Int,
     ): String {
-        if (category in mapCategories) return "$snapshotKey:$index"
+        if (category == "directLinkUploadRule") return "$snapshotKey:singleton"
         val obj = item.takeIf { it.isJsonObject }?.asJsonObject
         if (obj != null) {
+            if (snapshotKey == "themeConfigExtras" && obj.has("themeName")) {
+                return "$snapshotKey:themeName:${obj.get("themeName")}"
+            }
+            if (snapshotKey == "readSettingsStyles" && obj.has("name")) {
+                return "$snapshotKey:name:${obj.get("name")}"
+            }
+            if (category in mapCategories) return "$snapshotKey:$index"
             val composite = when {
                 category == "readRecord" && snapshotKey == "readRecordDetail" ->
                     listOf("deviceId", "bookName", "bookAuthor", "date")
@@ -88,18 +100,28 @@ internal object RestoreChangeStatsCalculator {
                     listOf("deviceId", "bookName", "bookAuthor", "startTime", "endTime")
                 category == "readRecord" ->
                     listOf("deviceId", "bookName", "bookAuthor")
+                category == "rssStar" ->
+                    listOf("origin", "link")
+                category == "keyboardAssists" ->
+                    listOf("type", "key")
                 else -> emptyList()
             }
             if (composite.isNotEmpty() && composite.all { obj.has(it) }) {
-                return composite.joinToString("\u0000") { obj.get(it).toString() }
+                return "$snapshotKey:" + composite.joinToString("\u0000") { obj.get(it).toString() }
             }
-            listOf("id", "bookUrl", "bookSourceUrl", "sourceUrl", "word", "name")
+            val primaryKeyCandidates = when {
+                category == "bookGroup" -> listOf("groupId")
+                category == "bookmark" && snapshotKey == "bookmark" -> listOf("time")
+                else -> listOf("id", "bookUrl", "bookSourceUrl", "sourceUrl", "word", "name")
+            }
+            primaryKeyCandidates
                 .firstOrNull { obj.has(it) }
                 ?.let { return "$snapshotKey:$it:${obj.get(it)}" }
             if (obj.has("name") && obj.has("pattern")) {
                 return "$snapshotKey:name-pattern:${obj.get("name")}:${obj.get("pattern")}"
             }
         }
+        if (category in mapCategories) return "$snapshotKey:$index"
         return "$snapshotKey:$index:${canonical(item)}"
     }
 

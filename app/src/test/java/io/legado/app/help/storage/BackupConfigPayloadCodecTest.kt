@@ -85,8 +85,8 @@ class BackupConfigPayloadCodecTest {
     @Test
     fun `new physical payload wins over duplicate legacy config key`() {
         val root = folder.root
-        File(root, BackupConfigPayloadCodec.themeSettingsFileName).writeText(
-            BackupConfigPayloadCodec.encode(mapOf(PreferKey.appTheme to "new")).json!!,
+        File(root, BackupConfigPayloadCodec.themeConfigPayloadFileName).writeText(
+            BackupConfigPayloadCodec.encodeCategory(mapOf(PreferKey.appTheme to "new")).json!!,
         )
         File(root, "config.xml").writeText(
             """

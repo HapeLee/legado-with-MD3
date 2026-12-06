@@ -354,10 +354,15 @@ object BackupConfig {
         PreferKey.bottomBarButtons,
         PreferKey.titleBarActions,
         // 标题栏
+        PreferKey.titleBarMode,
+        PreferKey.titleBarCompact,
         PreferKey.titleBarIconStyle,
         PreferKey.titleBarCustomIcons,
         PreferKey.titleBarIconPosition,
         PreferKey.showTitleBarIcons,
+        PreferKey.showMenuIcon,
+        PreferKey.moreActionsConfig,
+        PreferKey.chineseConverterType,
     )
 
     private val themePrefKeys = arrayOf(
@@ -456,11 +461,24 @@ object BackupConfig {
         // 自定义标签色
         PreferKey.enableCustomTagColors,
         PreferKey.customTagColors,
+        LocalPreferencesKeys.SHOW_THEME_REFACTOR_TIP.name,
 
     )
 
     private val bookshelfPrefKeys = arrayOf(
         PreferKey.bookGroupStyle,
+        PreferKey.hideEmptyGroups,
+        PreferKey.showUnread,
+        PreferKey.showUnreadNew,
+        PreferKey.showTip,
+        PreferKey.showBookCount,
+        PreferKey.showLastUpdateTime,
+        PreferKey.showBookIntro,
+        PreferKey.showWaitUpCount,
+        PreferKey.showBookshelfFastScroller,
+        PreferKey.shouldShowExpandButton,
+        PreferKey.autoRefresh,
+        PreferKey.bookshelfSelectedGroupId,
         PreferKey.bookshelfLayout,
         PreferKey.bookshelfLayoutModePortrait,
         PreferKey.bookshelfLayoutModeLandscape,
@@ -634,7 +652,7 @@ object BackupConfig {
         if (isBackup) {
             return when {
                 backupIgnoreReadConfig && readPrefKeys.contains(key) -> false
-                backupIgnoreThemeConfig && themePrefKeys.contains(key) -> false
+                backupIgnoreThemeConfig && themeConfigPreferenceKeys.contains(key) -> false
                 backupIgnoreCoverConfig && coverPrefKeys.contains(key) -> false
                 backupIgnoreBookshelfLayout && bookshelfPrefKeys.contains(key) -> false
                 backupIgnoreManga && mangaPrefKeys.contains(key) -> false
@@ -648,7 +666,7 @@ object BackupConfig {
         }
         return when {
             ignoreReadConfig && readPrefKeys.contains(key) -> false
-            ignoreThemeConfig && themePrefKeys.contains(key) -> false
+            ignoreThemeConfig && themeConfigPreferenceKeys.contains(key) -> false
             ignoreCoverConfig && coverPrefKeys.contains(key) -> false
             ignoreBookshelfLayout && bookshelfPrefKeys.contains(key) -> false
             ignoreManga && mangaPrefKeys.contains(key) -> false

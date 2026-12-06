@@ -79,6 +79,7 @@ internal object BackupZipExtractor {
                 files += target
             }
         }
+        check(entryCount > 0) { "备份文件不是有效的 ZIP 压缩包或为空" }
         return files
     }
 

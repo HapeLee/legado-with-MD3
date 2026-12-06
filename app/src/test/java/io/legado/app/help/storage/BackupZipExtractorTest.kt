@@ -75,6 +75,18 @@ class BackupZipExtractorTest {
         assertTrue(File(target, "large.txt").length() <= 5)
     }
 
+    @Test
+    fun `rejects non-zip or empty archives`() {
+        val target = folder.newFolder("target")
+
+        assertThrows(IllegalStateException::class.java) {
+            BackupZipExtractor.extract(ByteArrayInputStream("not a zip".toByteArray()), target)
+        }
+        assertThrows(IllegalStateException::class.java) {
+            BackupZipExtractor.extract(ByteArrayInputStream(zipOf()), target)
+        }
+    }
+
     private fun zipOf(vararg entries: Pair<String, String>): ByteArray {
         val output = ByteArrayOutputStream()
         ZipOutputStream(output).use { zip ->

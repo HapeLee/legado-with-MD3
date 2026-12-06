@@ -1,6 +1,7 @@
 package io.legado.app.help.storage
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import com.google.gson.JsonParser
 import io.legado.app.constant.PreferKey
@@ -54,16 +55,19 @@ class BackupManifestScannerTest {
     }
 
     @Test
-    fun `duplicate normalized manifest categories collapse to one`() {
+    fun `duplicate manifest categories collapse to one`() {
         val root = folder.root
         File(root, BackupRestoreCategoryCatalog.readSettingsFileName).writeText("{}")
-        File(root, "manifest.json").writeText(
+        File(root, BACKUP_MANIFEST_FILE_NAME).writeText(
             """
             {
-              "createdAt": 1,
-              "categories": [
-                {"id":"readSettings","status":"configured","itemCount":1},
-                {"id":"readConfig","status":"configured","itemCount":1}
+              "备份信息": {
+                "备份格式版本": 1,
+                "创建时间": "2026-12-07 00:00:00"
+              },
+              "配置与设置": [
+                {"名称":"阅读界面、菜单与操作设置","状态":"已备份","数量":1},
+                {"名称":"阅读界面、菜单与操作设置","状态":"已备份","数量":1}
               ]
             }
             """.trimIndent(),
@@ -87,6 +91,30 @@ class BackupManifestScannerTest {
         assertEquals(0, scan.categories.count { it.id == "readConfig" })
         assertTrue(categories.single().files.contains(BackupRestoreCategoryCatalog.legacyReadConfigFileName))
         assertTrue(categories.single().files.contains(BackupRestoreCategoryCatalog.legacyShareReadConfigFileName))
+    }
+
+    @Test
+    fun `main legacy reader config merges xml read keys with legacy style payloads`() {
+        val root = folder.root
+        File(root, BackupRestoreCategoryCatalog.legacyReadConfigFileName).writeText("[]")
+        File(root, BackupRestoreCategoryCatalog.legacyShareReadConfigFileName).writeText("{}")
+        File(root, "config.xml").writeText(
+            """
+            <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+            <map>
+                <boolean name="hideStatusBar" value="true" />
+                <int name="autoReadSpeed" value="12" />
+            </map>
+            """.trimIndent(),
+        )
+
+        val scan = BackupManifestScanner.scan(root)
+        val readSettings = scan.categories.single { it.id == "readSettings" }
+
+        assertEquals(BACKUP_MANIFEST_STATUS_CONFIGURED, readSettings.status)
+        assertEquals(2, readSettings.itemCount)
+        assertTrue(readSettings.files.contains("config.xml"))
+        assertTrue(readSettings.files.contains(BackupRestoreCategoryCatalog.legacyReadConfigFileName))
     }
 
     @Test
@@ -166,5 +194,45 @@ class BackupManifestScannerTest {
         assertEquals(6, byId.getValue("readSettings").itemCount)
         assertEquals(BACKUP_MANIFEST_STATUS_DATA, byId.getValue("server").status)
         assertEquals(3, byId.getValue("server").itemCount)
+    }
+
+    @Test
+    fun `legacy encrypted server payload without manifest reports non-zero count`() {
+        val root = folder.root
+        File(root, "servers.json").writeText("ZW5jcnlwdGVk")
+
+        val scan = BackupManifestScanner.scan(root)
+        val server = scan.categories.first { it.id == "server" }
+
+        assertEquals(BACKUP_MANIFEST_STATUS_DATA, server.status)
+        assertEquals(1, server.itemCount)
+    }
+
+    @Test
+    fun `legacy config xml supports string sets skips unknown tags and rejects doctype`() {
+        val xmlFile = File(folder.root, "config.xml")
+        xmlFile.writeText(
+            """
+            <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+            <map>
+                <string name="webDavDir">legado</string>
+                <set name="readAloudContentSplitSymbols">
+                    <string>。</string>
+                    <string>！</string>
+                </set>
+                <futureTag name="unknown"><child>ignored</child></futureTag>
+            </map>
+            """.trimIndent(),
+        )
+
+        val values = readBackupConfigXml(xmlFile)
+        assertEquals("legado", values["webDavDir"])
+        assertEquals(setOf("。", "！"), values["readAloudContentSplitSymbols"])
+
+        val xxeFile = File(folder.root, "xxe.xml")
+        xxeFile.writeText("""<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><map/>""")
+        assertThrows(IllegalArgumentException::class.java) {
+            readBackupConfigXml(xxeFile)
+        }
     }
 }
