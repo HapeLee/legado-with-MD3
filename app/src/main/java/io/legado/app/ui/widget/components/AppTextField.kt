@@ -13,6 +13,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -36,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -312,63 +314,36 @@ fun AppTextField(
 
     when (LegadoTheme.composeEngine) {
         ComposeEngine.Miuix -> {
-            val miuixColors = MiuixTextFieldDefaults.textFieldColors(
-                backgroundColor = if (backgroundColor != Color.Unspecified) {
-                    backgroundColor
+            MiuixStateTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = modifier,
+                enabled = enabled,
+                readOnly = readOnly,
+                colors = MiuixTextFieldDefaults.textFieldColors(
+                    backgroundColor = if (backgroundColor != Color.Unspecified) {
+                        backgroundColor
+                    } else {
+                        MiuixTheme.colorScheme.surfaceContainerHigh
+                    },
+                ),
+                label = label ?: placeholderText.orEmpty(),
+                useLabelAsPlaceholder = label == null && placeholderText != null,
+                leadingIcon = mergeFieldSlots(leadingIcon, prefix),
+                trailingIcon = mergeFieldSlots(suffix, trailingIcon),
+                outputTransformation = visualTransformation.toMiuixOutputTransformation(),
+                keyboardOptions = keyboardOptions,
+                keyboardActions = keyboardActions,
+                lineLimits = if (singleLine) {
+                    TextFieldLineLimits.SingleLine
                 } else {
-                    MiuixTheme.colorScheme.surfaceContainerHigh
+                    TextFieldLineLimits.MultiLine(
+                        minHeightInLines = minLines,
+                        maxHeightInLines = maxLines,
+                    )
                 },
+                interactionSource = interactionSource,
             )
-            when {
-                // state 版输入框没有 VisualTransformation：密码框只能继续走带视觉变换的旧重载，
-                // 直到有等价的安全输入能力再迁走。
-                visualTransformation != VisualTransformation.None -> {
-                    MiuixLegacyTextField(
-                        value = value,
-                        onValueChange = onValueChange,
-                        modifier = modifier,
-                        enabled = enabled,
-                        readOnly = readOnly,
-                        colors = miuixColors,
-                        label = label ?: placeholderText.orEmpty(),
-                        useLabelAsPlaceholder = label == null && placeholderText != null,
-                        leadingIcon = mergeFieldSlots(leadingIcon, prefix),
-                        trailingIcon = mergeFieldSlots(suffix, trailingIcon),
-                        visualTransformation = visualTransformation,
-                        keyboardOptions = keyboardOptions,
-                        keyboardActions = keyboardActions,
-                        singleLine = singleLine,
-                        maxLines = maxLines,
-                        minLines = minLines,
-                        interactionSource = interactionSource,
-                    )
-                }
-                else -> {
-                    MiuixStateTextField(
-                        value = value,
-                        onValueChange = onValueChange,
-                        modifier = modifier,
-                        enabled = enabled,
-                        readOnly = readOnly,
-                        colors = miuixColors,
-                        label = label ?: placeholderText.orEmpty(),
-                        useLabelAsPlaceholder = label == null && placeholderText != null,
-                        leadingIcon = mergeFieldSlots(leadingIcon, prefix),
-                        trailingIcon = mergeFieldSlots(suffix, trailingIcon),
-                        keyboardOptions = keyboardOptions,
-                        keyboardActions = keyboardActions,
-                        lineLimits = if (singleLine) {
-                            TextFieldLineLimits.SingleLine
-                        } else {
-                            TextFieldLineLimits.MultiLine(
-                                minHeightInLines = minLines,
-                                maxHeightInLines = maxLines,
-                            )
-                        },
-                        interactionSource = interactionSource,
-                    )
-                }
-            }
         }
         ComposeEngine.Oxygen, ComposeEngine.Material, ComposeEngine.Mochi, ComposeEngine.Coui -> {
             val resolvedColors = if (backgroundColor != Color.Unspecified) {
@@ -699,6 +674,7 @@ private fun MiuixStateTextField(
     trailingIcon: (@Composable () -> Unit)?,
     keyboardOptions: KeyboardOptions,
     keyboardActions: KeyboardActions,
+    outputTransformation: OutputTransformation?,
     lineLimits: TextFieldLineLimits,
     interactionSource: MutableInteractionSource?,
 ) {
@@ -727,52 +703,34 @@ private fun MiuixStateTextField(
         trailingIcon = trailingIcon,
         keyboardOptions = keyboardOptions,
         onKeyboardAction = keyboardActions.toKeyboardActionHandler(keyboardOptions.imeAction),
+        outputTransformation = outputTransformation,
         lineLimits = lineLimits,
         interactionSource = interactionSource,
     )
 }
 
-/** 视觉变换（密码遮挡）在 state 版没有等价能力，保留旧重载并局部关闭弃用告警。 */
-@Suppress("DEPRECATION")
-@Composable
-private fun MiuixLegacyTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    modifier: Modifier,
-    enabled: Boolean,
-    readOnly: Boolean,
-    colors: MiuixTextFieldColors,
-    label: String,
-    useLabelAsPlaceholder: Boolean,
-    leadingIcon: (@Composable () -> Unit)?,
-    trailingIcon: (@Composable () -> Unit)?,
-    visualTransformation: VisualTransformation,
-    keyboardOptions: KeyboardOptions,
-    keyboardActions: KeyboardActions,
-    singleLine: Boolean,
-    minLines: Int,
-    maxLines: Int,
-    interactionSource: MutableInteractionSource?,
-) {
-    MiuixTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = modifier,
-        enabled = enabled,
-        readOnly = readOnly,
-        colors = colors,
-        label = label,
-        useLabelAsPlaceholder = useLabelAsPlaceholder,
-        leadingIcon = leadingIcon,
-        trailingIcon = trailingIcon,
-        visualTransformation = visualTransformation,
-        keyboardOptions = keyboardOptions,
-        keyboardActions = keyboardActions,
-        singleLine = singleLine,
-        maxLines = maxLines,
-        minLines = minLines,
-        interactionSource = interactionSource,
-    )
+/**
+ * Miuix 的 state 版输入框不再接受 [VisualTransformation]，密码遮挡改写成输出变换：
+ * 逐字符替换为等长的遮挡字符，光标与选区映射因此仍是 1:1。
+ */
+private class PasswordMaskOutputTransformation(private val mask: Char) : OutputTransformation {
+    override fun TextFieldBuffer.transformOutput() {
+        if (length == 0) return
+        val masked = mask.toString()
+        for (index in 0 until length) {
+            replace(index, index + 1, masked)
+        }
+    }
+}
+
+/**
+ * 把调用方传入的视觉变换落到输出变换上。宿主的密码框统一使用 [PasswordVisualTransformation]；
+ * 其他变换按遮挡处理而不是原样显示，避免密码类内容明文外泄。
+ */
+private fun VisualTransformation.toMiuixOutputTransformation(): OutputTransformation? = when {
+    this == VisualTransformation.None -> null
+    this is PasswordVisualTransformation -> PasswordMaskOutputTransformation(mask)
+    else -> PasswordMaskOutputTransformation('•')
 }
 
 /**
