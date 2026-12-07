@@ -41,7 +41,7 @@ import splitties.init.injectAsAppCtx
 @Config(application = Application::class, sdk = [35], qualifiers = "w398dp-h800dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
-class AppTextFieldPasswordMaskTest {
+class AppTextFieldMiuixStateTest {
 
     @get:Rule
     val compose = createComposeRule()
