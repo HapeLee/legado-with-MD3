@@ -381,10 +381,7 @@ fun MainScreen(
         } else null
     } else null
     val miuixPageBackdrop = if (engine == ComposeEngine.Miuix && useLiquidGlass) {
-        rememberMiuixLayerBackdrop {
-            drawRect(floatingBarSurfaceColor)
-            drawContent()
-        }
+        rememberMiuixLayerBackdrop(backgroundColor = floatingBarSurfaceColor)
     } else null
     val floatingBarBackdrop = if (engine == ComposeEngine.Material && useLiquidGlass) {
         rememberLayerBackdrop {
