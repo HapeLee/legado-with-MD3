@@ -20,7 +20,7 @@ constraintlayoutCompose = "1.1.2"
 coreSplashscreen = "1.2.0"
 datastorePreferences = "1.2.1"
 # 与 vendored Miuix 源码（includeBuild）保持同一 KGP 版本，避免复合构建混用编译器。
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 kotlinxSerialization = "1.11.0"
 kotlinxCoroutinesAndroid = "1.11.0"
 kotlinxSerializationJson = "1.11.0"
