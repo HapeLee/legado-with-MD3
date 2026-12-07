@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -23,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -74,14 +77,27 @@ fun AppAlertDialog(
     confirmEnabled: Boolean = true,
     dismissText: String = "取消",
     onDismiss: (() -> Unit)? = null,
+    contentMaxHeight: Dp? = null,
+    fixedContentHeight: Boolean = false,
+    actionTopPadding: Dp? = null,
+    /** 为 false 时禁止点遮罩或按返回键关闭（用于进行中的备份/恢复等不可中断进度弹窗）。 */
+    dismissible: Boolean = true,
 ) {
+    val safeOnDismissRequest: () -> Unit = {
+        if (dismissible) onDismissRequest()
+    }
     when (composeEngine) {
         ComposeEngine.Oxygen -> {
             io.oxygenx.material3.ProvideMaterial3Content {
                 if (show) {
                     io.oxygenx.ui.basic.AlertDialog(
-                        onDismissRequest = onDismissRequest,
+                        onDismissRequest = safeOnDismissRequest,
                         modifier = modifier,
+                        properties = DialogProperties(
+                            dismissOnBackPress = dismissible,
+                            dismissOnClickOutside = dismissible,
+                            usePlatformDefaultWidth = false,
+                        ),
                         title = title?.let { value ->
                             {
                                 DisableEInkDialogWindowEffects()
@@ -92,7 +108,12 @@ fun AppAlertDialog(
                             {
                                 DisableEInkDialogWindowEffects()
                                 ProvideAppDensity {
-                                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                                    Column(
+                                        modifier = dialogContentModifier(
+                                            contentMaxHeight = contentMaxHeight,
+                                            fixedContentHeight = fixedContentHeight,
+                                        )
+                                    ) {
                                         text?.let { value -> SelectionContainer { io.legado.app.ui.widget.components.text.AppText(value) } }
                                         content?.invoke()
                                     }
@@ -138,7 +159,12 @@ fun AppAlertDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(top = 12.dp)
-                                    .verticalScroll(rememberScrollState())
+                                    .then(
+                                        dialogContentModifier(
+                                            contentMaxHeight = contentMaxHeight,
+                                            fixedContentHeight = fixedContentHeight,
+                                        )
+                                    )
                             ) {
                                 content()
                             }
@@ -148,7 +174,7 @@ fun AppAlertDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 24.dp),
+                                    .padding(top = actionTopPadding ?: 24.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -199,7 +225,7 @@ fun AppAlertDialog(
             }
             if (useGlassContainer) {
                 GlassDialog(
-                    onDismissRequest = onDismissRequest,
+                    onDismissRequest = safeOnDismissRequest,
                     show = show,
                     backdrop = backdrop,
                     modifier = modifier,
@@ -213,7 +239,7 @@ fun AppAlertDialog(
                     modifier = modifier,
                     title = title,
                     summary = text,
-                    onDismissRequest = onDismissRequest,
+                    onDismissRequest = if (dismissible) onDismissRequest else null,
                     content = dialogBody,
                 )
             }
@@ -224,27 +250,50 @@ fun AppAlertDialog(
             CompositionLocalProvider(LocalMochiBackdrop provides backdrop) {
                 MochiDialog(
                     visible = show,
-                    onDismissRequest = onDismissRequest,
+                    onDismissRequest = safeOnDismissRequest,
                     title = title.orEmpty(),
                     modifier = modifier,
-                    dismissOnOutsideTap = true,
+                    dismissOnOutsideTap = dismissible,
+                    dismissOnBack = dismissible,
                     // Native actions auto-dismiss. Forms keep ownership of their asynchronous
                     // confirmation and validation, so render the app buttons in the content slot.
                     actions = persistentListOf(),
                 ) {
                     DisableEInkDialogWindowEffects()
                     ProvideAppDensity {
+                        val useScopedContentHeight = content != null && (contentMaxHeight != null || fixedContentHeight)
                         Column(
-                            mochiOverlayContentModifier(onDismissRequest, title)
-                                .verticalScroll(rememberScrollState())
+                            modifier = mochiOverlayContentModifier(safeOnDismissRequest, title)
+                                .then(
+                                    if (useScopedContentHeight) Modifier
+                                    else Modifier.verticalScroll(rememberScrollState())
+                                )
                         ) {
                             if (text != null) SelectionContainer {
                                 Text(text, Modifier.padding(bottom = if (content != null) 16.dp else 0.dp))
                             }
-                            content?.invoke()
+                            if (content != null) {
+                                if (useScopedContentHeight) {
+                                    // 定高/限高只作用在内容区容器，避免 fillMaxHeight 内容把底部操作按钮挤出弹窗可视区域。
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(
+                                                dialogContentModifier(
+                                                    contentMaxHeight = contentMaxHeight,
+                                                    fixedContentHeight = fixedContentHeight,
+                                                )
+                                            )
+                                    ) {
+                                        content()
+                                    }
+                                } else {
+                                    content()
+                                }
+                            }
                             if (onDismiss != null || onConfirm != null) {
                                 Row(
-                                    Modifier.fillMaxWidth().padding(top = 20.dp),
+                                    Modifier.fillMaxWidth().padding(top = actionTopPadding ?: 20.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     if (onDismiss != null) SecondaryButton(
@@ -266,7 +315,11 @@ fun AppAlertDialog(
             val isEInkTheme = uiConfig.isEInkTheme
             if (show) {
                 AlertDialog(
-                    onDismissRequest = onDismissRequest,
+                    onDismissRequest = safeOnDismissRequest,
+                    properties = DialogProperties(
+                        dismissOnBackPress = dismissible,
+                        dismissOnClickOutside = dismissible,
+                    ),
                     modifier = modifier.then(
                         if (isEInkTheme) {
                             Modifier.border(
@@ -288,7 +341,10 @@ fun AppAlertDialog(
                         DisableEInkDialogWindowEffects()
                         ProvideAppDensity {
                             Column(
-                                modifier = Modifier.verticalScroll(rememberScrollState())
+                                modifier = dialogContentModifier(
+                                    contentMaxHeight = contentMaxHeight,
+                                    fixedContentHeight = fixedContentHeight,
+                                )
                             ) {
                                 if (text != null) {
                                     SelectionContainer {
@@ -337,7 +393,7 @@ fun AppAlertDialog(
             val dark = CouiTheme.isDark
             CouiDialog(
                 modifier = modifier,
-                onDismissRequest = onDismissRequest,
+                onDismissRequest = safeOnDismissRequest,
                 title = title,
                 message = text,
                 dark = dark,
@@ -355,6 +411,8 @@ fun AppAlertDialog(
                 material = if (useMaterial) CouiDialogDefaults.material(dark) else null,
                 backdrop = windowBackdrop.takeIf { useMaterial },
                 properties = DialogProperties(
+                    dismissOnBackPress = dismissible,
+                    dismissOnClickOutside = dismissible,
                     usePlatformDefaultWidth = false,
                     windowTitle = title.orEmpty(),
                 ),
@@ -363,6 +421,8 @@ fun AppAlertDialog(
                 DisableEInkDialogWindowEffects()
                 if (content != null) {
                     ProvideAppDensity {
+                        // CouiDialog 外层自带 verticalScroll（会传无限高度约束）；
+                        // 这里直接把定高/限高加在内容容器上，保证内部 LazyColumn/weight 能获得有限高度并正常显示。
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -379,6 +439,13 @@ fun AppAlertDialog(
                                     } else {
                                         0.dp
                                     },
+                                )
+                                .then(
+                                    dialogContentModifier(
+                                        contentMaxHeight = contentMaxHeight,
+                                        fixedContentHeight = fixedContentHeight,
+                                        enableScrollWhenUnfixed = false,
+                                    )
                                 )
                         ) {
                             content()
@@ -407,6 +474,10 @@ fun <T> AppAlertDialog(
     dismissText: String = "取消",
     onDismiss: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    contentMaxHeight: Dp? = null,
+    fixedContentHeight: Boolean = false,
+    actionTopPadding: Dp? = null,
+    dismissible: Boolean = true,
     content: (@Composable (T) -> Unit)? = null,
 ) {
     var cachedData by remember { mutableStateOf(data) }
@@ -435,9 +506,33 @@ fun <T> AppAlertDialog(
             confirmEnabled = confirmEnabled,
             dismissText = dismissText,
             onDismiss = onDismiss,
+            contentMaxHeight = contentMaxHeight,
+            fixedContentHeight = fixedContentHeight,
+            actionTopPadding = actionTopPadding,
+            dismissible = dismissible,
             content = content?.let { { it(currentData) } },
         )
     }
+}
+
+@Composable
+private fun dialogContentModifier(
+    contentMaxHeight: Dp?,
+    fixedContentHeight: Boolean,
+    enableScrollWhenUnfixed: Boolean = true,
+): Modifier {
+    val heightModifier = when {
+        contentMaxHeight == null -> Modifier
+        fixedContentHeight -> Modifier.height(contentMaxHeight)
+        else -> Modifier.heightIn(max = contentMaxHeight)
+    }
+    return heightModifier.then(
+        if (!enableScrollWhenUnfixed || fixedContentHeight) {
+            Modifier
+        } else {
+            Modifier.verticalScroll(rememberScrollState())
+        }
+    )
 }
 
 /**
