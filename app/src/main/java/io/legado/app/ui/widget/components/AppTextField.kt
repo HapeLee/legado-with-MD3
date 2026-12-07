@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActionScope
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
@@ -14,11 +15,17 @@ import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TextFieldLabelPosition
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -28,6 +35,7 @@ import io.legado.app.R
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -36,9 +44,11 @@ import io.legado.app.ui.theme.ComposeEngine
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.coui.AppCouiTextField
 import io.legado.app.ui.widget.components.text.AppText
+import kotlinx.coroutines.flow.distinctUntilChanged
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.basic.InputField as MiuixSearchBarInputField
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
+import top.yukonga.miuix.kmp.basic.TextFieldColors as MiuixTextFieldColors
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults as MiuixTextFieldDefaults
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -302,31 +312,63 @@ fun AppTextField(
 
     when (LegadoTheme.composeEngine) {
         ComposeEngine.Miuix -> {
-            MiuixTextField(
-                value = value,
-                onValueChange = onValueChange,
-                modifier = modifier,
-                enabled = enabled,
-                readOnly = readOnly,
-                colors = MiuixTextFieldDefaults.textFieldColors(
-                    backgroundColor = if (backgroundColor != Color.Unspecified) {
-                        backgroundColor
-                    } else {
-                        MiuixTheme.colorScheme.surfaceContainerHigh
-                    },
-                ),
-                label = label ?: placeholderText.orEmpty(),
-                useLabelAsPlaceholder = label == null && placeholderText != null,
-                leadingIcon = mergeFieldSlots(leadingIcon, prefix),
-                trailingIcon = mergeFieldSlots(suffix, trailingIcon),
-                visualTransformation = visualTransformation,
-                keyboardOptions = keyboardOptions,
-                keyboardActions = keyboardActions,
-                singleLine = singleLine,
-                maxLines = maxLines,
-                minLines = minLines,
-                interactionSource = interactionSource
+            val miuixColors = MiuixTextFieldDefaults.textFieldColors(
+                backgroundColor = if (backgroundColor != Color.Unspecified) {
+                    backgroundColor
+                } else {
+                    MiuixTheme.colorScheme.surfaceContainerHigh
+                },
             )
+            when {
+                // state 版输入框没有 VisualTransformation：密码框只能继续走带视觉变换的旧重载，
+                // 直到有等价的安全输入能力再迁走。
+                visualTransformation != VisualTransformation.None -> {
+                    MiuixLegacyTextField(
+                        value = value,
+                        onValueChange = onValueChange,
+                        modifier = modifier,
+                        enabled = enabled,
+                        readOnly = readOnly,
+                        colors = miuixColors,
+                        label = label ?: placeholderText.orEmpty(),
+                        useLabelAsPlaceholder = label == null && placeholderText != null,
+                        leadingIcon = mergeFieldSlots(leadingIcon, prefix),
+                        trailingIcon = mergeFieldSlots(suffix, trailingIcon),
+                        visualTransformation = visualTransformation,
+                        keyboardOptions = keyboardOptions,
+                        keyboardActions = keyboardActions,
+                        singleLine = singleLine,
+                        maxLines = maxLines,
+                        minLines = minLines,
+                        interactionSource = interactionSource,
+                    )
+                }
+                else -> {
+                    MiuixStateTextField(
+                        value = value,
+                        onValueChange = onValueChange,
+                        modifier = modifier,
+                        enabled = enabled,
+                        readOnly = readOnly,
+                        colors = miuixColors,
+                        label = label ?: placeholderText.orEmpty(),
+                        useLabelAsPlaceholder = label == null && placeholderText != null,
+                        leadingIcon = mergeFieldSlots(leadingIcon, prefix),
+                        trailingIcon = mergeFieldSlots(suffix, trailingIcon),
+                        keyboardOptions = keyboardOptions,
+                        keyboardActions = keyboardActions,
+                        lineLimits = if (singleLine) {
+                            TextFieldLineLimits.SingleLine
+                        } else {
+                            TextFieldLineLimits.MultiLine(
+                                minHeightInLines = minLines,
+                                maxHeightInLines = maxLines,
+                            )
+                        },
+                        interactionSource = interactionSource,
+                    )
+                }
+            }
         }
         ComposeEngine.Oxygen, ComposeEngine.Material, ComposeEngine.Mochi, ComposeEngine.Coui -> {
             val resolvedColors = if (backgroundColor != Color.Unspecified) {
@@ -637,4 +679,123 @@ private fun appTextFieldShape(): Shape = when (LegadoTheme.composeEngine) {
     ComposeEngine.Coui -> CouiTextFieldDefaults.shape
     ComposeEngine.Oxygen -> io.oxygenx.ui.basic.TextFieldDefaults.shape
     else -> TextFieldDefaults.shape
+}
+
+/**
+ * Miuix 的 state 版输入框把受控值交给 `TextFieldState`，这里负责与宿主的 String 值双向同步：
+ * 外部值变化（切换条目、程序化清空）回写输入框；输入框自身变化只在确实不同时回调，避免回环。
+ */
+@Composable
+private fun MiuixStateTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier,
+    enabled: Boolean,
+    readOnly: Boolean,
+    colors: MiuixTextFieldColors,
+    label: String,
+    useLabelAsPlaceholder: Boolean,
+    leadingIcon: (@Composable () -> Unit)?,
+    trailingIcon: (@Composable () -> Unit)?,
+    keyboardOptions: KeyboardOptions,
+    keyboardActions: KeyboardActions,
+    lineLimits: TextFieldLineLimits,
+    interactionSource: MutableInteractionSource?,
+) {
+    val fieldState = rememberTextFieldState(value)
+    val latestValue by rememberUpdatedState(value)
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    LaunchedEffect(value) {
+        if (fieldState.text.toString() != value) {
+            fieldState.setTextAndPlaceCursorAtEnd(value)
+        }
+    }
+    LaunchedEffect(fieldState) {
+        snapshotFlow { fieldState.text.toString() }
+            .distinctUntilChanged()
+            .collect { text -> if (text != latestValue) latestOnValueChange(text) }
+    }
+    MiuixTextField(
+        state = fieldState,
+        modifier = modifier,
+        enabled = enabled,
+        readOnly = readOnly,
+        colors = colors,
+        label = label,
+        useLabelAsPlaceholder = useLabelAsPlaceholder,
+        leadingIcon = leadingIcon,
+        trailingIcon = trailingIcon,
+        keyboardOptions = keyboardOptions,
+        onKeyboardAction = keyboardActions.toKeyboardActionHandler(keyboardOptions.imeAction),
+        lineLimits = lineLimits,
+        interactionSource = interactionSource,
+    )
+}
+
+/** 视觉变换（密码遮挡）在 state 版没有等价能力，保留旧重载并局部关闭弃用告警。 */
+@Suppress("DEPRECATION")
+@Composable
+private fun MiuixLegacyTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier,
+    enabled: Boolean,
+    readOnly: Boolean,
+    colors: MiuixTextFieldColors,
+    label: String,
+    useLabelAsPlaceholder: Boolean,
+    leadingIcon: (@Composable () -> Unit)?,
+    trailingIcon: (@Composable () -> Unit)?,
+    visualTransformation: VisualTransformation,
+    keyboardOptions: KeyboardOptions,
+    keyboardActions: KeyboardActions,
+    singleLine: Boolean,
+    minLines: Int,
+    maxLines: Int,
+    interactionSource: MutableInteractionSource?,
+) {
+    MiuixTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        enabled = enabled,
+        readOnly = readOnly,
+        colors = colors,
+        label = label,
+        useLabelAsPlaceholder = useLabelAsPlaceholder,
+        leadingIcon = leadingIcon,
+        trailingIcon = trailingIcon,
+        visualTransformation = visualTransformation,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        singleLine = singleLine,
+        maxLines = maxLines,
+        minLines = minLines,
+        interactionSource = interactionSource,
+    )
+}
+
+/**
+ * state 版只回调「执行默认动作」的 lambda，拿不到具体 IME 动作；用配置的 [imeAction] 反查旧
+ * [KeyboardActions]，没有对应处理器时返回 null，交回框架默认动作。
+ */
+private fun KeyboardActions.toKeyboardActionHandler(imeAction: ImeAction): KeyboardActionHandler? {
+    val handler = when (imeAction) {
+        ImeAction.Done -> onDone
+        ImeAction.Go -> onGo
+        ImeAction.Next -> onNext
+        ImeAction.Previous -> onPrevious
+        ImeAction.Search -> onSearch
+        ImeAction.Send -> onSend
+        else -> null
+    } ?: return null
+    return object : KeyboardActionHandler {
+        override fun onKeyboardAction(performDefaultAction: () -> Unit) {
+            handler.invoke(
+                object : KeyboardActionScope {
+                    override fun defaultKeyboardAction(imeAction: ImeAction) = performDefaultAction()
+                },
+            )
+        }
+    }
 }
