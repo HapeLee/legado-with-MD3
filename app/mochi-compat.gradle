@@ -41,9 +41,12 @@ buildscript {
 // generated script class. Lint remains enabled, including analysis of this build logic.
 // This transform patches the pinned Mochi fork artifact before AGP extracts classes,
 // so unit tests, D8 and R8 all see the patched bytecode:
-//  1. Redirect the one Backdrop 1.x call to the app shim. The host class is found by
-//     scanning every class for the call, not by a fixed file name: upstream 0.3.x moved
-//     the glass engine out of GlassPipelineKt, and the call site may move again.
+//  1. Redirect any Backdrop 1.x `effects.RenderEffectKt.effect` call to the app shim.
+//     The host class is found by scanning every class for the call, not by a fixed file
+//     name: upstream moves the glass engine between releases. Since Mochi 0.4.0 the
+//     glass engine calls Compose's `asComposeRenderEffect` directly and no longer hits
+//     that 1.x overload, so zero call sites is the expected state; the rewrite still
+//     applies if a future pin brings the old call back.
 //  2. Rewrite material-color-utilities' DynamicScheme owner, which moved from
 //     com.materialkolor.scheme to com.materialkolor.dynamiccolor in 6.0.0. Mochi 0.2.0
 //     was compiled against 4.1.1 and the app resolves 6.0.0 (required by material3 1.5),
@@ -73,8 +76,8 @@ abstract class MochiCompatTransform implements TransformAction<TransformParamete
         // [0] Backdrop call sites, [1] DynamicScheme references.
         int[] patches = [0, 0] as int[]
         byte[] patched = rewriteArchive(input.bytes, false, patches)
-        if (patches[0] != 1) {
-            throw new IllegalStateException("Mochi Backdrop patch expected one call in ${input.name}; found ${patches[0]}. Review the pinned fork and MochiBackdropCompat.")
+        if (patches[0] > 1) {
+            throw new IllegalStateException("Mochi Backdrop patch is ambiguous: found ${patches[0]} calls in ${input.name}. Review the pinned fork and MochiBackdropCompat.")
         }
         if (patches[1] < 1) {
             throw new IllegalStateException("Mochi DynamicScheme patch expected references in ${input.name}; found ${patches[1]}. Review the pinned fork.")
