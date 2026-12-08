@@ -19,8 +19,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -132,6 +134,21 @@ private fun ReadMenuLiquidSlider(
         Color.White.copy(alpha = 0.9f).compositeOver(LegadoTheme.colorScheme.surfaceContainerLow)
     val enabledAlpha = if (enabled) 1f else 0.38f
 
+    // Keep callbacks fresh without recreating an in-flight drag animation.
+    val currentEnabled by rememberUpdatedState(enabled)
+    // Local function references can compare equal even when their captured state changes.
+    var currentOnValueChange by remember {
+        mutableStateOf(onValueChange, referentialEqualityPolicy())
+    }
+    var currentOnValueCommit by remember {
+        mutableStateOf(onValueCommit, referentialEqualityPolicy())
+    }
+    var currentOnValueChangeFinished by remember {
+        mutableStateOf(onValueChangeFinished, referentialEqualityPolicy())
+    }
+    currentOnValueChange = onValueChange
+    currentOnValueCommit = onValueCommit
+    currentOnValueChangeFinished = onValueChangeFinished
     val trackBackdrop = rememberLayerBackdrop()
 
     BoxWithConstraints(
@@ -149,12 +166,12 @@ private fun ReadMenuLiquidSlider(
                     disabled()
                 }
                 setProgress { target ->
-                    if (!enabled) {
+                    if (!currentEnabled) {
                         false
                     } else {
                         val nextValue = target.coerceIn(valueRange)
-                        onValueChange(nextValue)
-                        onValueCommit?.invoke(nextValue) ?: onValueChangeFinished?.invoke()
+                        currentOnValueChange(nextValue)
+                        currentOnValueCommit?.invoke(nextValue) ?: currentOnValueChangeFinished?.invoke()
                         true
                     }
                 }
@@ -178,18 +195,22 @@ private fun ReadMenuLiquidSlider(
                     pressedScale = 1.5f,
                     onDragStarted = {},
                     onDragStopped = {
-                        onValueChange(targetValue)
-                        onValueCommit?.invoke(targetValue) ?: onValueChangeFinished?.invoke()
+                        if (currentEnabled) {
+                            currentOnValueChange(targetValue)
+                            currentOnValueCommit?.invoke(targetValue) ?: currentOnValueChangeFinished?.invoke()
+                        }
                     },
                     onDrag = { _, dragAmount ->
-                        val delta = range * (dragAmount.x / trackWidth)
-                        val nextValue = if (isLtr) {
-                            (targetValue + delta).coerceIn(valueRange)
-                        } else {
-                            (targetValue - delta).coerceIn(valueRange)
+                        if (currentEnabled) {
+                            val delta = range * (dragAmount.x / trackWidth)
+                            val nextValue = if (isLtr) {
+                                (targetValue + delta).coerceIn(valueRange)
+                            } else {
+                                (targetValue - delta).coerceIn(valueRange)
+                            }
+                            updateValue(nextValue)
+                            currentOnValueChange(nextValue)
                         }
-                        updateValue(nextValue)
-                        onValueChange(nextValue)
                     },
                 )
             }
@@ -225,16 +246,17 @@ private fun ReadMenuLiquidSlider(
                             drawRect(trackColor.copy(alpha = enabledAlpha))
                         },
                     )
-                    .pointerInput(enabled, animationScope, isLtr, trackWidth) {
+                    .pointerInput(enabled, dampedDragAnimation) {
                         if (!enabled) return@pointerInput
                         detectTapGestures { position ->
+                            if (!currentEnabled) return@detectTapGestures
                             val delta = range * (position.x / trackWidth)
                             val targetValue =
                                 (if (isLtr) rangeStart + delta else rangeEnd - delta)
                                     .coerceIn(valueRange)
                             dampedDragAnimation.animateToValue(targetValue)
-                            onValueChange(targetValue)
-                            onValueCommit?.invoke(targetValue) ?: onValueChangeFinished?.invoke()
+                            currentOnValueChange(targetValue)
+                            currentOnValueCommit?.invoke(targetValue) ?: currentOnValueChangeFinished?.invoke()
                         }
                     }
                     .height(6f.dp)
