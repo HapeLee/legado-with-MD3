@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsEnabled
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import io.legado.app.domain.model.settings.AppUiConfiguration
@@ -186,6 +188,165 @@ class ReadMenuSliderInteractionTest {
             assertEquals(1, commits.size)
             assertEquals(200f, commits.single().first)
             assertEquals(150f, commits.single().second, 1f)
+        }
+    }
+
+    @Test
+    fun glassThumbDragUsesNewRangeAfterAnEarlierDrag() {
+        val maximum = mutableStateOf(100f)
+        val value = mutableStateOf(50f)
+        val commits = mutableListOf<Float>()
+        show {
+            ReadMenuSlider(
+                value = value.value,
+                onValueChange = { value.value = it },
+                onValueCommit = { commits += it },
+                valueRange = 0f..maximum.value,
+                modifier = Modifier.width(240.dp),
+                backdrop = rememberLayerBackdrop(),
+                glassThumbEnabled = true,
+                accessibilityLabel = "Slider",
+            )
+        }
+        val slider = compose.onNodeWithContentDescription("Slider")
+        // Activate the thumb's pointer-input coroutine before replacing its animation.
+        startDrag(slider)
+        slider.performTouchInput { up() }
+        compose.runOnIdle {
+            assertEquals(70f, commits.single(), 1f)
+            commits.clear()
+            maximum.value = 200f
+            value.value = 100f
+        }
+
+        startDrag(slider)
+        slider.performTouchInput { up() }
+        compose.runOnIdle {
+            assertEquals(1, commits.size)
+            assertEquals("The new range maps a 20% drag to 40 units", 140f, commits.single(), 1f)
+            assertEquals(140f, value.value, 1f)
+        }
+    }
+
+    @Test
+    fun glassThumbDragUsesNewLayoutDirectionAfterAnEarlierDrag() {
+        val direction = mutableStateOf(LayoutDirection.Ltr)
+        val value = mutableStateOf(50f)
+        val commits = mutableListOf<Float>()
+        show {
+            CompositionLocalProvider(LocalLayoutDirection provides direction.value) {
+                ReadMenuSlider(
+                    value = value.value,
+                    onValueChange = { value.value = it },
+                    onValueCommit = { commits += it },
+                    valueRange = 0f..100f,
+                    modifier = Modifier.width(240.dp),
+                    backdrop = rememberLayerBackdrop(),
+                    glassThumbEnabled = true,
+                    accessibilityLabel = "Slider",
+                )
+            }
+        }
+        val slider = compose.onNodeWithContentDescription("Slider")
+        startDrag(slider)
+        slider.performTouchInput { up() }
+        compose.runOnIdle {
+            assertEquals(70f, commits.single(), 1f)
+            commits.clear()
+            direction.value = LayoutDirection.Rtl
+            value.value = 50f
+        }
+
+        startDrag(slider)
+        slider.performTouchInput { up() }
+        compose.runOnIdle {
+            assertEquals(1, commits.size)
+            assertEquals("Dragging right must decrease the value in RTL", 30f, commits.single(), 1f)
+            assertEquals(30f, value.value, 1f)
+        }
+    }
+
+    @Test
+    fun changingGlassRangeDuringDragCancelsWithoutPreviewingOrCommittingTheOldValue() {
+        val maximum = mutableStateOf(100f)
+        val value = mutableStateOf(50f)
+        val changes = mutableListOf<Float>()
+        val commits = mutableListOf<Float>()
+        show {
+            ReadMenuSlider(
+                value = value.value,
+                onValueChange = { changes += it; value.value = it },
+                onValueCommit = { commits += it },
+                valueRange = 0f..maximum.value,
+                modifier = Modifier.width(240.dp),
+                backdrop = rememberLayerBackdrop(),
+                glassThumbEnabled = true,
+                accessibilityLabel = "Slider",
+            )
+        }
+        val slider = compose.onNodeWithContentDescription("Slider")
+        startDrag(slider)
+        var previewCount = 0
+        compose.runOnIdle {
+            assertEquals(70f, value.value, 1f)
+            assertTrue(commits.isEmpty())
+            previewCount = changes.size
+            maximum.value = 200f
+            value.value = 100f
+        }
+        compose.runOnIdle {
+            assertEquals("Cancelling the old thumb must not preview its value", previewCount, changes.size)
+            assertEquals(100f, value.value, 1f)
+            assertTrue("Replacing the animation must not commit the old chapter's value", commits.isEmpty())
+        }
+        slider.performTouchInput { up() }
+        compose.runOnIdle {
+            assertEquals(previewCount, changes.size)
+            assertTrue(commits.isEmpty())
+        }
+
+        startDrag(slider)
+        slider.performTouchInput { up() }
+        compose.runOnIdle {
+            assertEquals(1, commits.size)
+            assertEquals(140f, commits.single(), 1f)
+            assertEquals(140f, value.value, 1f)
+        }
+    }
+
+    @Test
+    fun glassThumbDragUsesNewWidthAfterAnEarlierDrag() {
+        val width = mutableStateOf(240.dp)
+        val value = mutableStateOf(50f)
+        val commits = mutableListOf<Float>()
+        show {
+            ReadMenuSlider(
+                value = value.value,
+                onValueChange = { value.value = it },
+                onValueCommit = { commits += it },
+                valueRange = 0f..100f,
+                modifier = Modifier.width(width.value),
+                backdrop = rememberLayerBackdrop(),
+                glassThumbEnabled = true,
+                accessibilityLabel = "Slider",
+            )
+        }
+        val slider = compose.onNodeWithContentDescription("Slider")
+        startDrag(slider)
+        slider.performTouchInput { up() }
+        compose.runOnIdle {
+            assertEquals(70f, commits.single(), 1f)
+            commits.clear()
+            width.value = 360.dp
+            value.value = 50f
+        }
+
+        startDrag(slider)
+        slider.performTouchInput { up() }
+        compose.runOnIdle {
+            assertEquals(1, commits.size)
+            assertEquals("Drag mapping must use the resized track width", 70f, commits.single(), 1f)
+            assertEquals(70f, value.value, 1f)
         }
     }
 
