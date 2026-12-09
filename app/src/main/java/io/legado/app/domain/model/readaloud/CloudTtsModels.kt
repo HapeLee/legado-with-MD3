@@ -76,7 +76,7 @@ val CloudTtsProviderType.profile: CloudTtsProviderProfile
         CloudTtsProviderType.Mimo -> CloudTtsProviderProfile(
             displayName = "Xiaomi MiMo",
             defaultModel = "mimo-v2.5-tts",
-            audioFormats = listOf("wav"),
+            audioFormats = listOf("mp3"),
         )
         CloudTtsProviderType.BreezeTts -> CloudTtsProviderProfile(
             displayName = "Breeze TTS",
