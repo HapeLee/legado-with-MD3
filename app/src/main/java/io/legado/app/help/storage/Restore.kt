@@ -373,20 +373,6 @@ object Restore : KoinComponent {
             }?.onFailure {
                 AppLog.put("恢复阅读界面出错\n${it.localizedMessage}", it)
             }
-            // 两个文件都落地后再整体重读：分开重读会让 shareConfig 的兜底
-            // （configList[5]）取到还没被覆盖的旧列表。refresh 顺带发布 state。
-            get<ReadStyleGateway>().refresh()
-            // refresh 只重建 Compose 侧 state；阅读器开着时渲染层的两份快照（RenderStyle/
-            // TipStyle）与已排版内容不会跟着刷新，得走配置总线让 controller 重建并重排。
-            // 阅读器没开时无人消费，重开后由 Compose 阅读路由的分页重建入口兜底。
-            ReadConfigUpdateBus.post(
-                setOf(
-                    ConfigUpdateAction.UpdateBackground,
-                    ConfigUpdateAction.UpdateStyle,
-                    ConfigUpdateAction.ReloadContent,
-                    ConfigUpdateAction.RebuildWholeBookPageIndex,
-                )
-            )
         }
         // 恢复段评气泡包：新版备份是整棵 bubblePackages/ 目录，走目录事务整体替换；
         // 旧版备份（bubblePackages.zip）仍按逐包原子安装合并，老备份不能失效。
@@ -414,6 +400,22 @@ object Restore : KoinComponent {
             } catch (e: Exception) {
                 AppLog.put("恢复配置 XML 出错\n${e.localizedMessage}", e)
             }
+        }
+        if (!BackupConfig.ignoreReadConfig) {
+            // 两个阅读配置文件与 config.xml（含 readStyleSelect / shareLayout）都落地后再整体重读，
+            // 既避免 shareConfig 兜底取到旧列表，也保证发布的样式状态与恢复后的选中样式、共享开关一致。
+            get<ReadStyleGateway>().refresh()
+            // refresh 只重建 Compose 侧 state；阅读器开着时渲染层的两份快照（RenderStyle/
+            // TipStyle）与已排版内容不会跟着刷新，得走配置总线让 controller 重建并重排。
+            // 阅读器没开时无人消费，重开后由 Compose 阅读路由的分页重建入口兜底。
+            ReadConfigUpdateBus.post(
+                setOf(
+                    ConfigUpdateAction.UpdateBackground,
+                    ConfigUpdateAction.UpdateStyle,
+                    ConfigUpdateAction.ReloadContent,
+                    ConfigUpdateAction.RebuildWholeBookPageIndex,
+                )
+            )
         }
 
         appCtx.toastOnUi(R.string.restore_success)

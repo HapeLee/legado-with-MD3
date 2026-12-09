@@ -9,6 +9,7 @@ import io.legado.app.data.entities.TxtTocRule
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.config.ThemeConfigStore
 import io.legado.app.help.config.ReadBookConfig
+import io.legado.app.help.config.parseReadStyleConfigList
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.model.BookCover
 import io.legado.app.utils.GSON
@@ -72,7 +73,7 @@ object DefaultData {
             appCtx.assets.open("defaultData/${ReadBookConfig.configFileName}")
                 .readBytes()
         )
-        GSON.fromJsonArray<ReadBookConfig.Config>(json).getOrNull()
+        parseReadStyleConfigList(GSON, json).getOrNull()
             ?: emptyList()
     }
 

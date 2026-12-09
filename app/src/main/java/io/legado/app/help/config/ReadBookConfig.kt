@@ -223,7 +223,7 @@ object ReadBookConfig {
     val config get() = if (shareLayout) shareConfig else durConfig
 
     val bgAlpha: Int
-        get() = config.bgAlpha
+        get() = config.bgAlpha.coerceIn(0, 100)
 
     val pageAnim: Int
         get() = config.curPageAnim()
@@ -275,16 +275,16 @@ object ReadBookConfig {
         get() = config.shadowDy
 
     val textSize: Int
-        get() = config.textSize
+        get() = config.textSize.takeIf { it > 0 } ?: 20
 
     val letterSpacing: Float
         get() = config.letterSpacing
 
     val lineSpacingExtra: Int
-        get() = config.lineSpacingExtra
+        get() = config.lineSpacingExtra.takeIf { it > 0 } ?: 12
 
     val titleLineSpacingExtra: Int
-        get() = config.titleLineSpacingExtra
+        get() = config.titleLineSpacingExtra.takeIf { it > 0 } ?: 12
 
     val titleLineSpacingSub: Int
         get() = config.titleLineSpacingSub
@@ -312,8 +312,8 @@ object ReadBookConfig {
         get() = config.titleSegType
 
     val titleSegScaling: Float
-        //旧版本可能存入负值，负值非法，回落到默认比例
-        get() = config.titleSegScaling.let { if (it < 0f) 1f else it.coerceAtMost(2f) }
+        //旧版本可能存入负值或异常浮点，非法值回落到默认比例
+        get() = config.titleSegScaling.let { if (it.isNaN() || it < 0f) 1f else it.coerceAtMost(2f) }
 
     val titleSegDistance: Int
         get() = config.titleSegDistance
@@ -703,8 +703,102 @@ object ReadBookConfig {
          * 实际渲染用的标题字号（sp）。相对模式 = 正文字号 + 偏移（与旧 View 版
          * `textSize + titleSize` 完全一致），绝对模式直接用自身。
          */
-        fun resolvedTitleSizeSp(): Int =
-            (if (isTitleSizeRelative()) textSize + titleSize else titleSize).coerceAtLeast(1)
+        fun resolvedTitleSizeSp(): Int {
+            val safeTextSize = textSize.takeIf { it > 0 } ?: 20
+            return (if (isTitleSizeRelative()) safeTextSize + titleSize else titleSize).coerceAtLeast(1)
+        }
+
+        /**
+         * 幂等规范化：修复缺字段、显式 null、原版 `tipColor` 迁移以及会导致重叠或异常的非法数值。
+         */
+        internal fun normalized(
+            legacyTipColor: Int? = null,
+            hasExplicitTipHeaderColor: Boolean = true,
+            hasExplicitTipFooterColor: Boolean = true,
+        ): Config {
+            val defaults = Config()
+            val migratedTipColor = legacyTipColor?.takeIf { it != 0 }
+            val resolvedTipHeaderColor =
+                if (!hasExplicitTipHeaderColor && migratedTipColor != null) {
+                    migratedTipColor
+                } else {
+                    tipHeaderColor
+                }
+            val resolvedTipFooterColor =
+                if (!hasExplicitTipFooterColor && migratedTipColor != null) {
+                    migratedTipColor
+                } else {
+                    tipFooterColor
+                }
+            val safeId = nonNullString(id, "").ifBlank { UUID.randomUUID().toString() }
+            return copy(
+                name = nonNullString(name, defaults.name),
+                bgStr = nonNullString(bgStr, defaults.bgStr),
+                bgStrNight = nonNullString(bgStrNight, defaults.bgStrNight),
+                menuBgColor = nonNullString(menuBgColor, defaults.menuBgColor),
+                menuAcColor = nonNullString(menuAcColor, defaults.menuAcColor),
+                menuBgColorNight = nonNullString(menuBgColorNight, defaults.menuBgColorNight),
+                menuAcColorNight = nonNullString(menuAcColorNight, defaults.menuAcColorNight),
+                bgStrEInk = nonNullString(bgStrEInk, defaults.bgStrEInk),
+                bgAlpha = bgAlpha.coerceIn(0, 100),
+                textColor = nonNullString(textColor, defaults.textColor),
+                textColorNight = nonNullString(textColorNight, defaults.textColorNight),
+                textColorEInk = nonNullString(textColorEInk, defaults.textColorEInk),
+                textAccentColor = nonNullString(textAccentColor, defaults.textAccentColor),
+                textAccentColorNight = nonNullString(textAccentColorNight, defaults.textAccentColorNight),
+                textAccentColorEInk = nonNullString(textAccentColorEInk, defaults.textAccentColorEInk),
+                textFont = nonNullString(textFont, defaults.textFont),
+                titleFont = nonNullString(titleFont, defaults.titleFont),
+                headerFont = nonNullString(headerFont, defaults.headerFont),
+                footerFont = nonNullString(footerFont, defaults.footerFont),
+                headerFontSize = headerFontSize.takeIf { it > 0 } ?: defaults.headerFontSize,
+                footerFontSize = footerFontSize.takeIf { it > 0 } ?: defaults.footerFontSize,
+                textSize = textSize.takeIf { it > 0 } ?: defaults.textSize,
+                shadowRadius = shadowRadius.takeUnless { it.isNaN() } ?: defaults.shadowRadius,
+                shadowDx = shadowDx.takeUnless { it.isNaN() } ?: defaults.shadowDx,
+                shadowDy = shadowDy.takeUnless { it.isNaN() } ?: defaults.shadowDy,
+                shadowColor = nonNullString(shadowColor, defaults.shadowColor),
+                shadowColorN = nonNullString(shadowColorN, defaults.shadowColorN),
+                letterSpacing = letterSpacing.takeUnless { it.isNaN() } ?: defaults.letterSpacing,
+                lineSpacingExtra = lineSpacingExtra.takeIf { it > 0 } ?: defaults.lineSpacingExtra,
+                titleLineSpacingExtra = titleLineSpacingExtra.takeIf { it > 0 } ?: defaults.titleLineSpacingExtra,
+                titleSegScaling = if (titleSegScaling.isNaN() || titleSegScaling < 0f) {
+                    defaults.titleSegScaling
+                } else {
+                    titleSegScaling.coerceAtMost(2f)
+                },
+                titleSegFlag = nonNullString(titleSegFlag, defaults.titleSegFlag),
+                paragraphIndent = nonNullString(paragraphIndent, defaults.paragraphIndent),
+                underlineColor = nonNullString(underlineColor, defaults.underlineColor),
+                underlineColorNight = nonNullString(underlineColorNight, defaults.underlineColorNight),
+                dottedBase = dottedBase.takeUnless { it.isNaN() } ?: defaults.dottedBase,
+                dottedRatio = dottedRatio.takeUnless { it.isNaN() } ?: defaults.dottedRatio,
+                customTipHeaderLeft = nonNullString(customTipHeaderLeft, defaults.customTipHeaderLeft),
+                customTipHeaderMiddle = nonNullString(customTipHeaderMiddle, defaults.customTipHeaderMiddle),
+                customTipHeaderRight = nonNullString(customTipHeaderRight, defaults.customTipHeaderRight),
+                customTipFooterLeft = nonNullString(customTipFooterLeft, defaults.customTipFooterLeft),
+                customTipFooterMiddle = nonNullString(customTipFooterMiddle, defaults.customTipFooterMiddle),
+                customTipFooterRight = nonNullString(customTipFooterRight, defaults.customTipFooterRight),
+                tipHeaderColor = resolvedTipHeaderColor,
+                tipFooterColor = resolvedTipFooterColor,
+                highlightRules = nonNullHighlightRules(highlightRules),
+                id = safeId,
+            )
+        }
+
+        private fun nonNullString(value: Any?, fallback: String): String =
+            (value as? String) ?: fallback
+
+        private fun nonNullHighlightRules(value: Any?): ArrayList<HighlightRule> {
+            val list = value as? List<*> ?: return arrayListOf()
+            val result = ArrayList<HighlightRule>(list.size)
+            for (item in list) {
+                if (item is HighlightRule) {
+                    result.add(item)
+                }
+            }
+            return result
+        }
 
         @Transient
         private var textColorIntEInk = -1
