@@ -54,6 +54,8 @@ import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.help.config.SettingsWriter
 import io.legado.app.help.config.ThemeConfigStore
+import io.legado.app.help.config.parseReadStyleConfig
+import io.legado.app.help.config.validateReadStyleConfigListForRestore
 import io.legado.app.model.BookCover
 import io.legado.app.model.localBook.LocalBook
 import io.legado.app.ui.book.read.ConfigUpdateAction
@@ -358,10 +360,11 @@ object Restore : KoinComponent {
             AppLog.put("恢复封面规则出错\n${it.localizedMessage}", it)
         }
         if (!BackupConfig.ignoreReadConfig) {
-            //恢复阅读界面配置
+            //恢复阅读界面配置：先校验备份文件内容可解析且非空，避免损坏文件覆盖本地已有配置
             File(path, ReadBookConfig.configFileName).takeIf {
                 it.exists()
             }?.runCatching {
+                validateReadStyleConfigListForRestore(GSON, readText()).getOrThrow()
                 FileUtils.copyFileAtomic(this, ReadBookConfig.configFilePath)
             }?.onFailure {
                 AppLog.put("恢复阅读界面出错\n${it.localizedMessage}", it)
@@ -369,6 +372,7 @@ object Restore : KoinComponent {
             File(path, ReadBookConfig.shareConfigFileName).takeIf {
                 it.exists()
             }?.runCatching {
+                parseReadStyleConfig(GSON, readText()).getOrThrow()
                 FileUtils.copyFileAtomic(this, ReadBookConfig.shareConfigFilePath)
             }?.onFailure {
                 AppLog.put("恢复阅读界面出错\n${it.localizedMessage}", it)

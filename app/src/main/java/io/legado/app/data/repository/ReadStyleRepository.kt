@@ -39,7 +39,11 @@ class ReadStyleRepository(
         val configFile = File(configFilePath)
         if (configFile.exists()) {
             try {
-                return parseReadStyleConfigList(GSON, configFile.readText()).getOrThrow()
+                val parsed = parseReadStyleConfigList(GSON, configFile.readText()).getOrThrow()
+                if (parsed.isNotEmpty()) {
+                    return parsed
+                }
+                AppLog.put("读取排版配置文件为空列表，回退默认配置")
             } catch (e: Exception) {
                 AppLog.put("读取排版配置文件出错", e)
             }
