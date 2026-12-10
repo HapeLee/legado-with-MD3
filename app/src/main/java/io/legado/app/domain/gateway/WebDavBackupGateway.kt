@@ -1,5 +1,8 @@
 package io.legado.app.domain.gateway
 
+import io.legado.app.domain.model.RestoreMode
+import io.legado.app.domain.model.RestoreOperationResult
+import io.legado.app.domain.model.RestorePreview
 import io.legado.app.domain.model.WebDavBackup
 
 interface WebDavBackupGateway {
@@ -10,5 +13,12 @@ interface WebDavBackupGateway {
     suspend fun backup()
     suspend fun getBackupNames(): List<String>
     suspend fun getLatestBackup(): WebDavBackup?
-    suspend fun restore(name: String)
+    suspend fun restore(name: String): RestoreOperationResult
+    suspend fun restore(
+        name: String,
+        mode: RestoreMode,
+        selectedCategories: Set<String> = emptySet(),
+        categoryModes: Map<String, RestoreMode> = emptyMap(),
+    ): RestoreOperationResult
+    suspend fun preview(name: String): RestorePreview
 }

@@ -413,13 +413,14 @@ fun MainScreen(
         else
             WideNavigationRailValue.Collapsed
     )
+    var homeFullScreenOverlayVisible by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(mainAdaptiveInsets.only(WindowInsetsSides.Horizontal))
     ) {
-        if (useRail && showMainBottomNavigation) {
+        if (useRail && showMainBottomNavigation && !homeFullScreenOverlayVisible) {
             if (LegadoTheme.composeEngine == ComposeEngine.Miuix) {
                 val miuixNavState = rememberNavigationRailState(
                     initialValue = if (mainUiState.navExtended) {
@@ -687,7 +688,7 @@ fun MainScreen(
                 Modifier.weight(1f)
             },
             topBar = {
-                if (usePagerTopBar) {
+                if (usePagerTopBar && !homeFullScreenOverlayVisible) {
                     MainPagerTopBar(
                         pagerState = pagerState,
                         titles = pagerTopBarTitles,
@@ -696,7 +697,7 @@ fun MainScreen(
                     )
                 }
             },
-            bottomBar = if (!useRail && showMainBottomNavigation && !useFloatingBottomBar) {
+            bottomBar = if (!useRail && showMainBottomNavigation && !useFloatingBottomBar && !homeFullScreenOverlayVisible) {
                 {
                     if (isMochi) AppMochiNavigationBar(
                         mochiTabs, pagerState.targetPage, onMochiTabSelect,
@@ -784,7 +785,7 @@ fun MainScreen(
                                     if (this != null) Modifier.skipToLookaheadSize() else Modifier
                                 }
                             ),
-                        userScrollEnabled = true,
+                        userScrollEnabled = !homeFullScreenOverlayVisible,
                         beyondViewportPageCount = 4
                     ) { page ->
                         val destination = destinations.getOrNull(page) ?: return@HorizontalPager
@@ -794,7 +795,7 @@ fun MainScreen(
                         CompositionLocalProvider(
                             LocalLifecycleOwner provides pageLifecycleOwner,
                             LocalBottomOverlayPadding provides when {
-                                useFloatingBottomBar -> floatingFooterHeight + 12.dp
+                                useFloatingBottomBar && !homeFullScreenOverlayVisible -> floatingFooterHeight + 12.dp
                                 // 内容已铺到导航栏下，列表至少要让出导航栏高度。
                                 usePagerTopBar -> navigationBarsBottom
                                 else -> 0.dp
@@ -824,6 +825,7 @@ fun MainScreen(
                                 onOpenBackupSettings = onNavigateToBackupSettings,
                                 onNavigateToReadRecord = onNavigateToReadRecord,
                                 onNavigateToReadRecordOverview = onNavigateToReadRecordOverview,
+                                onFullScreenOverlayVisibleChange = { homeFullScreenOverlayVisible = it },
                                 sharedTransitionScope = sharedTransitionScope,
                                 animatedVisibilityScope = animatedVisibilityScope,
                             )
@@ -917,7 +919,7 @@ fun MainScreen(
                     }
                 }
 
-                if (useFloatingBottomBar) {
+                if (useFloatingBottomBar && !homeFullScreenOverlayVisible) {
                     var readAloudCapsuleShown by remember { mutableStateOf(false) }
                     var playbackControlsExpanded by rememberSaveable { mutableStateOf(false) }
                     val expansion by animateFloatAsState(

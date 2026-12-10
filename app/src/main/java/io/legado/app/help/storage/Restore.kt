@@ -1,15 +1,17 @@
 package io.legado.app.help.storage
 
 import android.content.Context
-import android.database.sqlite.SQLiteConstraintException
+import android.database.sqlite.SQLiteException
 import android.net.Uri
 import android.os.Environment
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
+import com.google.gson.JsonParser
 import androidx.room.withTransaction
 import io.legado.app.BuildConfig
 import io.legado.app.R
 import io.legado.app.constant.AppLog
+import io.legado.app.constant.EventBus
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
@@ -39,9 +41,24 @@ import io.legado.app.data.entities.readRecord.ReadRecordIdentity
 import io.legado.app.data.entities.readRecord.ReadRecordSession
 import io.legado.app.data.repository.ReadRecordRepository
 import io.legado.app.domain.gateway.AppLocaleGateway
+import io.legado.app.domain.gateway.ReadSettingsGateway
 import io.legado.app.domain.gateway.ReadStyleGateway
+import io.legado.app.domain.model.BackupConfigKeyReport
+import io.legado.app.domain.model.BackupRestoreProgress
+import io.legado.app.domain.model.BackupRestoreStage
+import io.legado.app.domain.model.RestoreMode
+import io.legado.app.domain.model.settings.ReadSettings
+import io.legado.app.domain.model.RestoreChangeStats
+import io.legado.app.domain.model.RestoreFailureReason
+import io.legado.app.domain.model.RestoreWarningReason
+import io.legado.app.domain.model.RestoreOperationResult
+import io.legado.app.domain.model.RestoreCategoryResult
+import io.legado.app.domain.model.RestoreCategoryStatus
+import io.legado.app.domain.model.RestorePreview
+import io.legado.app.domain.model.readaloud.ReadAloudVoice
 import io.legado.app.data.repository.HttpTtsRepository
 import io.legado.app.data.entities.ReadAloudVoiceEntity
+import io.legado.app.help.AppWebDav
 import io.legado.app.help.DirectLinkUpload
 import io.legado.app.help.LauncherIconHelp
 import io.legado.app.help.book.ContentProcessor
@@ -50,6 +67,7 @@ import io.legado.app.help.readaloud.speech.HttpTtsCatalogParser
 import io.legado.app.help.book.upType
 import io.legado.app.help.config.AppConfigStore
 import io.legado.app.help.config.BubblePackageManager
+import io.legado.app.help.crypto.digest
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.help.config.SettingsWriter
@@ -62,60 +80,189 @@ import io.legado.app.utils.ACache
 import io.legado.app.utils.FileUtils
 import io.legado.app.utils.GSON
 import io.legado.app.utils.LogUtils
-import io.legado.app.utils.compress.ZipUtils
+import io.legado.app.utils.externalFiles
 import io.legado.app.utils.fromJsonArray
+import io.legado.app.utils.fromJsonObject
+import io.legado.app.utils.getFile
 import io.legado.app.utils.getPrefString
 import io.legado.app.utils.isContentScheme
 import io.legado.app.utils.isJsonArray
 import io.legado.app.utils.isUri
 import io.legado.app.utils.openInputStream
-import io.legado.app.utils.toastOnUi
+import io.legado.app.utils.postEvent
+import io.legado.app.utils.writeToOutputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.Dispatchers.Main
 import kotlinx.coroutines.delay
+import kotlinx.collections.immutable.toImmutableList
+import kotlinx.collections.immutable.toImmutableMap
+import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.withContext
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.get
-import org.xmlpull.v1.XmlPullParser
-import org.xmlpull.v1.XmlPullParserFactory
 import splitties.init.appCtx
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.security.GeneralSecurityException
 import java.util.UUID
 
 /**
  * 恢复
  */
+private typealias CategoryFingerprints = Map<String, Map<String, String>>
+
 object Restore : KoinComponent {
+    /** 执行恢复阶段的可取消操作，避免把协程取消误判为普通失败。 */
+    private suspend inline fun <T> restoreRunCatching(
+        crossinline action: suspend () -> T,
+    ): Result<T> {
+        return try {
+            Result.success(action())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
+        }
+    }
 
     private const val TAG = "Restore"
     // 阅读器当前只使用本地记录分区。旧版备份可能保留设备 Android ID，
     // 恢复时须归一化，否则同一本书会因 deviceId 不同而显示为两条记录。
     private const val LOCAL_READ_RECORD_DEVICE_ID = ""
 
-    suspend fun restore(context: Context, uri: Uri) {
-        BackupRestoreLock.withLock {
-            LogUtils.d(TAG, "开始恢复备份 uri:$uri")
-            val unzipResult = kotlin.runCatching {
-                FileUtils.delete(Backup.backupPath)
+    /** 若备份包外层多套了一层目录，自动向下解包一层到真正载荷根。 */
+    internal fun normalizeBackupRoot(root: File): File {
+        fun looksLikeBackupRoot(dir: File): Boolean =
+            File(dir, BACKUP_MANIFEST_FILE_NAME).isFile ||
+                File(dir, "config.xml").isFile ||
+                BackupRestoreCategoryCatalog.allPayloadFileNames.any { File(dir, it).isFile } ||
+                BackupRestoreCategoryCatalog.legacyFilesByCategory.values.flatten().any { File(dir, it).isFile }
+        if (looksLikeBackupRoot(root)) return root
+        val visibleEntries = root.listFiles()
+            ?.filterNot { it.name.startsWith(".") || it.name == "__MACOSX" }
+            .orEmpty()
+        val singleDir = visibleEntries.singleOrNull()?.takeIf(File::isDirectory) ?: return root
+        return if (looksLikeBackupRoot(singleDir)) singleDir else root
+    }
+
+    internal fun previewUnzipped(path: String): RestorePreview {
+        val scanRoot = normalizeBackupRoot(File(path))
+        val scan = BackupManifestScanner.scan(scanRoot)
+        val categories = scan.categories.associate { category ->
+            category.id to (category.itemCount ?: 0)
+        }
+        return RestorePreview(
+            legacyFormat = !scan.hasManifest,
+            categories = categories.toImmutableMap(),
+            applicationCounts = countApplicationCategories(emptySet()).toImmutableMap(),
+            emptyCategories = scan.categories
+                .filter { it.status == BACKUP_MANIFEST_STATUS_EMPTY }
+                .mapTo(linkedSetOf()) { it.id }.toImmutableSet(),
+            missingCategories = scan.categories
+                .filter { it.status == BACKUP_MANIFEST_STATUS_MISSING }
+                .mapTo(linkedSetOf()) { it.id }.toImmutableSet(),
+            ignoredCategories = scan.categories
+                .filter { isRestoreCategoryIgnored(it.id) }
+                .mapTo(linkedSetOf()) { it.id }.toImmutableSet(),
+        )
+    }
+
+    /**
+     * 仅解压并扫描备份，不执行任何恢复写入。
+     * 预览与实际恢复共用 [BackupManifestScanner]，避免页面自行按文件名统计。
+     */
+    suspend fun preview(context: Context, uri: Uri): RestorePreview {
+        return BackupRestoreLock.withLock {
+            FileUtils.delete(Backup.backupPath)
+            try {
                 if (uri.isContentScheme()) {
-                    DocumentFile.fromSingleUri(context, uri)!!.openInputStream()!!.use {
-                        ZipUtils.unZipToPath(it, Backup.backupPath)
-                    }
+                    val input = DocumentFile.fromSingleUri(context, uri)?.openInputStream()
+                        ?: throw FileNotFoundException("无法打开备份文件")
+                    input.use { BackupZipExtractor.extract(it, File(Backup.backupPath)) }
                 } else {
-                    ZipUtils.unZipToPath(File(uri.path!!), Backup.backupPath)
+                    val filePath = uri.path?.takeIf { it.isNotBlank() }
+                        ?: throw FileNotFoundException("无法打开备份文件")
+                    File(filePath).inputStream().use {
+                        BackupZipExtractor.extract(it, File(Backup.backupPath))
+                    }
                 }
-            }.onFailure {
-                AppLog.put("复制解压文件出错\n${it.localizedMessage}", it)
+                previewUnzipped(Backup.backupPath)
+            } finally {
+                FileUtils.delete(Backup.backupPath)
             }
-            if (unzipResult.isSuccess) {
-                kotlin.runCatching {
-                    restoreUnzipped(Backup.backupPath)
-                    LocalConfig.lastBackup = System.currentTimeMillis()
+        }
+    }
+
+    suspend fun restore(context: Context, uri: Uri): RestoreOperationResult {
+        return restore(context, uri, RestoreMode.USE_BACKUP, emptySet())
+    }
+
+    suspend fun restore(
+        context: Context,
+        uri: Uri,
+        mode: RestoreMode,
+        selectedCategories: Set<String> = emptySet(),
+        categoryModes: Map<String, RestoreMode> = emptyMap(),
+    ): RestoreOperationResult {
+        return BackupRestoreLock.withLock {
+            val operationId = UUID.randomUUID().toString()
+            var completeEmitted = false
+            LogUtils.d(TAG, "开始恢复备份 uri:$uri")
+            BackupRestoreProgressBus.emit(
+                BackupRestoreProgress(
+                    operationId = operationId,
+                    stage = BackupRestoreStage.PREPARE,
+                )
+            )
+            try {
+                val unzipResult = restoreRunCatching {
+                    FileUtils.delete(Backup.backupPath)
+                    if (uri.isContentScheme()) {
+                        val input = DocumentFile.fromSingleUri(context, uri)?.openInputStream()
+                            ?: throw FileNotFoundException("无法打开备份文件")
+                        input.use { BackupZipExtractor.extract(it, File(Backup.backupPath)) }
+                    } else {
+                        val filePath = uri.path?.takeIf { it.isNotBlank() }
+                            ?: throw FileNotFoundException("无法打开备份文件")
+                        File(filePath).inputStream().use {
+                            BackupZipExtractor.extract(it, File(Backup.backupPath))
+                        }
+                    }
                 }.onFailure {
-                    appCtx.toastOnUi("恢复备份出错\n${it.localizedMessage}")
-                    AppLog.put("恢复备份出错\n${it.localizedMessage}", it)
+                    AppLog.put("复制解压文件出错\n${it.localizedMessage}", it)
                 }
+                unzipResult.getOrElse { error -> throw error }
+                BackupRestoreProgressBus.emit(
+                    BackupRestoreProgress(
+                        operationId = operationId,
+                        stage = BackupRestoreStage.READ_BACKUP,
+                    )
+                )
+                val result = restoreUnzipped(
+                    Backup.backupPath,
+                    mode,
+                    selectedCategories,
+                    categoryModes,
+                    operationId = operationId,
+                )
+                completeEmitted = true
+                if (result.success) {
+                    LocalConfig.lastBackup = System.currentTimeMillis()
+                }
+                result
+            } finally {
+                if (!completeEmitted) {
+                    BackupRestoreProgressBus.emit(
+                        BackupRestoreProgress(
+                            operationId = operationId,
+                            stage = BackupRestoreStage.COMPLETE,
+                        )
+                    )
+                }
+                FileUtils.delete(Backup.backupPath)
             }
         }
     }
@@ -126,297 +273,1416 @@ object Restore : KoinComponent {
         }
     }
 
-    internal suspend fun restoreUnzipped(path: String) {
-        restore(path)
+    internal suspend fun restoreUnzipped(path: String): RestoreOperationResult {
+        return restoreUnzipped(path, RestoreMode.USE_BACKUP, emptySet())
     }
 
-    private suspend fun restore(path: String) {
-        val aes = BackupAES()
-        fileToListT<Book>(path, "bookshelf.json")?.let {
-            it.forEach { book ->
-                book.upType()
+    internal suspend fun restoreUnzipped(
+        path: String,
+        mode: RestoreMode,
+        selectedCategories: Set<String> = emptySet(),
+        categoryModes: Map<String, RestoreMode> = emptyMap(),
+        operationId: String = UUID.randomUUID().toString(),
+    ): RestoreOperationResult {
+        return restore(path, mode, selectedCategories, categoryModes, operationId)
+    }
+
+    private fun isSelected(category: String, selectedCategories: Set<String>): Boolean =
+        selectedCategories.isEmpty() || category in selectedCategories
+
+    private fun writeSnapshotListToFile(
+        dir: File,
+        key: String,
+        items: List<Any>,
+        savedKeys: MutableSet<String>,
+    ) {
+        dir.mkdirs()
+        val file = File(dir, "$key.json")
+        file.outputStream().buffered().use { output ->
+            GSON.writeToOutputStream(output, items)
+        }
+        savedKeys += key
+    }
+
+    /**
+     * 按单个类别流式采集轻量 SHA-256 指纹，避免把整库实体序列化成几十 MB JSON 驻留内存导致 OOM；
+     * 若当前类别处于 [RestoreMode.KEEP_APPLICATION]，顺便流式落盘到临时目录供导入后回写本机记录。
+     */
+    private suspend fun captureCategoryFingerprint(
+        category: String,
+        saveKeepSnapshotDir: File? = null,
+        savedKeepKeys: MutableSet<String>? = null,
+    ): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        fun captureList(snapshotKey: String, items: List<Any>, saveForKeep: Boolean = true) {
+            RestoreChangeStatsCalculator.collectListFingerprints(category, snapshotKey, items, result)
+            if (saveForKeep && saveKeepSnapshotDir != null && savedKeepKeys != null) {
+                writeSnapshotListToFile(saveKeepSnapshotDir, snapshotKey, items, savedKeepKeys)
             }
-            val restorePlan = planBookRestore(
-                restoredBooks = it,
-                existingBooks = appDb.bookDao.all,
-                ignoreLocalBook = BackupConfig.ignoreLocalBook,
-                locationStatus = ::localBookLocationStatus,
+        }
+        when (category) {
+            "bookshelf" -> captureList("bookshelf", appDb.bookDao.all)
+            "bookmark" -> {
+                captureList("bookmark", appDb.bookmarkDao.all)
+                captureList("bookMarking", appDb.bookMarkingDao.all)
+            }
+            "bookGroup" -> captureList("bookGroup", appDb.bookGroupDao.all)
+            "bookSeries" -> captureList("bookSeries", appDb.bookSeriesDao.all())
+            "bookSource" -> captureList("bookSource", appDb.bookSourceDao.all)
+            "rssSource" -> captureList("rssSource", appDb.rssSourceDao.all)
+            "rssStar" -> captureList("rssStar", appDb.rssStarDao.all)
+            "replaceRule" -> captureList("replaceRule", appDb.replaceRuleDao.all)
+            "searchHistory" -> captureList("searchHistory", appDb.searchKeywordDao.all)
+            "sourceSub" -> captureList("sourceSub", appDb.ruleSubDao.all)
+            "txtTocRule" -> captureList("txtTocRule", appDb.txtTocRuleDao.all)
+            "dictRule" -> captureList("dictRule", appDb.dictRuleDao.all)
+            "keyboardAssists" -> captureList("keyboardAssists", appDb.keyboardAssistsDao.all)
+            "homepageModules" -> captureList("homepageModules", appDb.homepageModuleDao.getAll())
+            "homepageCustomSets" -> captureList("homepageCustomSets", appDb.homepageCustomSetDao.getAll())
+            "highlightRule" -> captureList("highlightRule", appDb.highlightRuleDao.getAll())
+            "highlightTagRule" -> captureList("highlightTagRule", appDb.highlightTagRuleDao.getAll())
+            "tagGroupRule" -> captureList("tagGroupRule", appDb.tagGroupRuleDao.getAll())
+            "httpTTS" -> {
+                val ttsSnapshot = get<HttpTtsRepository>().backupSnapshot()
+                captureList("httpTTS", ttsSnapshot.sources)
+                captureList("httpTtsVoices", ttsSnapshot.voices)
+            }
+            "server" -> captureList("server", appDb.serverDao.all)
+            "readRecord" -> {
+                captureList("readRecord", appDb.readRecordDao.all, saveForKeep = false)
+                captureList("readRecordDetail", appDb.readRecordDao.allDetail, saveForKeep = false)
+                captureList("readRecordSession", appDb.readRecordDao.allSession, saveForKeep = false)
+            }
+            in BackupConfig.configCategoryIds -> {
+                val values = AppConfigStore.preferences.asMap()
+                    .entries
+                    .associate { it.key.name to it.value }
+                    .filterKeys { BackupConfig.configCategoryForKey(it) == category }
+                RestoreChangeStatsCalculator.collectMapFingerprints(category, values, result)
+                if (category == BackupConfig.configCategoryTheme) {
+                    RestoreChangeStatsCalculator.collectListFingerprints(
+                        category = category,
+                        snapshotKey = "themeConfigExtras",
+                        items = ThemeConfigStore.configList,
+                        target = result,
+                    )
+                }
+                if (category == BackupConfig.configCategoryCover) {
+                    BookCover.getConfig()?.let { config ->
+                        RestoreChangeStatsCalculator.collectJsonText(
+                            category = category,
+                            snapshotKey = "coverConfigExtras",
+                            text = GSON.toJson(config),
+                            target = result,
+                        )
+                    }
+                }
+            }
+            "readSettings" -> {
+                RestoreChangeStatsCalculator.collectJsonText(
+                    category = "readSettings",
+                    snapshotKey = "readSettings",
+                    text = GSON.toJson(get<ReadSettingsGateway>().currentSettings),
+                    target = result,
+                )
+                File(ReadBookConfig.configFilePath).takeIf(File::isFile)?.readText()?.let { styles ->
+                    RestoreChangeStatsCalculator.collectJsonText(
+                        category = "readSettings",
+                        snapshotKey = "readSettingsStyles",
+                        text = styles,
+                        target = result,
+                    )
+                }
+                File(ReadBookConfig.shareConfigFilePath).takeIf(File::isFile)?.readText()?.let { share ->
+                    RestoreChangeStatsCalculator.collectJsonText(
+                        category = "readSettings",
+                        snapshotKey = "readSettingsShareStyle",
+                        text = share,
+                        target = result,
+                    )
+                }
+            }
+            "directLinkUploadRule" -> {
+                DirectLinkUpload.getConfig()?.let { config ->
+                    RestoreChangeStatsCalculator.collectJsonText(
+                        category = "directLinkUploadRule",
+                        snapshotKey = "directLinkUploadRule",
+                        text = GSON.toJson(config),
+                        target = result,
+                    )
+                }
+            }
+            "backgroundResources" -> RestoreChangeStatsCalculator.collectMapFingerprints(
+                snapshotKey = "backgroundResources",
+                values = resourceTreeSnapshot(appCtx.externalFiles.getFile("bg")),
+                target = result,
             )
-            restorePlan.booksToUpsert
-                .filter { book -> book.isLocal }
-                .forEach { book -> book.coverUrl = LocalBook.getCoverPath(book) }
-            appDb.runInTransaction {
-                if (restorePlan.booksToDelete.isNotEmpty()) {
-                    appDb.bookDao.delete(*restorePlan.booksToDelete.toTypedArray())
+            "configResources" -> RestoreChangeStatsCalculator.collectMapFingerprints(
+                snapshotKey = "configResources",
+                values = resourceTreeSnapshot(appCtx.externalFiles.getFile("config-resources")),
+                target = result,
+            )
+            "bubblePackages" -> RestoreChangeStatsCalculator.collectMapFingerprints(
+                snapshotKey = "bubblePackages",
+                values = resourceTreeSnapshot(BubblePackageManager.rootDir),
+                target = result,
+            )
+        }
+        return result
+    }
+
+    private fun resourceFileCount(root: File): Int =
+        if (root.isDirectory) {
+            root.walkTopDown().count { it.isFile }
+        } else {
+            0
+        }
+
+    /** 资源跳过复制前用大小和 SHA-256 确认内容一致，避免同大小文件被误判为未变化。 */
+    private fun resourceFilesEqual(source: File, target: File): Boolean {
+        if (!source.isFile || !target.isFile || source.length() != target.length()) return false
+        return runCatching {
+            source.inputStream().use { sourceInput ->
+                target.inputStream().use { targetInput ->
+                    digest("SHA-256", sourceInput).contentEquals(digest("SHA-256", targetInput))
                 }
-                if (restorePlan.booksToUpdate.isNotEmpty()) {
-                    appDb.bookDao.update(*restorePlan.booksToUpdate.toTypedArray())
+            }
+        }.getOrDefault(false)
+    }
+
+    /** 已经一致的资源不重复读写；返回是否实际复制。 */
+    private fun copyResourceIfChanged(source: File, target: File): Boolean {
+        if (resourceFilesEqual(source, target)) return false
+        target.parentFile?.mkdirs()
+        source.copyTo(target, overwrite = true)
+        return true
+    }
+
+    /** 同步一个资源目录；保留模式只覆盖备份文件，清空模式才删除备份中不存在的文件。 */
+    private fun restoreResourceDirectory(
+        sourceDir: File,
+        targetDir: File,
+        removeMissing: Boolean,
+        includePaths: Set<String>? = null,
+    ) {
+        if (!sourceDir.isDirectory) return
+        val sourceFiles = sourceDir.walkTopDown()
+            .filter(File::isFile)
+            .mapNotNull { source ->
+                val relative = sourceDir.toPath().relativize(source.toPath())
+                    .toString()
+                    .replace(File.separatorChar, '/')
+                if (includePaths == null || relative in includePaths) {
+                    relative to source
+                } else {
+                    null
                 }
-                if (restorePlan.booksToInsert.isNotEmpty()) {
-                    appDb.bookDao.insert(*restorePlan.booksToInsert.toTypedArray())
+            }
+            .toMap()
+        sourceFiles.values.forEach { source ->
+            val relative = sourceDir.toPath().relativize(source.toPath())
+                .toString()
+                .replace(File.separatorChar, '/')
+            copyResourceIfChanged(source, File(targetDir, relative))
+        }
+        if (removeMissing) {
+            targetDir.walkTopDown()
+                .filter(File::isFile)
+                .toList()
+                .forEach { target ->
+                    val relative = targetDir.toPath().relativize(target.toPath())
+                        .toString()
+                        .replace(File.separatorChar, '/')
+                    if ((includePaths == null || relative in includePaths) && relative !in sourceFiles) {
+                        target.delete()
+                    }
+                }
+        }
+    }
+
+    /** 整个资源树内容一致时直接跳过事务和复制，用于段评气泡整树恢复。 */
+    private fun resourceTreeContentEquals(sourceRoot: File, targetRoot: File): Boolean =
+        resourceContentSnapshot(sourceRoot) == resourceContentSnapshot(targetRoot)
+
+    private fun resourceContentSnapshot(root: File): Map<String, String> {
+        if (!root.isDirectory) return emptyMap()
+        return root.walkTopDown()
+            .filter(File::isFile)
+            .filter { file ->
+                val relative = root.toPath().relativize(file.toPath())
+                relative.none { segment -> segment.toString().startsWith(".") } &&
+                    !(root.name == "bubblePackages" && relative.firstOrNull()?.toString() == "temp")
+            }
+            .associate { file ->
+                val relative = root.toPath().relativize(file.toPath())
+                    .toString()
+                    .replace(File.separatorChar, '/')
+                val fingerprint = runCatching {
+                    file.inputStream().use { input ->
+                        digest("SHA-256", input).joinToString(",")
+                    }
+                }.getOrDefault("unreadable")
+                relative to "${file.length()}:$fingerprint"
+            }
+    }
+
+    /**
+     * 资源变更统计使用大小和修改时间生成轻量指纹。
+     *
+     * 这里不读取文件正文，避免大资源目录在恢复前后各做一次完整哈希扫描，拖慢备份和恢复。
+     */
+    private fun resourceTreeSnapshot(root: File): Map<String, String> {
+        if (!root.isDirectory) return emptyMap()
+        return root.walkTopDown()
+            .filter(File::isFile)
+            .filter { file ->
+                val relative = root.toPath().relativize(file.toPath())
+                relative.none { segment -> segment.toString().startsWith(".") } &&
+                    !(root.name == "bubblePackages" && relative.firstOrNull()?.toString() == "temp")
+            }
+            .associate { file ->
+                val relative = root.toPath().relativize(file.toPath())
+                    .toString()
+                    .replace(File.separatorChar, '/')
+                relative to "${file.length()}:${file.lastModified()}"
+            }
+    }
+    /** 阅读排版样式两个运行时文件一起提交；任一写入失败时回滚，避免读取到半套样式。 */
+    private suspend fun <T> restoreReaderStyleFiles(
+        stylesJson: String?,
+        shareStyleJson: String?,
+        commit: suspend () -> T,
+    ): T {
+        if (stylesJson == null && shareStyleJson == null) return commit()
+        val stylesFile = File(ReadBookConfig.configFilePath)
+        val shareFile = File(ReadBookConfig.shareConfigFilePath)
+        val originalStyles = stylesFile.takeIf(File::isFile)?.readText()
+        val originalShare = shareFile.takeIf(File::isFile)?.readText()
+        try {
+            stylesJson?.let { stylesFile.writeText(it) }
+            shareStyleJson?.let { shareFile.writeText(it) }
+            return commit()
+        } catch (e: Exception) {
+            runCatching {
+                if (originalStyles == null) stylesFile.delete() else stylesFile.writeText(originalStyles)
+                if (originalShare == null) shareFile.delete() else shareFile.writeText(originalShare)
+            }
+            throw e
+        }
+    }
+
+    private inline fun <reified T> readSnapshotListFromFile(
+        dir: File,
+        key: String,
+        savedKeys: Set<String>,
+    ): List<T>? {
+        if (key !in savedKeys) return null
+        val file = File(dir, "$key.json")
+        if (!file.isFile) return null
+        return FileInputStream(file).use { input ->
+            GSON.fromJsonArray<T>(input).getOrNull()
+        }
+    }
+
+    private suspend fun restoreApplicationSnapshot(
+        snapshotDir: File,
+        savedKeys: Set<String>,
+        excludedBookUrls: Set<String> = emptySet(),
+        onCategoryFailure: (String, Throwable) -> Unit = { _, _ -> },
+    ) {
+        suspend fun restoreTable(category: String, block: suspend () -> Unit) {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                onCategoryFailure(category, e)
+            }
+        }
+        if ("bookshelf" in savedKeys) {
+            restoreTable("bookshelf") {
+                readSnapshotListFromFile<Book>(snapshotDir, "bookshelf", savedKeys)
+                    ?.filterNot { it.bookUrl in excludedBookUrls }
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { values -> appDb.bookDao.insert(*values.toTypedArray()) }
+            }
+        }
+        if ("bookmark" in savedKeys || "bookMarking" in savedKeys) {
+            restoreTable("bookmark") {
+                readSnapshotListFromFile<Bookmark>(snapshotDir, "bookmark", savedKeys)
+                    ?.let { values -> appDb.bookmarkDao.insert(*values.toTypedArray()) }
+                readSnapshotListFromFile<BookMarking>(snapshotDir, "bookMarking", savedKeys)
+                    ?.let { values -> appDb.bookMarkingDao.insert(*values.toTypedArray()) }
+            }
+        }
+        if ("bookGroup" in savedKeys) {
+            restoreTable("bookGroup") {
+                readSnapshotListFromFile<BookGroup>(snapshotDir, "bookGroup", savedKeys)
+                    ?.let { values -> appDb.bookGroupDao.insert(*values.toTypedArray()) }
+            }
+        }
+        if ("bookSeries" in savedKeys) {
+            restoreTable("bookSeries") {
+                readSnapshotListFromFile<BookSeries>(snapshotDir, "bookSeries", savedKeys)
+                    ?.filter { series -> !series.name.isNullOrBlank() }
+                    ?.forEach { series -> appDb.bookSeriesDao.upsert(series) }
+            }
+        }
+        if ("bookSource" in savedKeys) {
+            restoreTable("bookSource") {
+                readSnapshotListFromFile<BookSource>(snapshotDir, "bookSource", savedKeys)
+                    ?.let { values -> appDb.bookSourceDao.insert(*values.toTypedArray()) }
+            }
+        }
+        if ("rssSource" in savedKeys) {
+            restoreTable("rssSource") {
+                readSnapshotListFromFile<RssSource>(snapshotDir, "rssSource", savedKeys)
+                    ?.let { values -> appDb.rssSourceDao.insert(*values.toTypedArray()) }
+            }
+        }
+        if ("rssStar" in savedKeys) {
+            restoreTable("rssStar") {
+                readSnapshotListFromFile<RssStar>(snapshotDir, "rssStar", savedKeys)
+                    ?.let { values -> appDb.rssStarDao.insert(*values.toTypedArray()) }
+            }
+        }
+        if ("replaceRule" in savedKeys) {
+            restoreTable("replaceRule") {
+                readSnapshotListFromFile<ReplaceRule>(snapshotDir, "replaceRule", savedKeys)
+                    ?.let { values ->
+                        appDb.replaceRuleDao.insert(*values.toTypedArray())
+                        ContentProcessor.upReplaceRules()
+                    }
+            }
+        }
+        if ("searchHistory" in savedKeys) {
+            restoreTable("searchHistory") {
+                readSnapshotListFromFile<SearchKeyword>(snapshotDir, "searchHistory", savedKeys)
+                    ?.let { values -> appDb.searchKeywordDao.insert(*values.toTypedArray()) }
+            }
+        }
+        if ("sourceSub" in savedKeys) {
+            restoreTable("sourceSub") {
+                readSnapshotListFromFile<RuleSub>(snapshotDir, "sourceSub", savedKeys)
+                    ?.let { values -> appDb.ruleSubDao.insert(*values.toTypedArray()) }
+            }
+        }
+        if ("txtTocRule" in savedKeys) {
+            restoreTable("txtTocRule") {
+                readSnapshotListFromFile<TxtTocRule>(snapshotDir, "txtTocRule", savedKeys)
+                    ?.let { values -> appDb.txtTocRuleDao.insert(*values.toTypedArray()) }
+            }
+        }
+        if ("dictRule" in savedKeys) {
+            restoreTable("dictRule") {
+                readSnapshotListFromFile<DictRule>(snapshotDir, "dictRule", savedKeys)
+                    ?.let { values -> appDb.dictRuleDao.insert(*values.toTypedArray()) }
+            }
+        }
+        if ("keyboardAssists" in savedKeys) {
+            restoreTable("keyboardAssists") {
+                readSnapshotListFromFile<KeyboardAssist>(snapshotDir, "keyboardAssists", savedKeys)
+                    ?.let { values -> appDb.keyboardAssistsDao.insert(*values.toTypedArray()) }
+            }
+        }
+        if ("homepageModules" in savedKeys) {
+            restoreTable("homepageModules") {
+                readSnapshotListFromFile<HomepageModule>(snapshotDir, "homepageModules", savedKeys)
+                    ?.let { values -> appDb.homepageModuleDao.upsertAll(values) }
+            }
+        }
+        if ("homepageCustomSets" in savedKeys) {
+            restoreTable("homepageCustomSets") {
+                readSnapshotListFromFile<HomepageCustomSet>(snapshotDir, "homepageCustomSets", savedKeys)
+                    ?.let { values -> appDb.homepageCustomSetDao.insertAll(values) }
+            }
+        }
+        if ("highlightRule" in savedKeys) {
+            restoreTable("highlightRule") {
+                readSnapshotListFromFile<HighlightRule>(snapshotDir, "highlightRule", savedKeys)
+                    ?.let { values -> appDb.highlightRuleDao.insertAll(values) }
+            }
+        }
+        if ("highlightTagRule" in savedKeys) {
+            restoreTable("highlightTagRule") {
+                readSnapshotListFromFile<HighlightTagRule>(snapshotDir, "highlightTagRule", savedKeys)
+                    ?.let { values -> appDb.highlightTagRuleDao.insert(*values.toTypedArray()) }
+            }
+        }
+        if ("tagGroupRule" in savedKeys) {
+            restoreTable("tagGroupRule") {
+                readSnapshotListFromFile<TagGroupRule>(snapshotDir, "tagGroupRule", savedKeys)
+                    ?.let { values -> appDb.tagGroupRuleDao.insert(*values.toTypedArray()) }
+            }
+        }
+        if ("httpTTS" in savedKeys) {
+            restoreTable("httpTTS") {
+                val sources = readSnapshotListFromFile<HttpTTS>(snapshotDir, "httpTTS", savedKeys)
+                val voices = readSnapshotListFromFile<ReadAloudVoiceEntity>(snapshotDir, "httpTtsVoices", savedKeys)
+                if (sources != null) {
+                    appDb.withTransaction {
+                        appDb.httpTTSDao.insert(*sources.toTypedArray())
+                        if (voices != null) {
+                            val restoredIds = sources.mapTo(mutableSetOf()) { it.id.toString() }
+                            restoredIds.forEach { appDb.readAloudVoiceDao.deleteHttpVoices(it) }
+                            appDb.readAloudVoiceDao.upsertVoices(
+                                voices.filter {
+                                    it.engineType == ReadAloudVoice.ENGINE_HTTP && it.engineId in restoredIds
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
-        // 书签与划线/想法笔记（book_marks）视为一体，统一受既有 bookmark 忽略项控制
-        if (BackupConfig.dbIsNotIgnored("bookmark")) {
-            fileToListT<Bookmark>(path, "bookmark.json")?.let {
-                try {
-                    appDb.bookmarkDao.insert(*it.toTypedArray())
-                } catch (_: SQLiteConstraintException) {
+        if ("server" in savedKeys) {
+            restoreTable("server") {
+                readSnapshotListFromFile<Server>(snapshotDir, "server", savedKeys)
+                    ?.let { values -> appDb.serverDao.insert(*values.toTypedArray()) }
+            }
+        }
+    }
+
+    /** 清空前校验关键载荷结构，防止解密失败或格式损坏的备份先删本机数据再恢复失败。 */
+    private fun canSafelyClearCategory(
+        category: String,
+        root: File,
+        aes: BackupAES,
+    ): Boolean = when (category) {
+        "server" -> runCatching {
+            val file = File(root, "servers.json")
+            if (!file.isFile) return@runCatching false
+            var json = file.readText()
+            if (!json.isJsonArray()) {
+                json = aes.decryptStr(json)
+            }
+            GSON.fromJsonArray<Server>(json).getOrThrow()
+            true
+        }.getOrDefault(false)
+
+        "readSettings" -> {
+            val readerSettingsFile = File(root, BackupRestoreCategoryCatalog.readSettingsFileName)
+            if (!readerSettingsFile.isFile) {
+                true
+            } else {
+                runCatching {
+                    val payload = JsonParser.parseString(readerSettingsFile.readText())
+                        .takeIf { it.isJsonObject }?.asJsonObject ?: return@runCatching false
+                    val formatVersion = payload.get("formatVersion")
+                        ?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive?.asInt
+                    if (formatVersion != 1) return@runCatching false
+                    val settingsTree = payload.get("settings")
+                        ?.takeIf { it.isJsonObject }?.asJsonObject ?: return@runCatching false
+                    GSON.fromJsonObject<ReadSettings>(settingsTree.toString()).getOrThrow()
+                    true
+                }.getOrDefault(false)
+            }
+        }
+
+        BackupConfig.configCategoryTheme -> runCatching {
+            val themePayload = BackupConfigPayloadCodec.readCategoryPayload(
+                root = root,
+                fileName = BackupConfigPayloadCodec.preferenceFileByCategory.getValue(BackupConfig.configCategoryTheme),
+            )
+            val themesJson = themePayload?.extras?.get("themes")?.toString()
+                ?: File(root, ThemeConfigStore.configFileName).takeIf(File::isFile)?.readText()
+            if (themesJson != null) {
+                GSON.fromJsonArray<ThemeConfigStore.Config>(themesJson).getOrThrow()
+            }
+            true
+        }.getOrDefault(false)
+
+        BackupConfig.configCategoryCover -> runCatching {
+            val coverPayload = BackupConfigPayloadCodec.readCategoryPayload(
+                root = root,
+                fileName = BackupConfigPayloadCodec.preferenceFileByCategory.getValue(BackupConfig.configCategoryCover),
+            )
+            val rulesJson = coverPayload?.extras?.get("rules")?.toString()
+                ?: File(root, BookCover.configFileName).takeIf(File::isFile)?.readText()
+            if (rulesJson != null) {
+                val parsed = JsonParser.parseString(rulesJson)
+                if (!parsed.isJsonObject) return@runCatching false
+                if (parsed.asJsonObject.entrySet().isNotEmpty()) {
+                    GSON.fromJsonObject<BookCover.CoverRule>(rulesJson).getOrThrow()
                 }
             }
-            fileToListT<BookMarking>(path, "bookMarking.json")?.let {
-                try {
-                    appDb.bookMarkingDao.insert(*it.toTypedArray())
-                } catch (_: SQLiteConstraintException) {
+            true
+        }.getOrDefault(false)
+
+        else -> true
+    }
+
+    /**
+     * 清空恢复执行层。
+     *
+     * 只处理已选择、可解析且明确存在的类别；明确为空视为有效空结果。
+     * 缺失、损坏或忽略的载荷保留本机数据，避免破坏性误删。
+     */
+    private suspend fun clearSelectedCategories(
+        path: String,
+        selectedCategories: Set<String>,
+        modeFor: (String) -> RestoreMode,
+        aes: BackupAES,
+    ) {
+        val root = File(path)
+        val scannedCategories = BackupManifestScanner.scan(root).categories.associateBy { it.id }
+
+        fun selected(category: String): Boolean {
+            if (!isSelected(category, selectedCategories)) return false
+            if (modeFor(category) != RestoreMode.CLEAR_THEN_RESTORE) return false
+            if (isRestoreCategoryIgnored(category)) return false
+            // 多文件类别只要有一个载荷缺失，就不能先删除本机数据；恢复阶段会报告失败。
+            val scanned = scannedCategories[category]
+            if (scanned?.status == BACKUP_MANIFEST_STATUS_MISSING) return false
+            val hasRestorablePayloadGroup =
+                BackupRestorePayloadPolicy.hasCompleteRestorablePayloadGroup(category, root)
+            val hasDirectoryPayload = when (category) {
+                "backgroundResources" -> File(root, Backup.backgroundDirName).isDirectory
+                "configResources" -> File(root, Backup.configResourceDirName).isDirectory
+                "bubblePackages" -> File(root, Backup.bubblePackagesDirName).isDirectory ||
+                    File(root, Backup.legacyBubblePackagesFileName).isFile
+                else -> false
+            }
+            val hasConfigPayload = category in BackupConfig.configCategoryIds &&
+                scanned != null &&
+                scanned.status != BACKUP_MANIFEST_STATUS_MISSING &&
+                File(root, "config.xml").isFile &&
+                (category == BackupConfig.configCategorySettings || scanned.configKeys.isNotEmpty())
+            val hasLegacyReadSettingsConfig = category == "readSettings" &&
+                scanned != null &&
+                scanned.status != BACKUP_MANIFEST_STATUS_MISSING &&
+                File(root, "config.xml").isFile &&
+                scanned.configKeys.isNotEmpty()
+            if (!(hasRestorablePayloadGroup || hasDirectoryPayload || hasConfigPayload || hasLegacyReadSettingsConfig)) {
+                return false
+            }
+            return canSafelyClearCategory(category, root, aes)
+        }
+        if (selected("bookshelf")) {
+            // 恢复忽略本地书时，清空后恢复也不能删除本地书。
+            val booksToDelete = appDb.bookDao.all
+                .filterNot { BackupConfig.ignoreLocalBook && it.isLocal }
+            if (booksToDelete.isNotEmpty()) {
+                appDb.bookDao.delete(*booksToDelete.toTypedArray())
+            }
+        }
+        if (selected("bookmark")) {
+            appDb.bookmarkDao.all.takeIf { it.isNotEmpty() }?.let { appDb.bookmarkDao.delete(*it.toTypedArray()) }
+            appDb.bookMarkingDao.all.forEach { appDb.bookMarkingDao.delete(it.id) }
+        }
+        if (selected("bookGroup")) appDb.bookGroupDao.deleteAll()
+        if (selected("bookSeries")) appDb.bookSeriesDao.all().forEach { appDb.bookSeriesDao.delete(it.name) }
+        if (selected("bookSource")) appDb.bookSourceDao.delete(*appDb.bookSourceDao.all.toTypedArray())
+        if (selected("rssSource")) appDb.rssSourceDao.all.forEach { appDb.rssSourceDao.delete(it) }
+        if (selected("rssStar")) appDb.rssStarDao.deleteAll()
+        if (selected("replaceRule")) appDb.replaceRuleDao.delete(*appDb.replaceRuleDao.all.toTypedArray())
+        if (selected("searchHistory")) appDb.searchKeywordDao.delete(*appDb.searchKeywordDao.all.toTypedArray())
+        if (selected("sourceSub")) appDb.ruleSubDao.delete(*appDb.ruleSubDao.all.toTypedArray())
+        if (selected("txtTocRule")) appDb.txtTocRuleDao.delete(*appDb.txtTocRuleDao.all.toTypedArray())
+        if (selected("httpTTS")) {
+            appDb.httpTTSDao.delete(*appDb.httpTTSDao.all.toTypedArray())
+            get<HttpTtsRepository>().pruneOrphanedVoices()
+        }
+        if (selected("dictRule")) appDb.dictRuleDao.delete(*appDb.dictRuleDao.all.toTypedArray())
+        if (selected("keyboardAssists")) appDb.keyboardAssistsDao.delete(*appDb.keyboardAssistsDao.all.toTypedArray())
+        if (selected("homepageModules")) appDb.homepageModuleDao.deleteAll()
+        if (selected("homepageCustomSets")) appDb.homepageCustomSetDao.deleteAll()
+        if (selected("highlightRule")) appDb.highlightRuleDao.deleteAll()
+        if (selected("highlightTagRule")) appDb.highlightTagRuleDao.deleteAll()
+        if (selected("tagGroupRule")) appDb.tagGroupRuleDao.deleteAll()
+        if (selected("readRecord")) {
+            appDb.withTransaction {
+                appDb.readRecordDao.clearReadRecords()
+                appDb.readRecordDao.clearReadRecordDetails()
+                appDb.readRecordDao.clearReadRecordSessions()
+            }
+        }
+        if (selected("server")) appDb.serverDao.delete(*appDb.serverDao.all.toTypedArray())
+        val hasReadSettings = File(root, BackupRestoreCategoryCatalog.readSettingsFileName).isFile
+        if (selected("readSettings") && !hasReadSettings && !BackupConfig.ignoreReadConfig) {
+            AppConfigStore.preferences.asMap()
+                .map { it.key.name }
+                .filter {
+                    BackupConfig.keyIsNotIgnore(it) &&
+                        BackupConfig.keyIsNotIgnore(it, true) &&
+                        BackupConfig.configCategoryForKey(it, hasReadSettings = false) == "readSettings"
+                }
+                .forEach(AppConfigStore::remove)
+        }
+        BackupConfig.configCategoryIds.forEach { category ->
+            if (selected(category)) {
+                AppConfigStore.preferences.asMap()
+                    .map { it.key.name }
+                    .filter {
+                        !BackupConfig.isReadSettingsKey(it) &&
+                            BackupConfig.keyIsNotIgnore(it) &&
+                            BackupConfig.keyIsNotIgnore(it, true) &&
+                            BackupConfig.configCategoryForKey(it, hasReadSettings = hasReadSettings) == category
+                    }
+                    .forEach(AppConfigStore::remove)
+            }
+        }
+        // 配置类别也要遵守“清空后恢复”的语义，不能只覆盖备份中出现的字段。
+        if (selected("readSettings")) {
+            FileUtils.delete(File(ReadBookConfig.configFilePath))
+            FileUtils.delete(File(ReadBookConfig.shareConfigFilePath))
+            get<ReadSettingsGateway>().update { ReadSettings() }
+            SettingsWriter.awaitPendingWrites()
+        }
+        if (selected("themeConfig")) {
+            ThemeConfigStore.clearConfigs()
+        }
+        if (selected("coverConfig")) {
+            BookCover.delCoverRule()
+        }
+        if (selected("directLinkUploadRule")) {
+            DirectLinkUpload.delConfig()
+        }
+        if (selected("bubblePackages") &&
+            !File(root, Backup.bubblePackagesDirName).isDirectory &&
+            File(root, Backup.legacyBubblePackagesFileName).isFile
+        ) {
+            val staging = File(
+                BubblePackageManager.rootDir.parentFile ?: error("bubble package root has no parent"),
+                ".bubblePackages.clear-${UUID.randomUUID()}",
+            ).apply { mkdirs() }
+            BubblePackageManager.replacePackageTree(staging, allowEmpty = true)
+        }
+    }
+
+    private suspend fun restore(
+        path: String,
+        mode: RestoreMode,
+        selectedCategories: Set<String>,
+        categoryModes: Map<String, RestoreMode>,
+        operationId: String,
+    ): RestoreOperationResult {
+        val backupRoot = normalizeBackupRoot(File(path))
+        val rootPath = backupRoot.absolutePath
+        fun modeFor(category: String): RestoreMode =
+            RestoreModeResolver.resolve(mode, category, categoryModes)
+        // 数据类别在“保留应用内容”模式下仍需导入本机缺少的备份记录，
+        // 由快照在导入后恢复本机原有记录；配置和资源则保持应用现状。
+        fun shouldRestoreConfig(category: String): Boolean =
+            modeFor(category) != RestoreMode.KEEP_APPLICATION
+        val keepSnapshotDir = File(appCtx.cacheDir, "restore-snapshot-$operationId")
+        val savedKeepSnapshotKeys = linkedSetOf<String>()
+        try {
+        val beforeCounts = countApplicationCategories(emptySet())
+        val beforeFingerprints = linkedMapOf<String, Map<String, String>>()
+        applicationCategoryIds
+            .filter { isSelected(it, selectedCategories) }
+            .forEach { category ->
+                beforeFingerprints[category] = captureCategoryFingerprint(
+                    category = category,
+                    saveKeepSnapshotDir = keepSnapshotDir.takeIf {
+                        modeFor(category) == RestoreMode.KEEP_APPLICATION
+                    },
+                    savedKeepKeys = savedKeepSnapshotKeys,
+                )
+            }
+        val preClearConfigValues = AppConfigStore.preferences.asMap().entries
+            .associate { it.key.name to it.value }
+        val preClearThemeJson = File(ThemeConfigStore.configFilePath)
+            .takeIf(File::isFile)?.readText()
+        val preClearCoverJson = BookCover.getConfig()?.let(GSON::toJson)
+        val selectedResourcePaths = mutableSetOf<String>()
+        val configOwningResourceCategories = BackupConfig.configCategoryIds + "readSettings"
+        // 只有配置与高亮规则载荷会包含 backup-resource 标记，避免把几十 MB 的书源/书架整文件 readText 进内存。
+        val resourceMarkerCategories = configOwningResourceCategories + "highlightRule"
+        backupRoot.walkTopDown()
+            .filter(File::isFile)
+            .forEach { file ->
+                val category = BackupRestoreCategoryCatalog.categoryForFile(file.name)
+                val allowedForResources = category != null &&
+                    category in resourceMarkerCategories &&
+                    isSelected(category, selectedCategories) &&
+                    !isRestoreCategoryIgnored(category) &&
+                    (category !in configOwningResourceCategories || shouldRestoreConfig(category))
+                if (allowedForResources &&
+                    file.extension.lowercase() in setOf("json", "xml")
+                ) {
+                    runCatching {
+                        selectedResourcePaths += BackupResourceMarkerPolicy.resourceMarkerPaths(file.readText())
+                    }
+                }
+            }
+        val restoreAllConfigResources = selectedCategories.isEmpty() ||
+            selectedCategories == setOf("configResources")
+        val categoryFailures = linkedMapOf<String, RestoreFailureReason>()
+        val categoryWarnings = linkedMapOf<String, MutableSet<RestoreWarningReason>>()
+        fun recordCategoryFailure(
+            category: String,
+            error: Throwable,
+            reason: RestoreFailureReason? = null,
+        ) {
+            val detail = error.localizedMessage?.takeIf { it.isNotBlank() }
+                ?: error::class.simpleName
+                ?: "unknown"
+            categoryFailures[category] = reason ?: when {
+                category in setOf(
+                    "backgroundResources",
+                    "configResources",
+                    "bubblePackages",
+                ) -> RestoreFailureReason.RESOURCE
+                category in BackupConfig.configCategoryIds ||
+                    category == "readSettings" -> RestoreFailureReason.CONFIG
+                error is GeneralSecurityException -> RestoreFailureReason.DECRYPTION
+                error is SecurityException || error is FileNotFoundException ->
+                    RestoreFailureReason.FILE_ACCESS
+                error is IOException -> RestoreFailureReason.STORAGE
+                error is SQLiteException -> RestoreFailureReason.DATABASE
+                else -> RestoreFailureReason.INVALID_CATEGORY_DATA
+            }
+            AppLog.put("恢复 $category 失败\n$detail", error)
+        }
+
+        fun recordCategoryWarning(category: String, warning: RestoreWarningReason) {
+            categoryWarnings.getOrPut(category) { mutableSetOf() } += warning
+        }
+        val scannedCategories = BackupManifestScanner.scan(backupRoot).categories
+        fun categoryBlocked(category: String): Boolean =
+            categoryFailures.containsKey(category) ||
+                scannedCategories.firstOrNull { it.id == category }?.status ==
+                BACKUP_MANIFEST_STATUS_MISSING
+        scannedCategories
+            .filter {
+                it.status == BACKUP_MANIFEST_STATUS_MISSING &&
+                    isSelected(it.id, selectedCategories) &&
+                    !isRestoreCategoryIgnored(it.id)
+            }
+            .forEach { category ->
+                recordCategoryFailure(
+                    category.id,
+                    IllegalStateException("备份类别载荷缺失：${category.files.joinToString()}"),
+                    RestoreFailureReason.MISSING_PAYLOAD,
+                )
+            }
+        val shouldRestoreConfigResources = !categoryBlocked("configResources") &&
+            shouldRestoreConfig("configResources") &&
+            (restoreAllConfigResources || selectedResourcePaths.isNotEmpty())
+        val readSettingsBackgroundAllowed = isSelected("readSettings", selectedCategories) &&
+            !BackupConfig.ignoreReadConfig &&
+            shouldRestoreConfig("readSettings")
+        val directBackgroundAllowed =
+            (selectedCategories.isEmpty() && !BackupConfig.ignoreReadConfig) ||
+                selectedCategories == setOf("backgroundResources")
+        val shouldRestoreBackgroundResources = !categoryBlocked("backgroundResources") &&
+            shouldRestoreConfig("backgroundResources") &&
+            (readSettingsBackgroundAllowed || directBackgroundAllowed)
+        val totalCategories = if (selectedCategories.isEmpty()) {
+            scannedCategories.size
+        } else {
+            selectedCategories.size
+        }
+        var processedCategories = 0
+        fun emitRestoreProgress(stage: BackupRestoreStage, category: String? = null) {
+            BackupRestoreProgressBus.emit(
+                BackupRestoreProgress(
+                    operationId = operationId,
+                    stage = stage,
+                    current = processedCategories,
+                    total = totalCategories,
+                    failures = categoryFailures.size,
+                    category = category,
+                )
+            )
+        }
+        val aes = BackupAES()
+        emitRestoreProgress(BackupRestoreStage.RESTORE_DATABASE)
+        val clearCandidates = if (selectedCategories.isEmpty()) {
+            scannedCategories.map { it.id }
+        } else {
+            selectedCategories
+        }
+        if (clearCandidates.any { modeFor(it) == RestoreMode.CLEAR_THEN_RESTORE }) {
+            clearSelectedCategories(rootPath, selectedCategories, ::modeFor, aes)
+        }
+        val deletedDuplicateBookUrls = mutableSetOf<String>()
+        suspend fun restoreCategory(category: String, action: suspend () -> Unit) {
+            emitRestoreProgress(BackupRestoreStage.RESTORE_DATABASE, category)
+            try {
+                if (categoryBlocked(category)) return
+                action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 单个类别失败不能阻断其余类别恢复，结果中保留具体失败类别。
+                recordCategoryFailure(category, e)
+            } finally {
+                processedCategories++
+                emitRestoreProgress(BackupRestoreStage.RESTORE_DATABASE, category)
+            }
+        }
+        if (isSelected("bookshelf", selectedCategories)) {
+            restoreCategory("bookshelf") {
+                readJsonListOrNull<Book>(rootPath, "bookshelf.json")?.let {
+                    it.forEach { book ->
+                        book.upType()
+                    }
+                    val restorePlan = planBookRestore(
+                        restoredBooks = it,
+                        existingBooks = appDb.bookDao.all,
+                        ignoreLocalBook = BackupConfig.ignoreLocalBook,
+                        locationStatus = ::localBookLocationStatus,
+                    )
+                    deletedDuplicateBookUrls += restorePlan.booksToDelete.map { book -> book.bookUrl }
+                    restorePlan.booksToUpsert
+                        .filter { book -> book.isLocal }
+                        .forEach { book -> book.coverUrl = LocalBook.getCoverPath(book) }
+                    appDb.runInTransaction {
+                        if (restorePlan.booksToDelete.isNotEmpty()) {
+                            appDb.bookDao.delete(*restorePlan.booksToDelete.toTypedArray())
+                        }
+                        if (restorePlan.booksToUpdate.isNotEmpty()) {
+                            appDb.bookDao.update(*restorePlan.booksToUpdate.toTypedArray())
+                        }
+                        if (restorePlan.booksToInsert.isNotEmpty()) {
+                            appDb.bookDao.insert(*restorePlan.booksToInsert.toTypedArray())
+                        }
+                    }
                 }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("bookGroup")) {
-            fileToListT<BookGroup>(path, "bookGroup.json")?.let {
-                appDb.bookGroupDao.replaceAll(it)
+        // 书签与划线/想法笔记（book_marks）视为一体，统一受既有 bookmark 忽略项控制；
+        // 任一文件解析失败时整类中止，避免提交半套数据。
+        if (isSelected("bookmark", selectedCategories) && BackupConfig.dbIsNotIgnored("bookmark")) {
+            restoreCategory("bookmark") {
+                val bookmarks = readJsonListOrNull<Bookmark>(rootPath, "bookmark.json")
+                val markings = readJsonListOrNull<BookMarking>(rootPath, "bookMarking.json")
+                if (bookmarks != null || markings != null) {
+                    appDb.withTransaction {
+                        bookmarks?.let { appDb.bookmarkDao.insert(*it.toTypedArray()) }
+                        markings?.let { appDb.bookMarkingDao.insert(*it.toTypedArray()) }
+                    }
+                }
+            }
+        }
+        if (isSelected("bookGroup", selectedCategories) && BackupConfig.dbIsNotIgnored("bookGroup")) {
+            restoreCategory("bookGroup") {
+                readJsonListOrNull<BookGroup>(rootPath, "bookGroup.json")?.let {
+                    appDb.bookGroupDao.insert(*it.toTypedArray())
+                }
             }
         }
         // 系列独立封面：旧备份里没有这个文件，取不到时保持现有封面不动
-        if (BackupConfig.dbIsNotIgnored("bookSeries")) {
-            fileToListT<BookSeries>(path, "bookSeries.json")?.let { seriesList ->
-                // Gson 反序列化不走构造器，缺字段时 name 可能是 null，主键为空的行直接跳过
-                seriesList.filter { !it.name.isNullOrBlank() }
-                    .forEach { appDb.bookSeriesDao.upsert(it) }
+        if (isSelected("bookSeries", selectedCategories) && BackupConfig.dbIsNotIgnored("bookSeries")) {
+            restoreCategory("bookSeries") {
+                readJsonListOrNull<BookSeries>(rootPath, "bookSeries.json")?.let { seriesList ->
+                    // Gson 反序列化不走构造器，缺字段时 name 可能是 null，主键为空的行直接跳过
+                    seriesList.filter { !it.name.isNullOrBlank() }
+                        .forEach { appDb.bookSeriesDao.upsert(it) }
+                }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("bookSource")) {
-            fileToListT<BookSource>(path, "bookSource.json")?.let {
-                try {
+        if (isSelected("bookSource", selectedCategories) && BackupConfig.dbIsNotIgnored("bookSource")) {
+            restoreCategory("bookSource") {
+                readJsonListOrNull<BookSource>(rootPath, "bookSource.json")?.let {
                     appDb.bookSourceDao.insert(*it.toTypedArray())
-                } catch (_: SQLiteConstraintException) {
-                }
-            } ?: run {
-                val bookSourceFile = File(path, "bookSource.json")
-                if (bookSourceFile.exists()) {
-                    val json = bookSourceFile.readText()
-                    ImportOldData.importOldSource(json)
                 }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("rssSource")) {
-            fileToListT<RssSource>(path, "rssSources.json")?.let {
-                try {
+        if (isSelected("rssSource", selectedCategories) && BackupConfig.dbIsNotIgnored("rssSource")) {
+            restoreCategory("rssSource") {
+                readJsonListOrNull<RssSource>(rootPath, "rssSources.json")?.let {
                     appDb.rssSourceDao.insert(*it.toTypedArray())
-                } catch (_: SQLiteConstraintException) {
                 }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("rssStar")) {
-            fileToListT<RssStar>(path, "rssStar.json")?.let {
-                try {
+        if (isSelected("rssStar", selectedCategories) && BackupConfig.dbIsNotIgnored("rssStar")) {
+            restoreCategory("rssStar") {
+                readJsonListOrNull<RssStar>(rootPath, "rssStar.json")?.let {
                     appDb.rssStarDao.insert(*it.toTypedArray())
-                } catch (_: SQLiteConstraintException) {
                 }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("replaceRule")) {
-            fileToListT<ReplaceRule>(path, "replaceRule.json")?.let {
-                try {
+        if (isSelected("replaceRule", selectedCategories) && BackupConfig.dbIsNotIgnored("replaceRule")) {
+            restoreCategory("replaceRule") {
+                readJsonListOrNull<ReplaceRule>(rootPath, "replaceRule.json")?.let {
                     appDb.replaceRuleDao.insert(*it.toTypedArray())
                     // 恢复不走 ReplaceRuleRepository，需显式失效净化规则缓存。
                     ContentProcessor.upReplaceRules()
-                } catch (_: SQLiteConstraintException) {
                 }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("searchHistory")) {
-            fileToListT<SearchKeyword>(path, "searchHistory.json")?.let {
-                try {
+        if (isSelected("searchHistory", selectedCategories) && BackupConfig.dbIsNotIgnored("searchHistory")) {
+            restoreCategory("searchHistory") {
+                readJsonListOrNull<SearchKeyword>(rootPath, "searchHistory.json")?.let {
                     appDb.searchKeywordDao.insert(*it.toTypedArray())
-                } catch (_: SQLiteConstraintException) {
                 }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("sourceSub")) {
-            fileToListT<RuleSub>(path, "sourceSub.json")?.let {
-                try {
+        if (isSelected("sourceSub", selectedCategories) && BackupConfig.dbIsNotIgnored("sourceSub")) {
+            restoreCategory("sourceSub") {
+                readJsonListOrNull<RuleSub>(rootPath, "sourceSub.json")?.let {
                     appDb.ruleSubDao.insert(*it.toTypedArray())
-                } catch (_: SQLiteConstraintException) {
                 }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("txtTocRule")) {
-            fileToListT<TxtTocRule>(path, "txtTocRule.json")?.let {
-                try {
+        if (isSelected("txtTocRule", selectedCategories) && BackupConfig.dbIsNotIgnored("txtTocRule")) {
+            restoreCategory("txtTocRule") {
+                readJsonListOrNull<TxtTocRule>(rootPath, "txtTocRule.json")?.let {
                     appDb.txtTocRuleDao.insert(*it.toTypedArray())
-                } catch (_: SQLiteConstraintException) {
                 }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("httpTTS")) {
-            fileToListT<HttpTTS>(path, "httpTTS.json")?.let {
-                restoreHttpTtsCatalogs(path, "httpTTS.json", it)
+        if (isSelected("httpTTS", selectedCategories) && BackupConfig.dbIsNotIgnored("httpTTS")) {
+            restoreCategory("httpTTS") {
+                readJsonListOrNull<HttpTTS>(rootPath, "httpTTS.json")?.let {
+                    restoreHttpTtsCatalogs(rootPath, "httpTTS.json", it)
+                }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("dictRule")) {
-            fileToListT<DictRule>(path, "dictRule.json")?.let {
-                try {
+        if (isSelected("dictRule", selectedCategories) && BackupConfig.dbIsNotIgnored("dictRule")) {
+            restoreCategory("dictRule") {
+                readJsonListOrNull<DictRule>(rootPath, "dictRule.json")?.let {
                     appDb.dictRuleDao.insert(*it.toTypedArray())
-                } catch (_: SQLiteConstraintException) {
                 }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("keyboardAssists")) {
-            fileToListT<KeyboardAssist>(path, "keyboardAssists.json")?.let {
-                try {
+        if (isSelected("keyboardAssists", selectedCategories) && BackupConfig.dbIsNotIgnored("keyboardAssists")) {
+            restoreCategory("keyboardAssists") {
+                readJsonListOrNull<KeyboardAssist>(rootPath, "keyboardAssists.json")?.let {
                     appDb.keyboardAssistsDao.insert(*it.toTypedArray())
-                } catch (_: SQLiteConstraintException) {
                 }
             }
         }
-        if (BackupConfig.dbIsNotIgnored("homepageModules")) {
-            fileToListT<HomepageModule>(path, "homepageModules.json")?.let {
-                appDb.homepageModuleDao.replaceAll(it)
-            }
-        }
-        if (BackupConfig.dbIsNotIgnored("homepageCustomSets")) {
-            fileToListT<HomepageCustomSet>(path, "homepageCustomSets.json")?.let {
-                appDb.homepageCustomSetDao.replaceAll(it)
-            }
-        }
-        if (BackupConfig.dbIsNotIgnored("highlightRule")) {
-            fileToListT<HighlightRule>(path, "highlightRule.json")?.let {
-                appDb.highlightRuleDao.replaceAll(it)
-            }
-        }
-        if (BackupConfig.dbIsNotIgnored("highlightTagRule")) {
-            fileToListT<HighlightTagRule>(path, "highlightTagRule.json")?.let {
-                appDb.highlightTagRuleDao.replaceAll(it)
-            }
-        }
-        if (BackupConfig.dbIsNotIgnored("tagGroupRule")) {
-            fileToListT<TagGroupRule>(path, "tagGroupRule.json")?.let {
-                appDb.tagGroupRuleDao.replaceAll(it)
-            }
-        }
-        if (BackupConfig.dbIsNotIgnored("readRecord")) {
-            appDb.withTransaction {
-                fileToListT<ReadRecord>(path, "readRecord.json")?.forEach { readRecord ->
-                    try { restoreReadRecord(readRecord) } catch (_: SQLiteConstraintException) { }
-                }
-                fileToListT<ReadRecordDetail>(path, "readRecordDetail.json")?.forEach { detail ->
-                    try { restoreReadRecordDetail(detail) } catch (_: SQLiteConstraintException) { }
-                }
-                fileToListT<ReadRecordSession>(path, "readRecordSession.json")?.forEach { session ->
-                    try { restoreReadRecordSession(session) } catch (_: SQLiteConstraintException) { }
+        if (isSelected("homepageModules", selectedCategories) && BackupConfig.dbIsNotIgnored("homepageModules")) {
+            restoreCategory("homepageModules") {
+                readJsonListOrNull<HomepageModule>(rootPath, "homepageModules.json")?.let {
+                    appDb.homepageModuleDao.upsertAll(it)
                 }
             }
-            reconcileReadRecordAliases()
-            // 会话导入按身份去重（幂等），汇总/明细取较大值后按会话重算，
-            // 避免同一备份重复导入导致阅读时长翻倍。
-            get<ReadRecordRepository>().reconcileRestoredReadRecordTotals()
         }
-        if (BackupConfig.dbIsNotIgnored("server")) {
-            File(path, "servers.json").takeIf {
-                it.exists()
-            }?.runCatching {
-                var json = readText()
-                if (!json.isJsonArray()) {
-                    json = aes.decryptStr(json)
+        if (isSelected("homepageCustomSets", selectedCategories) && BackupConfig.dbIsNotIgnored("homepageCustomSets")) {
+            restoreCategory("homepageCustomSets") {
+                readJsonListOrNull<HomepageCustomSet>(rootPath, "homepageCustomSets.json")?.let {
+                    appDb.homepageCustomSetDao.insertAll(it)
                 }
-                GSON.fromJsonArray<Server>(json).getOrNull()?.let {
-                    try {
-                        appDb.serverDao.insert(*it.toTypedArray())
-                    } catch (_: SQLiteConstraintException) {
+            }
+        }
+        if (isSelected("highlightRule", selectedCategories) && BackupConfig.dbIsNotIgnored("highlightRule")) {
+            restoreCategory("highlightRule") {
+                val source = File(rootPath, "highlightRule.json")
+                if (!source.isFile) return@restoreCategory
+                var missingResource = false
+                val json = resolveHighlightResourceMarkers(
+                    rootPath = rootPath,
+                    json = source.readText(),
+                    willRestoreConfigResources = shouldRestoreConfigResources,
+                ) {
+                    missingResource = true
+                }
+                val rules = GSON.fromJsonArray<HighlightRule>(json).getOrThrow()
+                if (missingResource) {
+                    recordCategoryWarning("highlightRule", RestoreWarningReason.MISSING_RESOURCE)
+                }
+                appDb.highlightRuleDao.insertAll(rules)
+            }
+        }
+        if (isSelected("highlightTagRule", selectedCategories) && BackupConfig.dbIsNotIgnored("highlightTagRule")) {
+            restoreCategory("highlightTagRule") {
+                readJsonListOrNull<HighlightTagRule>(rootPath, "highlightTagRule.json")?.let {
+                    appDb.highlightTagRuleDao.insert(*it.toTypedArray())
+                }
+            }
+        }
+        if (isSelected("tagGroupRule", selectedCategories) && BackupConfig.dbIsNotIgnored("tagGroupRule")) {
+            restoreCategory("tagGroupRule") {
+                readJsonListOrNull<TagGroupRule>(rootPath, "tagGroupRule.json")?.let {
+                    appDb.tagGroupRuleDao.insert(*it.toTypedArray())
+                }
+            }
+        }
+        if (isSelected("readRecord", selectedCategories) && BackupConfig.dbIsNotIgnored("readRecord")) {
+            restoreCategory("readRecord") {
+                val records = readJsonListOrNull<ReadRecord>(rootPath, "readRecord.json")
+                val details = readJsonListOrNull<ReadRecordDetail>(rootPath, "readRecordDetail.json")
+                val sessions = readJsonListOrNull<ReadRecordSession>(rootPath, "readRecordSession.json")
+                val readRecordMode = modeFor("readRecord")
+                appDb.withTransaction {
+                    records?.forEach { readRecord ->
+                        restoreReadRecord(readRecord, readRecordMode)
+                    }
+                    details?.forEach { detail ->
+                        restoreReadRecordDetail(detail, readRecordMode)
+                    }
+                    sessions?.forEach { session ->
+                        restoreReadRecordSession(session, readRecordMode)
                     }
                 }
-            }?.onFailure {
-                AppLog.put("恢复服务器配置出错\n${it.localizedMessage}", it)
+                reconcileReadRecordAliases()
+                // 会话导入按身份去重（幂等），汇总/明细取较大值后按会话重算，
+                // 避免同一备份重复导入导致阅读时长翻倍。
+                get<ReadRecordRepository>().reconcileRestoredReadRecordTotals()
             }
         }
-        File(path, DirectLinkUpload.ruleFileName).takeIf {
+        if (isSelected("server", selectedCategories) && BackupConfig.dbIsNotIgnored("server")) {
+            restoreCategory("server") {
+                val file = File(rootPath, "servers.json")
+                if (!file.exists()) return@restoreCategory
+                var json = file.readText()
+                if (!json.isJsonArray()) {
+                    json = try {
+                        aes.decryptStr(json)
+                    } catch (e: Exception) {
+                        recordCategoryFailure("server", e, RestoreFailureReason.DECRYPTION)
+                        return@restoreCategory
+                    }
+                }
+                GSON.fromJsonArray<Server>(json).getOrThrow().let {
+                    appDb.serverDao.insert(*it.toTypedArray())
+                }
+            }
+        }
+        // 配置载荷从这里开始处理，过程弹窗不再一直停留在数据库阶段。
+        val configCategoryIds = BackupConfig.configCategoryIds + setOf(
+            "directLinkUploadRule",
+            "readSettings",
+        )
+        val configSelected = selectedCategories.isEmpty() ||
+            selectedCategories.any { it in configCategoryIds }
+        if (configSelected) {
+            emitRestoreProgress(BackupRestoreStage.RESTORE_CONFIG)
+        }
+        var resourcesStageEmitted = false
+        fun emitResourcesStage() {
+            if (!resourcesStageEmitted) {
+                emitRestoreProgress(BackupRestoreStage.RESTORE_RESOURCES)
+                resourcesStageEmitted = true
+            }
+        }
+        File(rootPath, DirectLinkUpload.ruleFileName).takeIf {
+            !categoryBlocked("directLinkUploadRule") &&
+            shouldRestoreConfig("directLinkUploadRule") &&
+            isSelected("directLinkUploadRule", selectedCategories) &&
             it.exists()
         }?.runCatching {
             val json = readText()
             ACache.get(cacheDir = false).put(DirectLinkUpload.ruleFileName, json)
         }?.onFailure {
-            AppLog.put("恢复直链上传出错\n${it.localizedMessage}", it)
+            recordCategoryFailure("directLinkUploadRule", it)
         }
-        //恢复主题配置
-        if (!BackupConfig.ignoreThemeConfig) {
-            File(path, ThemeConfigStore.configFileName).takeIf {
-                it.exists()
-            }?.runCatching {
-                FileUtils.copyFileAtomic(this, ThemeConfigStore.configFilePath)
-                ThemeConfigStore.upConfig()
-            }?.onFailure {
-                AppLog.put("恢复主题出错\n${it.localizedMessage}", it)
-            }
-        }
-        File(path, BookCover.configFileName).takeIf {
-            it.exists() && !BackupConfig.ignoreCoverConfig
-        }?.runCatching {
-            val json = readText()
-            BookCover.saveCoverRule(json)
-        }?.onFailure {
-            AppLog.put("恢复封面规则出错\n${it.localizedMessage}", it)
-        }
-        if (!BackupConfig.ignoreReadConfig) {
-            //恢复阅读界面配置
-            File(path, ReadBookConfig.configFileName).takeIf {
-                it.exists()
-            }?.runCatching {
-                FileUtils.copyFileAtomic(this, ReadBookConfig.configFilePath)
-            }?.onFailure {
-                AppLog.put("恢复阅读界面出错\n${it.localizedMessage}", it)
-            }
-            File(path, ReadBookConfig.shareConfigFileName).takeIf {
-                it.exists()
-            }?.runCatching {
-                FileUtils.copyFileAtomic(this, ReadBookConfig.shareConfigFilePath)
-            }?.onFailure {
-                AppLog.put("恢复阅读界面出错\n${it.localizedMessage}", it)
-            }
-            // 两个文件都落地后再整体重读：分开重读会让 shareConfig 的兜底
-            // （configList[5]）取到还没被覆盖的旧列表。refresh 顺带发布 state。
-            get<ReadStyleGateway>().refresh()
-            // refresh 只重建 Compose 侧 state；阅读器开着时渲染层的两份快照（RenderStyle/
-            // TipStyle）与已排版内容不会跟着刷新，得走配置总线让 controller 重建并重排。
-            // 阅读器没开时无人消费，重开后由 Compose 阅读路由的分页重建入口兜底。
-            ReadConfigUpdateBus.post(
-                setOf(
-                    ConfigUpdateAction.UpdateBackground,
-                    ConfigUpdateAction.UpdateStyle,
-                    ConfigUpdateAction.ReloadContent,
-                    ConfigUpdateAction.RebuildWholeBookPageIndex,
-                )
-            )
-        }
-        // 恢复段评气泡包：新版备份是整棵 bubblePackages/ 目录，走目录事务整体替换；
-        // 旧版备份（bubblePackages.zip）仍按逐包原子安装合并，老备份不能失效。
-        val bubbleDir = File(path, Backup.bubblePackagesDirName)
-        if (bubbleDir.isDirectory) {
-            runCatching { restoreBubblePackageTree(bubbleDir) }.onFailure {
-                AppLog.put("恢复段评气泡出错\n${it.localizedMessage}", it)
-            }
-        } else {
-            File(path, Backup.legacyBubblePackagesFileName).takeIf { it.exists() }?.runCatching {
-                restoreBubblePackages(this)
-            }?.onFailure {
-                AppLog.put("恢复段评气泡出错\n${it.localizedMessage}", it)
-            }
-        }
-
-        // 恢复配置文件 (手动解析 XML，替代反射逻辑)
-        val configFile = File(path, "config.xml")
-        if (configFile.exists()) {
+        // 恢复阅读设置：新备份一个 readerSettings.json，旧 main 备份读取 readConfig.json + shareReadConfig.json。
+        val readerSettingsFile = File(rootPath, BackupRestoreCategoryCatalog.readSettingsFileName)
+        val legacyReadConfigFile = File(rootPath, BackupRestoreCategoryCatalog.legacyReadConfigFileName)
+        val legacyShareReadConfigFile = File(rootPath, BackupRestoreCategoryCatalog.legacyShareReadConfigFileName)
+        if (!categoryBlocked("readSettings") &&
+            !BackupConfig.ignoreReadConfig &&
+            shouldRestoreConfig("readSettings") &&
+            isSelected("readSettings", selectedCategories) &&
+            (readerSettingsFile.isFile ||
+                legacyReadConfigFile.isFile ||
+                legacyShareReadConfigFile.isFile)
+        ) {
             try {
-                val map = readXmlToMap(configFile)
-                if (map.isNotEmpty()) {
-                    applyConfigMap(map, aes)
+                val resourceSelected = shouldRestoreConfigResources
+                if (readerSettingsFile.isFile) {
+                    val payload = JsonParser.parseString(readerSettingsFile.readText())
+                        .takeIf { it.isJsonObject }?.asJsonObject
+                        ?: error("阅读设置格式无效")
+                    val formatVersion = payload.get("formatVersion")
+                        ?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive?.asInt
+                    if (formatVersion != 1) error("阅读设置格式版本无效")
+                    val settingsTree = payload.get("settings")
+                        ?.takeIf { it.isJsonObject }?.asJsonObject
+                        ?: error("阅读设置格式无效")
+                    val gateway = get<ReadSettingsGateway>()
+                    val currentSettings = gateway.currentSettings
+                    val baseSettings = if (modeFor("readSettings") == RestoreMode.CLEAR_THEN_RESTORE) {
+                        ReadSettings()
+                    } else {
+                        currentSettings
+                    }
+                    var json = mergeReadSettingsJson(baseSettings, settingsTree.toString())
+                    if (resourceSelected) {
+                        json = resolveReaderResourceMarkers(json)
+                    }
+                    val settings = GSON.fromJsonObject<ReadSettings>(json)
+                        .getOrNull() ?: error("阅读设置格式无效")
+                    val restoredSettings = if (resourceSelected) {
+                        settings
+                    } else {
+                        // 未选择资源时，备份中的标记只代表备份内文件，不能覆盖本机仍在使用的资源路径。
+                        settings.copy(
+                            bookmarkBadgeImage = settings.bookmarkBadgeImage
+                                .takeUnless { it.startsWith("backup-resource:") }
+                                ?: currentSettings.bookmarkBadgeImage,
+                            readMenuCustomIcons = preserveLocalReaderResourceMarkers(
+                                settings.readMenuCustomIcons,
+                                currentSettings.readMenuCustomIcons,
+                            ),
+                            titleBarCustomIcons = preserveLocalReaderResourceMarkers(
+                                settings.titleBarCustomIcons,
+                                currentSettings.titleBarCustomIcons,
+                            ),
+                        )
+                    }
+                    val clearThenRestore = modeFor("readSettings") == RestoreMode.CLEAR_THEN_RESTORE
+                    restoreReaderStyleFiles(
+                        stylesJson = payload.get("styles")?.toString()
+                            ?: if (clearThenRestore) "[]" else null,
+                        shareStyleJson = payload.get("shareStyle")?.toString()
+                            ?: if (clearThenRestore) "{}" else null,
+                    ) {
+                        gateway.update { restoredSettings }
+                        SettingsWriter.awaitPendingWrites()
+                    }
+                } else {
+                    // 旧 main 备份只包含排版样式和共享排版两个文件；缺失的一侧保留本机现有内容。
+                    restoreReaderStyleFiles(
+                        stylesJson = legacyReadConfigFile.takeIf(File::isFile)?.readText(),
+                        shareStyleJson = legacyShareReadConfigFile.takeIf(File::isFile)?.readText(),
+                    ) { }
                 }
+                get<ReadStyleGateway>().refresh()
+                // refresh 只重建 Compose 侧 state；阅读器开着时渲染层的两份快照与已排版内容
+                // 不会跟着刷新，得走配置总线让 controller 重建并重排。
+                ReadConfigUpdateBus.post(
+                    setOf(
+                        ConfigUpdateAction.UpdateBackground,
+                        ConfigUpdateAction.UpdateStyle,
+                        ConfigUpdateAction.ReloadContent,
+                        ConfigUpdateAction.RebuildWholeBookPageIndex,
+                    )
+                )
+                postEvent(EventBus.UPDATE_READ_ACTION_BAR, true)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                AppLog.put("恢复配置 XML 出错\n${e.localizedMessage}", e)
+                recordCategoryFailure("readSettings", e)
             }
         }
 
-        appCtx.toastOnUi(R.string.restore_success)
+        // 恢复段评气泡包：新版走整棵树，旧版仍按 zip 兼容恢复。
+        val bubbleDir = File(rootPath, Backup.bubblePackagesDirName)
+        val legacyBubbleZip = File(rootPath, Backup.legacyBubblePackagesFileName)
+        if (!categoryBlocked("bubblePackages") &&
+            shouldRestoreConfig("bubblePackages") &&
+            isSelected("bubblePackages", selectedCategories) &&
+            (bubbleDir.isDirectory || legacyBubbleZip.isFile)
+        ) {
+            emitResourcesStage()
+            if (bubbleDir.isDirectory) {
+                restoreRunCatching {
+                    restoreBubblePackageTree(
+                        sourceDir = bubbleDir,
+                        removeMissing = modeFor("bubblePackages") == RestoreMode.CLEAR_THEN_RESTORE,
+                    )
+                }.onFailure { error -> recordCategoryFailure("bubblePackages", error) }
+            } else {
+                restoreRunCatching { restoreBubblePackages(legacyBubbleZip) }
+                    .onFailure { error -> recordCategoryFailure("bubblePackages", error) }
+            }
+        }
+
+        if (shouldRestoreBackgroundResources) {
+            emitResourcesStage()
+            restoreRunCatching {
+                restoreBackgrounds(
+                    path = rootPath,
+                    removeMissing = modeFor("backgroundResources") == RestoreMode.CLEAR_THEN_RESTORE,
+                )
+            }.onFailure { error -> recordCategoryFailure("backgroundResources", error) }
+        }
+        if (shouldRestoreConfigResources) {
+            emitResourcesStage()
+            restoreRunCatching {
+                restoreConfigResources(
+                    path = rootPath,
+                    removeMissing = modeFor("configResources") == RestoreMode.CLEAR_THEN_RESTORE,
+                    includePaths = if (restoreAllConfigResources) null else selectedResourcePaths,
+                )
+            }.onFailure { error -> recordCategoryFailure("configResources", error) }
+        }
+
+        // 恢复配置偏好：按类别独立读取、写入与回滚，避免单类别异常误伤其余配置类别。
+        val configFile = File(rootPath, "config.xml")
+        if (configSelected) {
+            emitRestoreProgress(BackupRestoreStage.RESTORE_CONFIG)
+        }
+        val selectedConfigCategories = (BackupConfig.configCategoryIds + "readSettings").filter { category ->
+            shouldRestoreConfig(category) &&
+                isSelected(category, selectedCategories) &&
+                !isRestoreCategoryIgnored(category)
+        }.toSet()
+        val legacyConfigResult: Result<Map<String, Any?>> = if (configFile.isFile) {
+            runCatching { readBackupConfigXml(configFile) }
+        } else {
+            runCatching { emptyMap() }
+        }
+        val allSnapshotKeys = linkedSetOf<String>()
+        val allWrittenConfigKeys = linkedSetOf<String>()
+        val allIgnoredConfigKeys = linkedSetOf<String>()
+        val allUnsupportedConfigKeys = linkedSetOf<String>()
+        val allFailedConfigKeys = linkedSetOf<String>()
+        selectedConfigCategories.forEach { category ->
+            if (categoryBlocked(category)) return@forEach
+            val categoryValues = try {
+                val preferenceFileName =
+                    BackupConfigPayloadCodec.preferenceFileByCategory[category]
+                val hasIndependentPayload = preferenceFileName != null &&
+                    File(rootPath, preferenceFileName).isFile
+                if (!hasIndependentPayload) legacyConfigResult.getOrThrow()
+                BackupConfigPayloadCodec.readCategoryValues(
+                    root = backupRoot,
+                    category = category,
+                    legacyValues = legacyConfigResult.getOrNull().orEmpty(),
+                    categoryForKey = { BackupConfig.configCategoryForKey(it, hasReadSettings = readerSettingsFile.isFile) },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                recordCategoryFailure(category, e)
+                return@forEach
+            }
+            val pendingThemeJson = if (category == BackupConfig.configCategoryTheme) {
+                try {
+                    val themePayload = BackupConfigPayloadCodec.readCategoryPayload(
+                        root = backupRoot,
+                        fileName = BackupConfigPayloadCodec.preferenceFileByCategory.getValue(BackupConfig.configCategoryTheme),
+                    )
+                    themePayload?.extras?.get("themes")?.toString()
+                        ?: File(rootPath, ThemeConfigStore.configFileName).takeIf(File::isFile)?.readText()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    recordCategoryFailure(category, e)
+                    return@forEach
+                }
+            } else {
+                null
+            }
+            val pendingCoverJson = if (category == BackupConfig.configCategoryCover) {
+                try {
+                    val coverPayload = BackupConfigPayloadCodec.readCategoryPayload(
+                        root = backupRoot,
+                        fileName = BackupConfigPayloadCodec.preferenceFileByCategory.getValue(BackupConfig.configCategoryCover),
+                    )
+                    coverPayload?.extras?.get("rules")?.toString()
+                        ?: File(rootPath, BookCover.configFileName).takeIf(File::isFile)?.readText()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    recordCategoryFailure(category, e)
+                    return@forEach
+                }
+            } else {
+                null
+            }
+            if (categoryValues.isEmpty() && pendingThemeJson == null && pendingCoverJson == null) {
+                return@forEach
+            }
+            val ignoredConfigKeys = categoryValues.keys
+                .filterNot { BackupConfig.keyIsNotIgnore(it) }
+                .toSet()
+            val supportedConfigKeys = categoryValues.keys
+                .filter { BackupConfigPayloadCodec.isSupportedPreferenceValue(categoryValues[it]) }
+                .toSet()
+            val unsupportedConfigKeys = categoryValues.keys - supportedConfigKeys
+            allSnapshotKeys += categoryValues.keys
+            allIgnoredConfigKeys += ignoredConfigKeys
+            allUnsupportedConfigKeys += unsupportedConfigKeys
+            try {
+                if (categoryValues.isNotEmpty()) {
+                    applyConfigMap(
+                        map = categoryValues,
+                        aes = aes,
+                        restoreResources = shouldRestoreConfigResources,
+                        onMissingResource = {
+                            recordCategoryWarning(category, RestoreWarningReason.MISSING_RESOURCE)
+                        },
+                    )
+                }
+                if (pendingThemeJson != null) {
+                    if (modeFor(category) == RestoreMode.CLEAR_THEN_RESTORE) {
+                        ThemeConfigStore.replaceConfigs(pendingThemeJson)
+                    } else {
+                        ThemeConfigStore.mergeConfigs(pendingThemeJson)
+                    }
+                }
+                if (pendingCoverJson != null) {
+                    BookCover.saveCoverRule(pendingCoverJson)
+                }
+                allWrittenConfigKeys += (supportedConfigKeys - ignoredConfigKeys)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                runCatching {
+                    if (category == BackupConfig.configCategoryTheme) {
+                        if (preClearThemeJson == null) {
+                            ThemeConfigStore.clearConfigs()
+                            ThemeConfigStore.reloadConfigs()
+                        } else {
+                            ThemeConfigStore.replaceConfigs(preClearThemeJson)
+                        }
+                    }
+                    if (category == BackupConfig.configCategoryCover) {
+                        if (preClearCoverJson == null) {
+                            BookCover.delCoverRule()
+                        } else {
+                            BookCover.saveCoverRule(preClearCoverJson)
+                        }
+                    }
+                    val keysToRollback = categoryValues.keys + preClearConfigValues.keys.filter {
+                        BackupConfig.configCategoryForKey(it, hasReadSettings = readerSettingsFile.isFile) == category
+                    }
+                    keysToRollback.forEach { key ->
+                        val original = preClearConfigValues[key]
+                        if (original == null) {
+                            AppConfigStore.remove(key)
+                        } else {
+                            AppConfigStore.putAll(mapOf(key to original))
+                        }
+                    }
+                    SettingsWriter.awaitPendingWrites()
+                }
+                allFailedConfigKeys += (supportedConfigKeys - ignoredConfigKeys)
+                recordCategoryFailure(category, e)
+            }
+        }
+        val restoreConfigKeyReport = if (allSnapshotKeys.isNotEmpty()) {
+            BackupConfigIntegrityChecker.check(
+                snapshotKeys = allSnapshotKeys,
+                written = allWrittenConfigKeys,
+                ignored = allIgnoredConfigKeys,
+                unsupported = allUnsupportedConfigKeys,
+                failed = allFailedConfigKeys,
+            )
+        } else {
+            BackupConfigKeyReport()
+        }
+        if (savedKeepSnapshotKeys.isNotEmpty()) {
+            restoreApplicationSnapshot(
+                snapshotDir = keepSnapshotDir,
+                savedKeys = savedKeepSnapshotKeys,
+                excludedBookUrls = deletedDuplicateBookUrls,
+                onCategoryFailure = { category, error -> recordCategoryFailure(category, error) },
+            )
+            FileUtils.delete(keepSnapshotDir)
+        }
+        emitRestoreProgress(BackupRestoreStage.REFRESH_RUNTIME)
+        val afterFingerprints = linkedMapOf<String, Map<String, String>>()
+        scannedCategories
+            .map { it.id }
+            .filter { categoryId ->
+                isSelected(categoryId, selectedCategories) &&
+                    !isRestoreCategoryIgnored(categoryId) &&
+                    categoryId !in categoryFailures
+            }
+            .forEach { categoryId ->
+                afterFingerprints[categoryId] = captureCategoryFingerprint(categoryId)
+            }
+        val result = buildRestoreOperationResult(
+            scannedCategories = scannedCategories,
+            selectedCategories = selectedCategories,
+            beforeCounts = beforeCounts,
+            beforeFingerprints = beforeFingerprints,
+            afterFingerprints = afterFingerprints,
+            categoryFailures = categoryFailures,
+            categoryWarnings = categoryWarnings,
+            configKeys = restoreConfigKeyReport,
+        )
         withContext(Main) {
             delay(100)
             get<AppLocaleGateway>().apply { setLanguage(currentLanguage) }
@@ -425,6 +1691,221 @@ object Restore : KoinComponent {
             }
             ThemeConfigStore.applyDayNight(appCtx)
         }
+        emitRestoreProgress(BackupRestoreStage.COMPLETE)
+        return result
+        } finally {
+            FileUtils.delete(keepSnapshotDir)
+        }
+    }
+
+    private val applicationCategoryIds: List<String> by lazy {
+        listOf(
+            "bookshelf",
+            "bookmark",
+            "bookGroup",
+            "bookSeries",
+            "bookSource",
+            "rssSource",
+            "rssStar",
+            "replaceRule",
+            "readRecord",
+            "searchHistory",
+            "sourceSub",
+            "txtTocRule",
+            "httpTTS",
+            "dictRule",
+            "keyboardAssists",
+            "homepageModules",
+            "homepageCustomSets",
+            "highlightRule",
+            "highlightTagRule",
+            "tagGroupRule",
+            "server",
+            "directLinkUploadRule",
+        ) + BackupConfig.configCategoryIds + listOf(
+            "readSettings",
+            "backgroundResources",
+            "configResources",
+            "bubblePackages",
+        )
+    }
+
+    private fun countApplicationCategories(selectedCategories: Set<String>): Map<String, Int> = buildMap {
+        applicationCategoryIds.forEach { category ->
+            if (isSelected(category, selectedCategories)) {
+                put(category, countApplicationCategory(category))
+            }
+        }
+    }
+
+    private fun buildRestoreOperationResult(
+        scannedCategories: List<BackupScanCategory>,
+        selectedCategories: Set<String>,
+        beforeCounts: Map<String, Int>,
+        beforeFingerprints: CategoryFingerprints,
+        afterFingerprints: CategoryFingerprints,
+        categoryFailures: Map<String, RestoreFailureReason>,
+        categoryWarnings: Map<String, Set<RestoreWarningReason>>,
+        configKeys: BackupConfigKeyReport,
+    ): RestoreOperationResult {
+        val categories = scannedCategories.map { category ->
+            val categoryId = category.id
+            val backupCount = category.itemCount ?: category.files.size
+            val beforeCount = beforeCounts[categoryId] ?: 0
+            val afterCount = countApplicationCategory(categoryId)
+            val beforeItems = beforeFingerprints[categoryId]
+            val afterItems = afterFingerprints[categoryId]
+            val unchanged = (beforeItems != null || afterItems != null) && beforeItems == afterItems
+            val status = when {
+                categoryId !in selectedCategories && selectedCategories.isNotEmpty() -> RestoreCategoryStatus.NOT_SELECTED
+                isRestoreCategoryIgnored(categoryId) -> RestoreCategoryStatus.IGNORED
+                categoryId in categoryFailures -> RestoreCategoryStatus.FAILED
+                (category.status == BACKUP_MANIFEST_STATUS_EMPTY || backupCount == 0) &&
+                    unchanged -> RestoreCategoryStatus.EMPTY
+                unchanged -> RestoreCategoryStatus.UNCHANGED
+                else -> RestoreCategoryStatus.RESTORED
+            }
+            val changes = if (status == RestoreCategoryStatus.RESTORED ||
+                (status == RestoreCategoryStatus.EMPTY && !unchanged)
+            ) {
+                RestoreChangeStatsCalculator.calculateFromFingerprints(
+                    beforeItems = beforeItems.orEmpty(),
+                    afterItems = afterItems.orEmpty(),
+                )
+            } else {
+                RestoreChangeStats()
+            }
+            RestoreCategoryResult(
+                categoryId = categoryId,
+                backupCount = backupCount,
+                beforeCount = beforeCount,
+                afterCount = afterCount,
+                status = status,
+                failureReason = categoryFailures[categoryId],
+                warnings = categoryWarnings[categoryId].orEmpty().sorted().toImmutableList(),
+                changes = changes,
+            )
+        }
+        return RestoreOperationResult(
+            success = categoryFailures.isEmpty(),
+            categories = categories.toImmutableList(),
+            failureReason = categoryFailures.values.firstOrNull(),
+            configKeys = configKeys,
+        )
+    }
+
+    private fun isRestoreCategoryIgnored(category: String): Boolean = when {
+        category in BackupConfig.dbIgnoreKeys -> !BackupConfig.dbIsNotIgnored(category)
+        category == "readSettings" -> BackupConfig.ignoreReadConfig
+        category == "themeConfig" -> BackupConfig.ignoreThemeConfig
+        category == "coverConfig" -> BackupConfig.ignoreCoverConfig
+        category == "mainNavigation" -> BackupConfig.ignoreMainNavigation
+        category == "homepageSettings" -> BackupConfig.ignoreHomepageSettings
+        category == "bookshelfSettings" -> BackupConfig.ignoreBookshelfLayout
+        category == "mangaSettings" -> BackupConfig.ignoreManga
+        else -> false
+    }
+
+    private fun countApplicationCategory(category: String): Int = when (category) {
+        "bookshelf" -> appDb.bookDao.all.size
+        "bookmark" -> appDb.bookmarkDao.all.size + appDb.bookMarkingDao.all.size
+        "bookGroup" -> appDb.bookGroupDao.all.size
+        "bookSeries" -> appDb.bookSeriesDao.all().size
+        "bookSource" -> appDb.bookSourceDao.all.size
+        "rssSource" -> appDb.rssSourceDao.all.size
+        "rssStar" -> appDb.rssStarDao.all.size
+        "replaceRule" -> appDb.replaceRuleDao.all.size
+        "readRecord" -> appDb.readRecordDao.all.size +
+            appDb.readRecordDao.allDetail.size +
+            appDb.readRecordDao.allSession.size
+        "searchHistory" -> appDb.searchKeywordDao.all.size
+        "sourceSub" -> appDb.ruleSubDao.all.size
+        "txtTocRule" -> appDb.txtTocRuleDao.all.size
+        "httpTTS" -> appDb.httpTTSDao.all.size
+        "dictRule" -> appDb.dictRuleDao.all.size
+        "keyboardAssists" -> appDb.keyboardAssistsDao.all.size
+        "homepageModules" -> appDb.homepageModuleDao.getAll().size
+        "homepageCustomSets" -> appDb.homepageCustomSetDao.getAll().size
+        "highlightRule" -> appDb.highlightRuleDao.getAll().size
+        "highlightTagRule" -> appDb.highlightTagRuleDao.getAll().size
+        "tagGroupRule" -> appDb.tagGroupRuleDao.getAll().size
+        "server" -> appDb.serverDao.all.size
+        "directLinkUploadRule" -> if (DirectLinkUpload.getConfig() != null) 1 else 0
+        in BackupConfig.configCategoryIds -> AppConfigStore.preferences.asMap().count {
+            !BackupConfig.isReadSettingsKey(it.key.name) &&
+                BackupConfig.keyIsNotIgnore(it.key.name, true) &&
+                BackupConfig.configCategoryForKey(it.key.name) == category
+        }
+        "readSettings" -> {
+            val settingsCount = GSON.toJsonTree(get<ReadSettingsGateway>().currentSettings)
+                .takeIf { it.isJsonObject }
+                ?.asJsonObject
+                ?.entrySet()
+                ?.size
+                ?: 0
+            val stylesCount = ReadBookConfig.configCount
+            val shareCount = if (File(ReadBookConfig.shareConfigFilePath).isFile) 1 else 0
+            settingsCount + stylesCount + shareCount
+        }
+        "backgroundResources" -> resourceFileCount(appCtx.externalFiles.getFile("bg"))
+        "configResources" -> resourceFileCount(appCtx.externalFiles.getFile("config-resources"))
+        "bubblePackages" -> resourceFileCount(BubblePackageManager.rootDir)
+        else -> 0
+    }
+
+    private suspend fun restoreConfigResources(
+        path: String,
+        removeMissing: Boolean,
+        includePaths: Set<String>? = null,
+    ) = withContext(IO) {
+        restoreResourceDirectory(
+            sourceDir = File(path, Backup.configResourceDirName),
+            targetDir = appCtx.externalFiles.getFile("config-resources"),
+            removeMissing = removeMissing,
+            includePaths = includePaths,
+        )
+    }
+
+    private fun resolveHighlightResourceMarkers(
+        rootPath: String,
+        json: String,
+        willRestoreConfigResources: Boolean,
+        onMissingResource: () -> Unit,
+    ): String = BackupResourceMarkerPolicy.resolveHighlightRuleResources(json) { relativePath ->
+        val target = appCtx.externalFiles.getFile("config-resources", relativePath)
+        val backupSource = File(File(rootPath, Backup.configResourceDirName), relativePath)
+        if (target.isFile || (willRestoreConfigResources && backupSource.isFile)) {
+            target.absolutePath
+        } else {
+            onMissingResource()
+            ""
+        }
+    }
+
+    private fun preserveLocalReaderResourceMarkers(
+        backupValue: String,
+        currentValue: String,
+    ): String {
+        val mergedJson = BackupResourceMarkerPolicy.mergeLocalMarkers(backupValue, currentValue)
+        val merged = GSON.fromJsonObject<Map<String, String>>(mergedJson).getOrNull()
+            ?: return backupValue
+        return ReadBookConfig.encodeReadMenuCustomIcons(merged)
+    }
+
+    private fun resolveReaderResourceMarkers(json: String): String =
+        BackupResourceMarkerPolicy.resolveReadSettingsMarkers(json) { relativePath ->
+            appCtx.externalFiles.getFile("config-resources", relativePath).absolutePath
+        }
+
+    private suspend fun restoreBackgrounds(
+        path: String,
+        removeMissing: Boolean,
+    ) = withContext(IO) {
+        restoreResourceDirectory(
+            sourceDir = File(path, Backup.backgroundDirName),
+            targetDir = appCtx.externalFiles.getFile("bg"),
+            removeMissing = removeMissing,
+        )
     }
 
     /**
@@ -432,7 +1913,13 @@ object Restore : KoinComponent {
      * [BubblePackageManager.replacePackageTree] 整棵替换。事务失败会回滚旧树；
      * 任何一包清单不合格都整体拒绝，不会留下半套包。
      */
-    private suspend fun restoreBubblePackageTree(sourceDir: File) = withContext(IO) {
+    private suspend fun restoreBubblePackageTree(
+        sourceDir: File,
+        removeMissing: Boolean,
+    ) = withContext(IO) {
+        if (resourceTreeContentEquals(sourceDir, BubblePackageManager.rootDir)) {
+            return@withContext
+        }
         val parentDir = BubblePackageManager.rootDir.parentFile
             ?: error("bubble package root has no parent")
         parentDir.mkdirs()
@@ -447,7 +1934,11 @@ object Restore : KoinComponent {
                     }
                 }
             if (staging.listFiles().isNullOrEmpty()) {
-                AppLog.put("恢复段评气泡：备份里没有可恢复的包")
+                if (removeMissing) {
+                    BubblePackageManager.replacePackageTree(staging, allowEmpty = true)
+                } else {
+                    AppLog.put("恢复段评气泡：备份里没有可恢复的包")
+                }
                 return@withContext
             }
             BubblePackageManager.replacePackageTree(staging)
@@ -464,13 +1955,13 @@ object Restore : KoinComponent {
         val rootDir = BubblePackageManager.rootDir.apply { mkdirs() }
         val stagingRoot = File(rootDir, ".restore-${UUID.randomUUID()}").apply { mkdirs() }
         try {
-            ZipUtils.unZipToPath(zipFile, stagingRoot)
+            BackupZipExtractor.extract(zipFile.inputStream(), stagingRoot)
             val container = File(stagingRoot, "bubblePackages").takeIf { it.isDirectory }
                 ?: stagingRoot
             container.listFiles()
                 ?.filter { it.isDirectory && !it.name.startsWith('.') }
                 ?.forEach { staged ->
-                    runCatching { BubblePackageManager.installStagedPackage(staged) }
+                    restoreRunCatching { BubblePackageManager.installStagedPackage(staged) }
                         .onFailure {
                             AppLog.put("恢复气泡包失败：${staged.name}\n${it.localizedMessage}", it)
                         }
@@ -507,7 +1998,7 @@ object Restore : KoinComponent {
     }
 
     /** 导入汇总记录时统一到本地分区，取已有与导入两者中的较大时长，保证重复导入幂等。 */
-    private suspend fun restoreReadRecord(readRecord: ReadRecord) {
+    private suspend fun restoreReadRecord(readRecord: ReadRecord, mode: RestoreMode) {
         val localRecord = readRecord.copy(
             deviceId = LOCAL_READ_RECORD_DEVICE_ID,
             bookName = ReadRecordIdentity.bookName(readRecord.bookName),
@@ -518,6 +2009,7 @@ object Restore : KoinComponent {
             localRecord.bookName,
             localRecord.bookAuthor
         )
+        if (mode == RestoreMode.KEEP_APPLICATION && existing != null) return
         appDb.readRecordDao.insert(
             existing?.copy(
                 readTime = maxOf(existing.readTime, localRecord.readTime),
@@ -527,7 +2019,7 @@ object Restore : KoinComponent {
     }
 
     /** 导入每日详情时统一到本地分区，取已有与导入两者中的较大统计值，保证重复导入幂等。 */
-    private suspend fun restoreReadRecordDetail(detail: ReadRecordDetail) {
+    private suspend fun restoreReadRecordDetail(detail: ReadRecordDetail, mode: RestoreMode) {
         val localDetail = detail.copy(
             deviceId = LOCAL_READ_RECORD_DEVICE_ID,
             bookName = ReadRecordIdentity.bookName(detail.bookName),
@@ -539,6 +2031,7 @@ object Restore : KoinComponent {
             localDetail.bookAuthor,
             localDetail.date
         )
+        if (mode == RestoreMode.KEEP_APPLICATION && existing != null) return
         appDb.readRecordDao.insertDetail(
             existing?.copy(
                 readTime = maxOf(existing.readTime, localDetail.readTime),
@@ -550,7 +2043,7 @@ object Restore : KoinComponent {
     }
 
     /** 导入会话时统一到本地分区，并按完整会话身份跳过已有副本。 */
-    private suspend fun restoreReadRecordSession(session: ReadRecordSession) {
+    private suspend fun restoreReadRecordSession(session: ReadRecordSession, mode: RestoreMode) {
         val localSession = session.copy(
             deviceId = LOCAL_READ_RECORD_DEVICE_ID,
             bookName = ReadRecordIdentity.bookName(session.bookName),
@@ -566,7 +2059,7 @@ object Restore : KoinComponent {
             localSession.words
         )
         if (existing == null) {
-            appDb.readRecordDao.insertSession(localSession)
+            appDb.readRecordDao.insertSession(localSession.copy(id = 0L))
         }
     }
 
@@ -602,9 +2095,35 @@ object Restore : KoinComponent {
         }
     }
 
-    private suspend fun applyConfigMap(map: Map<String, Any?>, aes: BackupAES) {
+    private suspend fun applyConfigMap(
+        map: Map<String, Any?>,
+        aes: BackupAES,
+        restoreResources: Boolean,
+        onMissingResource: (() -> Unit)? = null,
+    ) {
+        val localValues = AppConfigStore.preferences.asMap().entries
+            .associate { it.key.name to it.value }
+        val resolvedMap = map.mapValues { (key, value) ->
+            val marker = (value as? String)?.takeIf { it.startsWith("backup-resource:") }
+            when {
+                marker == null -> value
+                restoreResources -> {
+                    val target = appCtx.externalFiles.getFile(
+                        "config-resources",
+                        marker.removePrefix("backup-resource:"),
+                    )
+                    if (target.isFile) {
+                        target.absolutePath
+                    } else {
+                        onMissingResource?.invoke()
+                        localValues[key]
+                    }
+                }
+                else -> localValues[key]
+            }
+        }
         val finalMap = normalizeConfigMap(
-            map = map,
+            map = resolvedMap,
             keyIsNotIgnore = { BackupConfig.keyIsNotIgnore(it) },
             decryptWebDavPassword = { runCatching { aes.decryptStr(it) }.getOrNull() },
             hasLocalWebDavPassword = !appCtx.getPrefString(PreferKey.webDavPassword)
@@ -614,37 +2133,16 @@ object Restore : KoinComponent {
         AppConfigStore.putAll(finalMap)
         // 恢复完成提示前等待落盘，dataStore.edit 返回即持久化完成
         SettingsWriter.awaitPendingWrites()
-    }
-
-    private fun readXmlToMap(file: File): Map<String, Any?> {
-        val map = mutableMapOf<String, Any?>()
-        try {
-            val factory = XmlPullParserFactory.newInstance()
-            val parser = factory.newPullParser()
-            FileInputStream(file).use { fis ->
-                parser.setInput(fis, "UTF-8")
-                var eventType = parser.eventType
-                while (eventType != XmlPullParser.END_DOCUMENT) {
-                    if (eventType == XmlPullParser.START_TAG) {
-                        val tagName = parser.name
-                        val name = parser.getAttributeValue(null, "name")
-                        if (name != null) {
-                            when (tagName) {
-                                "string" -> map[name] = parser.nextText()
-                                "int" -> map[name] = parser.getAttributeValue(null, "value").toInt()
-                                "long" -> map[name] = parser.getAttributeValue(null, "value").toLong()
-                                "float" -> map[name] = parser.getAttributeValue(null, "value").toFloat()
-                                "boolean" -> map[name] = parser.getAttributeValue(null, "value").toBoolean()
-                            }
-                        }
-                    }
-                    eventType = parser.next()
-                }
+        if (finalMap.keys.any {
+                it == PreferKey.webDavUrl ||
+                    it == PreferKey.webDavDir ||
+                    it == PreferKey.webDavAccount ||
+                    it == PreferKey.webDavPassword
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
+        ) {
+            // WebDAV 授权缓存不随设置写入自动更新；恢复后立即重建，避免必须重启应用才生效。
+            AppWebDav.upConfig()
         }
-        return map
     }
 
     /**
@@ -670,24 +2168,26 @@ object Restore : KoinComponent {
         get<HttpTtsRepository>().restore(sources.zip(drafts), voices)
     }
 
-    private inline fun <reified T> fileToListT(path: String, fileName: String): List<T>? {
-        try {
-            val file = File(path, fileName)
-            if (file.exists()) {
-                LogUtils.d(TAG, "阅读恢复备份 $fileName 文件大小 ${file.length()}")
-                FileInputStream(file).use {
-                    return GSON.fromJsonArray<T>(it).getOrThrow().also { list ->
-                        LogUtils.d(TAG, "阅读恢复备份 $fileName 列表大小 ${list.size}")
-                    }
+    private inline fun <reified T> readJsonListOrNull(
+        path: String,
+        fileName: String,
+    ): List<T>? {
+        val file = File(path, fileName)
+        if (!file.exists()) {
+            LogUtils.d(TAG, "阅读恢复备份 $fileName 文件不存在")
+            return null
+        }
+        LogUtils.d(TAG, "阅读恢复备份 $fileName 文件大小 ${file.length()}")
+        return try {
+            FileInputStream(file).use {
+                GSON.fromJsonArray<T>(it).getOrThrow().also { list ->
+                    LogUtils.d(TAG, "阅读恢复备份 $fileName 列表大小 ${list.size}")
                 }
-            } else {
-                LogUtils.d(TAG, "阅读恢复备份 $fileName 文件不存在")
             }
         } catch (e: Exception) {
             AppLog.put("$fileName\n读取解析出错\n${e.localizedMessage}", e)
-            appCtx.toastOnUi("$fileName\n读取文件出错\n${e.localizedMessage}")
+            throw e
         }
-        return null
     }
 
 }

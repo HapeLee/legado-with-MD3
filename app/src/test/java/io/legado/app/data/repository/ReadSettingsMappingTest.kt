@@ -255,6 +255,9 @@ private fun readSettingsMappingSamples(): List<ReadSettings> {
         base.copy(showMenuIcon = true),
         base.copy(titleBarCompact = true),
         base.copy(moreActionsConfig = "change_source,refresh"),
+        base.copy(titleBarButtons = "search,true"),
+        base.copy(bottomBarButtons = "catalog,false"),
+        base.copy(titleBarActions = "download,true"),
     )
 }
 
@@ -379,4 +382,7 @@ private fun ReadSettings.expectedGatewayPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.showMenuIcon to showMenuIcon,
     PreferKey.titleBarCompact to titleBarCompact,
     PreferKey.moreActionsConfig to moreActionsConfig,
+    PreferKey.titleBarButtons to titleBarButtons,
+    PreferKey.bottomBarButtons to bottomBarButtons,
+    PreferKey.titleBarActions to titleBarActions,
 )

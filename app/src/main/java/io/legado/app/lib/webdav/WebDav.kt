@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -108,6 +109,7 @@ open class WebDav(
             chain.proceed(request)
         }
         okHttpClient.newBuilder().run {
+            cache(null)
             callTimeout(0, TimeUnit.SECONDS)
             interceptors().add(0, authInterceptor)
             addNetworkInterceptor(authInterceptor)
@@ -216,6 +218,8 @@ open class WebDav(
         val url = httpUrl ?: return null
         return webDavClient.newCallResponse {
             url(url)
+            cacheControl(CacheControl.FORCE_NETWORK)
+            header("Cache-Control", "no-cache, no-store")
             addHeader("Depth", depth.toString())
             // 添加RequestBody对象，可以只返回的属性。如果设为null，则会返回全部属性
             // 注意：尽量手动指定需要返回的属性。若返回全部属性，可能后由于Prop.java里没有该属性名，而崩溃。
@@ -301,6 +305,8 @@ open class WebDav(
         return kotlin.runCatching {
             return webDavClient.newCallResponse {
                 url(url)
+                cacheControl(CacheControl.FORCE_NETWORK)
+                header("Cache-Control", "no-cache, no-store")
                 addHeader("Depth", "0")
                 val requestBody = EXISTS.toRequestBody("application/xml".toMediaType())
                 method("PROPFIND", requestBody)
@@ -311,19 +317,34 @@ open class WebDav(
     }
 
     /**
-     * 检查用户名密码是否有效
+     * 检查用户名密码和远程服务是否有效。
      */
     suspend fun check(): Boolean {
         return kotlin.runCatching {
-            webDavClient.newCallResponse {
-                url(url)
-                addHeader("Depth", "0")
-                val requestBody = EXISTS.toRequestBody("application/xml".toMediaType())
-                method("PROPFIND", requestBody)
-            }.use { it.code != 401 }
+            checkOrThrow()
+            true
         }.onFailure {
             currentCoroutineContext().ensureActive()
-        }.getOrDefault(true)
+        }.getOrDefault(false)
+    }
+
+    /**
+     * 校验认证与远程连通性，保留原始网络错误或 HTTP 状态码供上层精确分类。
+     */
+    @Throws(Exception::class)
+    suspend fun checkOrThrow() {
+        webDavClient.newCallResponse {
+            url(url)
+            cacheControl(CacheControl.FORCE_NETWORK)
+            header("Cache-Control", "no-cache, no-store")
+            addHeader("Depth", "0")
+            val requestBody = EXISTS.toRequestBody("application/xml".toMediaType())
+            method("PROPFIND", requestBody)
+        }.use { response ->
+            if (!response.isSuccessful) {
+                throw WebDavException("HTTP ${response.code} ${response.message}".trim())
+            }
+        }
     }
 
     /**

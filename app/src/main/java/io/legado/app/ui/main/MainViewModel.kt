@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import io.legado.app.constant.EventBus
 import io.legado.app.domain.gateway.AppShellSettingsGateway
 import io.legado.app.domain.gateway.ThemeSettingsGateway
+import io.legado.app.domain.model.RestoreOperationResult
 import io.legado.app.domain.model.settings.AppShellSettings
 import io.legado.app.domain.model.settings.ThemeSettings
 import io.legado.app.domain.usecase.AppStartupMaintenanceUseCase
@@ -12,6 +13,8 @@ import io.legado.app.domain.usecase.WebDavBackupUseCase
 import io.legado.app.ui.main.my.PrefClickEvent
 import io.legado.app.utils.eventBus.FlowEventBus
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -59,9 +62,16 @@ class MainViewModel(
         FlowEventBus.post(EventBus.UP_ALL_BOOK_TOC, Unit)
     }
 
-    fun restoreWebDav(name: String) {
-        viewModelScope.launch { webDavBackupUseCase.restore(name) }
-    }
+    suspend fun restoreWebDav(name: String): Result<RestoreOperationResult> =
+        viewModelScope.async {
+            try {
+                Result.success(webDavBackupUseCase.restore(name))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                Result.failure(error)
+            }
+        }.await()
 
     suspend fun getLatestWebDavBackup() = webDavBackupUseCase.getLatestBackup()
 

@@ -91,6 +91,7 @@ import io.legado.app.utils.openUrl
 import io.legado.app.utils.toStringArray
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.awaitClose
@@ -1151,8 +1152,43 @@ class ReadBookViewModel(
             }
 
             is ReadBookIntent.MenuGetProgress -> {
-                ReadBook.book?.let { book ->
-                    _effects.tryEmit(ReadBookEffect.SyncBookProgress(book))
+                val book = ReadBook.book ?: return
+                viewModelScope.launch {
+                    val remote = withContext(IO) {
+                        try {
+                            getReadingProgressUseCase.execute(book.name, book.author)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            AppLog.put("获取云端阅读进度失败\n${e.localizedMessage}", e)
+                            null
+                        }
+                    }
+                    if (remote == null) {
+                        _effects.tryEmit(
+                            ReadBookEffect.ShowToast(context.getString(R.string.sync_book_progress_empty))
+                        )
+                        return@launch
+                    }
+                    val remoteProgress = BookProgress(
+                        name = remote.name,
+                        author = remote.author,
+                        durChapterIndex = remote.durChapterIndex,
+                        durChapterPos = remote.durChapterPos,
+                        durChapterTime = remote.durChapterTime,
+                        durChapterTitle = remote.durChapterTitle,
+                    )
+                    val localExceedsCloud = remoteProgress.durChapterIndex < book.durChapterIndex ||
+                        (remoteProgress.durChapterIndex == book.durChapterIndex &&
+                            remoteProgress.durChapterPos < book.durChapterPos)
+                    if (localExceedsCloud) {
+                        _uiState.update { it.copy(activeDialog = ReadBookDialog.SureSyncProgress(remoteProgress)) }
+                    } else {
+                        ReadBook.setProgress(remoteProgress)
+                        _effects.tryEmit(
+                            ReadBookEffect.ShowToast(context.getString(R.string.sync_book_progress_success))
+                        )
+                    }
                 }
             }
 

@@ -226,7 +226,13 @@ class OnboardingViewModel(
                 )
             }
             try {
-                webDavBackupUseCase.restore(name)
+                val result = webDavBackupUseCase.restore(name)
+                appCtx.toastOnUi(
+                    appCtx.getString(
+                        if (result.success) R.string.restore_success
+                        else R.string.restore_fail
+                    )
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -250,7 +256,13 @@ class OnboardingViewModel(
                 it.copy(busyText = appCtx.getString(R.string.onboarding_restoring))
             }
             try {
-                Restore.restore(appCtx, uriString.toUri())
+                val result = Restore.restore(appCtx, uriString.toUri())
+                appCtx.toastOnUi(
+                    appCtx.getString(
+                        if (result.success) R.string.restore_success
+                        else R.string.restore_fail
+                    )
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

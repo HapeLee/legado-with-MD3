@@ -118,6 +118,49 @@ object ThemeConfigStore {
         }
     }
 
+    /** 校验并整表替换主题配置（用于清空后恢复与回滚），JSON 或颜色格式无效时直接抛错。 */
+    fun replaceConfigs(json: String) {
+        val parsed = GSON.fromJsonArray<Config>(json).getOrThrow()
+        val valid = parsed.filter(::validateConfig)
+        if (parsed.isNotEmpty() && valid.isEmpty()) {
+            error("主题配置颜色格式无效")
+        }
+        configList.clear()
+        configList.addAll(valid)
+        save()
+    }
+
+    /** 校验并按主题名覆盖合并主题配置（用于备份优先合并恢复），JSON 或颜色格式无效时直接抛错。 */
+    fun mergeConfigs(json: String) {
+        val parsed = GSON.fromJsonArray<Config>(json).getOrThrow()
+        val valid = parsed.filter(::validateConfig)
+        if (parsed.isNotEmpty() && valid.isEmpty()) {
+            error("主题配置颜色格式无效")
+        }
+        valid.forEach { newConfig ->
+            val existingIndex = configList.indexOfFirst { it.themeName == newConfig.themeName }
+            if (existingIndex >= 0) {
+                configList[existingIndex] = newConfig
+            } else {
+                configList.add(newConfig)
+            }
+        }
+        save()
+    }
+
+    /** 清空磁盘与内存中的主题配置列表。 */
+    fun clearConfigs() {
+        FileUtils.delete(File(configFilePath))
+        configList.clear()
+    }
+
+    /** 从磁盘或默认配置重新同步内存主题列表（用于回滚到恢复前默认状态）。 */
+    fun reloadConfigs() {
+        val configs = getConfigs() ?: DefaultData.themeConfigs
+        configList.clear()
+        configList.addAll(configs)
+    }
+
     fun save() {
         val json = GSON.toJson(configList)
         FileUtils.writeTextAtomic(configFilePath, json)
@@ -141,6 +184,7 @@ object ThemeConfigStore {
         configList.forEachIndexed { index, config ->
             if (newConfig.themeName == config.themeName) {
                 configList[index] = newConfig
+                save()
                 return
             }
         }

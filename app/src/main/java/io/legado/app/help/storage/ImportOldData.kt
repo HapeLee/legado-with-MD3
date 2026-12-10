@@ -18,6 +18,8 @@ import io.legado.app.help.book.ContentProcessor
 import io.legado.app.utils.*
 import splitties.init.appCtx
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
 
 object ImportOldData {
 
@@ -25,6 +27,12 @@ object ImportOldData {
     private val headerPattern = Regex("@Header:\\{.+?\\}", RegexOption.IGNORE_CASE)
     @Suppress("RegExpRedundantEscape")
     private val jsPattern = Regex("\\{\\{.+?\\}\\}", RegexOption.IGNORE_CASE)
+
+    private fun importFailureMessage(error: Throwable): Int = when {
+        error is SecurityException || error is FileNotFoundException -> R.string.restore_failure_file_access
+        error is IOException -> R.string.restore_failure_storage
+        else -> R.string.restore_failure_invalid_backup
+    }
 
     fun importUri(context: Context, uri: Uri) {
         if (uri.isContentScheme()) {
@@ -37,7 +45,7 @@ object ImportOldData {
                                 context.toastOnUi("成功导入书架${importCount}")
                             }
                         }.onFailure {
-                            context.toastOnUi("导入书架失败\n${it.localizedMessage}")
+                            context.toastOnUi(context.getString(importFailureMessage(it)))
                         }
                     "myBookSource.json" ->
                         kotlin.runCatching {
@@ -46,7 +54,7 @@ object ImportOldData {
                                 context.toastOnUi("成功导入书源${importCount}")
                             }
                         }.onFailure {
-                            context.toastOnUi("导入源失败\n${it.localizedMessage}")
+                            context.toastOnUi(context.getString(importFailureMessage(it)))
                         }
                     "myBookReplaceRule.json" ->
                         kotlin.runCatching {
@@ -55,7 +63,7 @@ object ImportOldData {
                                 context.toastOnUi("成功导入替换规则${importCount}")
                             }
                         }.onFailure {
-                            context.toastOnUi("导入替换规则失败\n${it.localizedMessage}")
+                            context.toastOnUi(context.getString(importFailureMessage(it)))
                         }
                 }
             }
@@ -69,7 +77,7 @@ object ImportOldData {
                     val importCount = importOldBookshelf(json)
                     context.toastOnUi("成功导入书架${importCount}")
                 }.onFailure {
-                    context.toastOnUi("导入书架失败\n${it.localizedMessage}")
+                    context.toastOnUi(context.getString(importFailureMessage(it)))
                 }
 
                 kotlin.runCatching {// Book source
@@ -79,7 +87,7 @@ object ImportOldData {
                     val importCount = importOldSource(json)
                     context.toastOnUi("成功导入书源${importCount}")
                 }.onFailure {
-                    context.toastOnUi("导入源失败\n${it.localizedMessage}")
+                    context.toastOnUi(context.getString(importFailureMessage(it)))
                 }
 
                 kotlin.runCatching {// Replace rules
@@ -92,33 +100,53 @@ object ImportOldData {
                         context.toastOnUi("未找到替换规则")
                     }
                 }.onFailure {
-                    context.toastOnUi("导入替换规则失败\n${it.localizedMessage}")
+                    context.toastOnUi(context.getString(importFailureMessage(it)))
                 }
             }
         }
     }
 
+    /** 旧数据只做增量导入；已有稳定身份的数据保留现状，不覆盖、不删除。 */
     private fun importOldBookshelf(json: String): Int {
         val books = fromOldBooks(json)
-        appDb.bookDao.insert(*books.toTypedArray())
+            .distinctBy { Triple(it.bookUrl, it.name, it.author) }
+            .filterNot { book ->
+                appDb.bookDao.has(book.bookUrl) ||
+                    appDb.bookDao.has(book.name, book.author)
+            }
+        if (books.isNotEmpty()) {
+            appDb.bookDao.insert(*books.toTypedArray())
+        }
         return books.size
     }
 
     fun importOldSource(json: String): Int {
         val sources = fromOldBookSources(json)
-        appDb.bookSourceDao.insert(*sources.toTypedArray())
+            .distinctBy { it.bookSourceUrl }
+            .filterNot { appDb.bookSourceDao.has(it.bookSourceUrl) }
+        if (sources.isNotEmpty()) {
+            appDb.bookSourceDao.insert(*sources.toTypedArray())
+        }
         return sources.size
     }
 
     private fun importOldReplaceRule(json: String): Int {
-        val rules = ReplaceAnalyzer.jsonToReplaceRules(json).getOrNull()
-        rules?.let {
-            appDb.replaceRuleDao.insert(*rules.toTypedArray())
+        val rules = ReplaceAnalyzer.jsonToReplaceRules(json).getOrNull() ?: return 0
+        val existingIds = appDb.replaceRuleDao.all.mapTo(hashSetOf()) { it.id }
+        val existingContent = appDb.replaceRuleDao.all
+            .mapTo(hashSetOf()) { Triple(it.name, it.pattern, it.replacement) }
+        val importedRules = rules
+            .distinctBy { it.id.takeIf { id -> id != 0L } ?: Triple(it.name, it.pattern, it.replacement) }
+            .filterNot { rule ->
+                (rule.id != 0L && rule.id in existingIds) ||
+                    Triple(rule.name, rule.pattern, rule.replacement) in existingContent
+            }
+        if (importedRules.isNotEmpty()) {
+            appDb.replaceRuleDao.insert(*importedRules.toTypedArray())
             // 旧数据导入绕过 ReplaceRuleRepository，需显式失效净化规则缓存。
             ContentProcessor.upReplaceRules()
-            return rules.size
         }
-        return 0
+        return importedRules.size
     }
 
     private fun fromOldBooks(json: String): List<Book> {
