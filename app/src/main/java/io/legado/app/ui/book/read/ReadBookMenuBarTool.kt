@@ -18,9 +18,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -132,6 +135,22 @@ private fun ReadMenuLiquidSlider(
         Color.White.copy(alpha = 0.9f).compositeOver(LegadoTheme.colorScheme.surfaceContainerLow)
     val enabledAlpha = if (enabled) 1f else 0.38f
 
+    // Keep callbacks fresh without recreating an in-flight drag animation.
+    val currentEnabled by rememberUpdatedState(enabled)
+    // BrightnessBar passes ::commitSliderValue. References from successive compositions
+    // can compare equal despite different captures, so rememberUpdatedState can keep the old callback.
+    var currentOnValueChange by remember {
+        mutableStateOf(onValueChange, referentialEqualityPolicy())
+    }
+    var currentOnValueCommit by remember {
+        mutableStateOf(onValueCommit, referentialEqualityPolicy())
+    }
+    var currentOnValueChangeFinished by remember {
+        mutableStateOf(onValueChangeFinished, referentialEqualityPolicy())
+    }
+    currentOnValueChange = onValueChange
+    currentOnValueCommit = onValueCommit
+    currentOnValueChangeFinished = onValueChangeFinished
     val trackBackdrop = rememberLayerBackdrop()
 
     BoxWithConstraints(
@@ -149,12 +168,12 @@ private fun ReadMenuLiquidSlider(
                     disabled()
                 }
                 setProgress { target ->
-                    if (!enabled) {
+                    if (!currentEnabled) {
                         false
                     } else {
                         val nextValue = target.coerceIn(valueRange)
-                        onValueChange(nextValue)
-                        onValueCommit?.invoke(nextValue) ?: onValueChangeFinished?.invoke()
+                        currentOnValueChange(nextValue)
+                        currentOnValueCommit?.invoke(nextValue) ?: currentOnValueChangeFinished?.invoke()
                         true
                     }
                 }
@@ -167,6 +186,7 @@ private fun ReadMenuLiquidSlider(
         val range = rangeEnd - rangeStart
         val animationScope = rememberCoroutineScope()
         val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
+        var currentDragAnimation by remember { mutableStateOf<DampedDragAnimation?>(null) }
         val dampedDragAnimation =
             remember(animationScope, trackWidth, rangeStart, rangeEnd, isLtr) {
                 DampedDragAnimation(
@@ -178,21 +198,29 @@ private fun ReadMenuLiquidSlider(
                     pressedScale = 1.5f,
                     onDragStarted = {},
                     onDragStopped = {
-                        onValueChange(targetValue)
-                        onValueCommit?.invoke(targetValue) ?: onValueChangeFinished?.invoke()
+                        if (currentEnabled && this === currentDragAnimation) {
+                            currentOnValueChange(targetValue)
+                            currentOnValueCommit?.invoke(targetValue) ?: currentOnValueChangeFinished?.invoke()
+                        }
                     },
                     onDrag = { _, dragAmount ->
-                        val delta = range * (dragAmount.x / trackWidth)
-                        val nextValue = if (isLtr) {
-                            (targetValue + delta).coerceIn(valueRange)
-                        } else {
-                            (targetValue - delta).coerceIn(valueRange)
+                        if (currentEnabled && this === currentDragAnimation) {
+                            val delta = range * (dragAmount.x / trackWidth)
+                            val nextValue = if (isLtr) {
+                                (targetValue + delta).coerceIn(valueRange)
+                            } else {
+                                (targetValue - delta).coerceIn(valueRange)
+                            }
+                            updateValue(nextValue)
+                            currentOnValueChange(nextValue)
                         }
-                        updateValue(nextValue)
-                        onValueChange(nextValue)
                     },
                 )
             }
+
+        // A replaced thumb can receive a cancellation while its old node is detached.
+        // Ignore that gesture before it can submit an old chapter's value to fresh callbacks.
+        currentDragAnimation = dampedDragAnimation
 
         LaunchedEffect(dampedDragAnimation, value) {
             if (dampedDragAnimation.targetValue != value) {
@@ -225,16 +253,17 @@ private fun ReadMenuLiquidSlider(
                             drawRect(trackColor.copy(alpha = enabledAlpha))
                         },
                     )
-                    .pointerInput(enabled, animationScope, isLtr, trackWidth) {
+                    .pointerInput(enabled, dampedDragAnimation) {
                         if (!enabled) return@pointerInput
                         detectTapGestures { position ->
+                            if (!currentEnabled) return@detectTapGestures
                             val delta = range * (position.x / trackWidth)
                             val targetValue =
                                 (if (isLtr) rangeStart + delta else rangeEnd - delta)
                                     .coerceIn(valueRange)
                             dampedDragAnimation.animateToValue(targetValue)
-                            onValueChange(targetValue)
-                            onValueCommit?.invoke(targetValue) ?: onValueChangeFinished?.invoke()
+                            currentOnValueChange(targetValue)
+                            currentOnValueCommit?.invoke(targetValue) ?: currentOnValueChangeFinished?.invoke()
                         }
                     }
                     .height(6f.dp)
@@ -255,70 +284,73 @@ private fun ReadMenuLiquidSlider(
             )
         }
 
-        Box(
-            Modifier
-                .graphicsLayer {
-                    alpha = enabledAlpha
-                    translationX =
-                        (-size.width / 2f + trackWidth * progress)
-                            .coerceIn(-size.width / 4f, trackWidth - size.width * 3f / 4f) *
-                                if (isLtr) 1f else -1f
-                }
-                .then(if (enabled) dampedDragAnimation.modifier else Modifier)
-                .drawBackdrop(
-                    backdrop = rememberCombinedBackdrop(
-                        backdrop,
-                        rememberBackdrop(trackBackdrop) { drawBackdrop ->
+        // Its pointer-input modifier captures the animation instance for the gesture lifetime.
+        key(dampedDragAnimation) {
+            Box(
+                Modifier
+                    .graphicsLayer {
+                        alpha = enabledAlpha
+                        translationX =
+                            (-size.width / 2f + trackWidth * progress)
+                                .coerceIn(-size.width / 4f, trackWidth - size.width * 3f / 4f) *
+                                    if (isLtr) 1f else -1f
+                    }
+                    .then(if (enabled) dampedDragAnimation.modifier else Modifier)
+                    .drawBackdrop(
+                        backdrop = rememberCombinedBackdrop(
+                            backdrop,
+                            rememberBackdrop(trackBackdrop) { drawBackdrop ->
+                                val pressProgress = dampedDragAnimation.pressProgress
+                                val scaleX = 2f / 3f + (1f / 3f) * pressProgress
+                                scale(scaleX, pressProgress) {
+                                    drawBackdrop()
+                                }
+                            },
+                        ),
+                        shape = { ContinuousCapsule },
+                        effects = {
                             val pressProgress = dampedDragAnimation.pressProgress
-                            val scaleX = 2f / 3f + (1f / 3f) * pressProgress
-                            scale(scaleX, pressProgress) {
-                                drawBackdrop()
-                            }
+                            blur(8.dp.toPx() * (1f - pressProgress))
+                            lens(
+                                10.dp.toPx() * pressProgress,
+                                14.dp.toPx() * pressProgress,
+                                chromaticAberration = true,
+                            )
                         },
-                    ),
-                    shape = { ContinuousCapsule },
-                    effects = {
-                        val pressProgress = dampedDragAnimation.pressProgress
-                        blur(8.dp.toPx() * (1f - pressProgress))
-                        lens(
-                            10.dp.toPx() * pressProgress,
-                            14.dp.toPx() * pressProgress,
-                            chromaticAberration = true,
-                        )
-                    },
-                    highlight = {
-                        Highlight.Ambient.copy(
-                            width = Highlight.Ambient.width / 1.5f,
-                            blurRadius = Highlight.Ambient.blurRadius / 1.5f,
-                            alpha = dampedDragAnimation.pressProgress,
-                        )
-                    },
-                    shadow = {
-                        Shadow(
-                            radius = 8.dp,
-                            color = Color.Black.copy(alpha = 0.12f),
-                        )
-                    },
-                    innerShadow = {
-                        InnerShadow(
-                            radius = 4.dp * dampedDragAnimation.pressProgress,
-                            alpha = dampedDragAnimation.pressProgress,
-                        )
-                    },
-                    layerBlock = {
-                        scaleX = dampedDragAnimation.scaleX
-                        scaleY = dampedDragAnimation.scaleY
-                        val velocity = dampedDragAnimation.velocity / 10f
-                        scaleX /= 1f - (velocity * 0.75f).coerceIn(-0.2f, 0.2f)
-                        scaleY *= 1f - (velocity * 0.25f).coerceIn(-0.2f, 0.2f)
-                    },
-                    onDrawSurface = {
-                        val pressProgress = dampedDragAnimation.pressProgress
-                        drawRect(thumbColor.copy(alpha = 1f - pressProgress))
-                    },
-                )
-                .size(40f.dp, 24f.dp),
-        )
+                        highlight = {
+                            Highlight.Ambient.copy(
+                                width = Highlight.Ambient.width / 1.5f,
+                                blurRadius = Highlight.Ambient.blurRadius / 1.5f,
+                                alpha = dampedDragAnimation.pressProgress,
+                            )
+                        },
+                        shadow = {
+                            Shadow(
+                                radius = 8.dp,
+                                color = Color.Black.copy(alpha = 0.12f),
+                            )
+                        },
+                        innerShadow = {
+                            InnerShadow(
+                                radius = 4.dp * dampedDragAnimation.pressProgress,
+                                alpha = dampedDragAnimation.pressProgress,
+                            )
+                        },
+                        layerBlock = {
+                            scaleX = dampedDragAnimation.scaleX
+                            scaleY = dampedDragAnimation.scaleY
+                            val velocity = dampedDragAnimation.velocity / 10f
+                            scaleX /= 1f - (velocity * 0.75f).coerceIn(-0.2f, 0.2f)
+                            scaleY *= 1f - (velocity * 0.25f).coerceIn(-0.2f, 0.2f)
+                        },
+                        onDrawSurface = {
+                            val pressProgress = dampedDragAnimation.pressProgress
+                            drawRect(thumbColor.copy(alpha = 1f - pressProgress))
+                        },
+                    )
+                    .size(40f.dp, 24f.dp),
+            )
+        }
     }
 }
 

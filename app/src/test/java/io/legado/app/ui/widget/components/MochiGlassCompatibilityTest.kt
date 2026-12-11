@@ -3,8 +3,8 @@ package io.legado.app.ui.widget.components
 import android.app.Application
 import android.graphics.Shader
 import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.compose.ui.graphics.RenderEffect
+import androidx.test.filters.SdkSuppress
 import com.kyant.backdrop.BackdropEffectScope
 import io.legado.app.ui.widget.components.mochi.MochiBackdropCompat
 import java.lang.reflect.Proxy
@@ -29,8 +29,9 @@ class MochiGlassCompatibilityTest {
      * Compose 的 `RenderEffect`。所以这里验证垫片对当前解析到的 backdrop 版本可用：
      * 把系统 `RenderEffect` 写回 scope，而不依赖 mochi 的内部类名与方法名。
      */
+    // Robolectric runs the SDKs in @Config. @SdkSuppress documents the API floor for lint.
     @Test
-    @RequiresApi(Build.VERSION_CODES.S)
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.S)
     fun backdropShimAppliesAndroidRenderEffectToTheBackdropScope() {
         var result: RenderEffect? = null
         val scope = Proxy.newProxyInstance(
