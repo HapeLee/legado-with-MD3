@@ -60,6 +60,8 @@ import io.legado.app.ui.main.homepage.modules.CardModule
 import io.legado.app.ui.main.homepage.modules.GridModule
 import io.legado.app.ui.main.homepage.modules.GridRankingModule
 import io.legado.app.ui.main.homepage.modules.HomepageModuleSkeleton
+import io.legado.app.ui.main.homepage.modules.HtmlTemplateModule
+import io.legado.app.ui.main.homepage.modules.HtmlTemplatePage
 import io.legado.app.ui.main.homepage.modules.RankingModule
 import io.legado.app.ui.main.homepage.modules.WaterfallItem
 import io.legado.app.ui.theme.LegadoTheme
@@ -150,7 +152,10 @@ fun HomepageModuleFeed(
                                 put(moduleUi.globalId, sourceTitle)
                             }
                         },
-                        onNavigate = if (moduleUi.type == HomepageModuleType.ButtonGroup) {
+                        onNavigate = if (
+                            moduleUi.type == HomepageModuleType.ButtonGroup ||
+                            moduleUi.type == HomepageModuleType.CustomHtml
+                        ) {
                             null
                         } else {
                             {
@@ -290,6 +295,31 @@ fun HomepageModuleFeed(
                                 modifier = Modifier.fillMaxWidth(),
                                 columns = moduleUi.config["layout_columns"]?.toIntOrNull() ?: 5,
                                 layoutConfig = moduleUi.layoutConfig
+                            )
+                        }
+                    }
+
+                    is ModuleLoadState.Html -> {
+                        item(
+                            key = "html_${moduleUi.globalId}",
+                            span = StaggeredGridItemSpan.FullLine
+                        ) {
+                            val configuredHeight = moduleUi.config["layout_height"]
+                                ?.toIntOrNull()
+                                ?.coerceIn(
+                                    HtmlTemplatePage.MIN_HEIGHT_DP,
+                                    HtmlTemplatePage.MAX_CONFIGURED_HEIGHT_DP,
+                                )
+                                ?: HtmlTemplatePage.DEFAULT_HEIGHT_DP
+                            val autoHeight = moduleUi.config["layout_autoHeight"]
+                                ?.toBooleanStrictOrNull()
+                                ?: true
+                            HtmlTemplateModule(
+                                html = state.html,
+                                payloadJson = state.payloadJson,
+                                height = configuredHeight.dp,
+                                autoHeight = autoHeight,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
