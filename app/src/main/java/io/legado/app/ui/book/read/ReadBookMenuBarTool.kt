@@ -137,7 +137,8 @@ private fun ReadMenuLiquidSlider(
 
     // Keep callbacks fresh without recreating an in-flight drag animation.
     val currentEnabled by rememberUpdatedState(enabled)
-    // Local function references can compare equal even when their captured state changes.
+    // BrightnessBar passes ::commitSliderValue. References from successive compositions
+    // can compare equal despite different captures, so rememberUpdatedState can keep the old callback.
     var currentOnValueChange by remember {
         mutableStateOf(onValueChange, referentialEqualityPolicy())
     }

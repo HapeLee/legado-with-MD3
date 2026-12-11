@@ -97,12 +97,20 @@ class ReadMenuSliderInteractionTest {
         val changes = mutableListOf<Int>()
         val finishes = mutableListOf<Int>()
         show {
-            // Capture this composition's value, as the real brightness callbacks do.
+            // Use local function references with captures, as BrightnessBar does.
             val callbackGeneration = generation.value
+            fun change(next: Float) {
+                changes += callbackGeneration
+                value.value = next
+            }
+            fun finished() {
+                finishes += callbackGeneration
+            }
+
             ReadMenuSlider(
                 value = value.value,
-                onValueChange = { changes += callbackGeneration; value.value = it },
-                onValueChangeFinished = { finishes += callbackGeneration },
+                onValueChange = ::change,
+                onValueChangeFinished = ::finished,
                 valueRange = 0f..100f,
                 modifier = Modifier.width(240.dp),
                 backdrop = rememberLayerBackdrop(),
@@ -392,6 +400,7 @@ class ReadMenuSliderInteractionTest {
         }
     }
 
+    // Call with the thumb at the midpoint so down(center) starts a thumb drag.
     private fun startDrag(slider: SemanticsNodeInteraction) {
         slider.performTouchInput { down(center) }
         // The thumb's target is updated by a coroutine; allow it to run before release.

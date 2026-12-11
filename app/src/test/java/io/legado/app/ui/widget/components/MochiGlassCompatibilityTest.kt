@@ -29,6 +29,7 @@ class MochiGlassCompatibilityTest {
      * Compose 的 `RenderEffect`。所以这里验证垫片对当前解析到的 backdrop 版本可用：
      * 把系统 `RenderEffect` 写回 scope，而不依赖 mochi 的内部类名与方法名。
      */
+    // Robolectric runs the SDKs in @Config. @SdkSuppress documents the API floor for lint.
     @Test
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.S)
     fun backdropShimAppliesAndroidRenderEffectToTheBackdropScope() {
