@@ -3,6 +3,8 @@ package io.legado.app.base
 import android.animation.ValueAnimator
 import android.content.ContentResolver
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.drawable.LayerDrawable
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -41,6 +43,7 @@ import io.legado.app.ui.book.read.rememberEyeProtectionActive
 import io.legado.app.ui.theme.ComposeEngine
 import io.legado.app.ui.theme.AppTheme
 import io.legado.app.ui.theme.LegadoTheme
+import io.legado.app.ui.theme.rememberOpaqueColorScheme
 import io.legado.app.utils.LogUtils
 import io.legado.app.utils.disableAutoFill
 import io.legado.app.utils.isNightMode
@@ -171,24 +174,31 @@ abstract class BaseComposeActivity(
         toggleSystemBar(appUiConfigurationGateway.currentConfiguration.appShell.showStatusBar)
     }
 
+    private var windowBgImage: Bitmap? = null
+    private var windowBgColor: Int? = null
+
     open fun upBackgroundImage() {
-        try {
-            val background = ThemeConfigStore.getBgImage(this, windowManager.windowSize)
-            if (background != null) {
-                hasWindowBgImage = true
-                window.setBackgroundDrawable(background.toDrawable(resources))
-            } else if (hasWindowBgImage) {
-                hasWindowBgImage = false
-                lastWindowBgColor = null
-                window.setBackgroundDrawable(
-                    themeColor(com.google.android.material.R.attr.colorSurface).toDrawable()
-                )
-            }
-        } catch (_: Exception) {}
+        val image = try {
+            ThemeConfigStore.getBgImage(this, windowManager.windowSize)
+        } catch (e: Exception) {
+            LogUtils.e("UiConfiguration", "加载窗口背景图失败：${e.message}")
+            null
+        }
+        if (image === windowBgImage) return
+        windowBgImage = image
+        applyWindowBackground()
     }
 
-    protected var hasWindowBgImage = false
-    private var lastWindowBgColor: Int? = null
+    private fun applyWindowBackground() {
+        val image = windowBgImage
+        val color = windowBgColor ?: themeColor(com.google.android.material.R.attr.colorSurface)
+        val background = when {
+            image == null -> color.toDrawable()
+            transparent || !image.hasAlpha() -> image.toDrawable(resources)
+            else -> LayerDrawable(arrayOf(color.toDrawable(), image.toDrawable(resources)))
+        }
+        window.setBackgroundDrawable(background)
+    }
 
     /**
      * 窗口背景色与 Compose 主题背景色同步。
@@ -206,13 +216,16 @@ abstract class BaseComposeActivity(
                 LegadoTheme.colorScheme.background
             }
         }
+        // 透明主题只让内容透出背景图。普通窗口必须有不透明底色，避免滚动时残留上一帧。
+        val color = if (backgroundColor.alpha < 1f) {
+            rememberOpaqueColorScheme().background.copy(alpha = 1f)
+        } else {
+            backgroundColor
+        }.toArgb()
         SideEffect {
-            if (!hasWindowBgImage) {
-                val colorInt = backgroundColor.toArgb()
-                if (lastWindowBgColor != colorInt) {
-                    window.setBackgroundDrawable(colorInt.toDrawable())
-                    lastWindowBgColor = colorInt
-                }
+            if (windowBgColor != color) {
+                windowBgColor = color
+                applyWindowBackground()
             }
         }
     }
