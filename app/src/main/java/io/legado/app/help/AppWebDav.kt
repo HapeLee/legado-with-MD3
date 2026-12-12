@@ -211,15 +211,15 @@ object AppWebDav {
 
     @Throws(WebDavException::class)
     suspend fun restoreWebDav(name: String) {
-        authorization?.let {
-            val webDav = WebDav(rootWebDavUrl + name, it)
-            BackupRestoreLock.withLock {
-                webDav.downloadTo(Backup.zipFilePath, true)
-                FileUtils.delete(Backup.backupPath)
-                ZipUtils.unZipToPath(File(Backup.zipFilePath), Backup.backupPath)
-                Restore.restoreUnzipped(Backup.backupPath)
-                LocalConfig.lastBackup = System.currentTimeMillis()
-            }
+        val auth = authorization
+            ?: throw WebDavException(appCtx.getString(R.string.webdav_application_authorization_error))
+        val webDav = WebDav(rootWebDavUrl + name, auth)
+        BackupRestoreLock.withLock {
+            webDav.downloadTo(Backup.zipFilePath, true)
+            FileUtils.delete(Backup.backupPath)
+            ZipUtils.unZipToPath(File(Backup.zipFilePath), Backup.backupPath)
+            Restore.restoreUnzipped(Backup.backupPath)
+            LocalConfig.lastBackup = System.currentTimeMillis()
         }
     }
 

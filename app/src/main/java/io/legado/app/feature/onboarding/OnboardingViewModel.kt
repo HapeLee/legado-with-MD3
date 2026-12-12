@@ -227,6 +227,7 @@ class OnboardingViewModel(
             }
             try {
                 webDavBackupUseCase.restore(name)
+                _effects.emit(OnboardingEffect.ShowToast(R.string.restore_success))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -251,6 +252,7 @@ class OnboardingViewModel(
             }
             try {
                 Restore.restore(appCtx, uriString.toUri())
+                _effects.emit(OnboardingEffect.ShowToast(R.string.restore_success))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

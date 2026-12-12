@@ -315,7 +315,10 @@ class BackupConfigViewModel(
             runCatching { backupRestoreUseCase.restoreLocal(Uri.parse(uri).toString()) }
                 .fold(
                     onSuccess = { finishRestoreSuccess() },
-                    onFailure = { finishRestoreFailure(it.localizedMessage) },
+                    onFailure = {
+                        if (it is CancellationException) throw it
+                        finishRestoreFailure(it.localizedMessage ?: it.javaClass.simpleName)
+                    },
                 )
         }
     }
@@ -359,7 +362,10 @@ class BackupConfigViewModel(
             runCatching { webDavBackupUseCase.restore(name) }
                 .fold(
                     onSuccess = { finishRestoreSuccess() },
-                    onFailure = { finishRestoreFailure(it.localizedMessage, webDav = true) },
+                    onFailure = {
+                        if (it is CancellationException) throw it
+                        finishRestoreFailure(it.localizedMessage ?: it.javaClass.simpleName, webDav = true)
+                    },
                 )
         }
     }

@@ -12,6 +12,7 @@ import io.legado.app.domain.usecase.WebDavBackupUseCase
 import io.legado.app.ui.main.my.PrefClickEvent
 import io.legado.app.utils.eventBus.FlowEventBus
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -60,7 +61,17 @@ class MainViewModel(
     }
 
     fun restoreWebDav(name: String) {
-        viewModelScope.launch { webDavBackupUseCase.restore(name) }
+        viewModelScope.launch {
+            val result = try {
+                webDavBackupUseCase.restore(name)
+                MainEffect.RestoreFinished()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                MainEffect.RestoreFinished(e.localizedMessage ?: e.javaClass.simpleName)
+            }
+            _effects.emit(result)
+        }
     }
 
     suspend fun getLatestWebDavBackup() = webDavBackupUseCase.getLatestBackup()

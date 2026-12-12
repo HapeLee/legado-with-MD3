@@ -51,6 +51,7 @@ sealed interface MainUiIntent {
 }
 
 sealed interface MainEffect {
+    data class RestoreFinished(val error: String? = null) : MainEffect
     data class OpenUrl(val url: String) : MainEffect
     data class CopyUrl(val url: String) : MainEffect
     data class StartActivity(val destination: Class<*>, val configTag: String? = null) : MainEffect

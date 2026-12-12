@@ -158,6 +158,7 @@ import io.legado.app.ui.widget.components.pager.rememberPagerFlingPassThroughCon
 import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.utils.sendToClip
 import io.legado.app.utils.startActivityForBook
+import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -232,6 +233,13 @@ fun MainScreen(
     LaunchedEffect(effects, context) {
         effects.collectLatest { effect ->
             when (effect) {
+                is MainEffect.RestoreFinished -> {
+                    if (effect.error == null) {
+                        context.toastOnUi(R.string.restore_success)
+                    } else {
+                        context.toastOnUi(context.getString(R.string.webdav_restore_fail, effect.error))
+                    }
+                }
                 is MainEffect.OpenUrl -> {
                     context.startActivity(
                         Intent(Intent.ACTION_VIEW, effect.url.toUri())
