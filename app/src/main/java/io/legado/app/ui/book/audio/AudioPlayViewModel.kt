@@ -25,12 +25,15 @@ import io.legado.app.help.book.simulatedTotalChapterNum
 import io.legado.app.help.config.AppConfigStore
 import io.legado.app.help.config.compatDsInt
 import io.legado.app.model.AudioPlay
+import io.legado.app.model.ReadBook
 import io.legado.app.model.webBook.WebBook
 import io.legado.app.utils.postEvent
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -86,6 +89,7 @@ class AudioPlayViewModel(
     val effects = _effects.asSharedFlow()
 
     private var initialized = false
+    private var changingSource = false
 
     fun init(bookUrl: String, inBookshelf: Boolean) {
         if (initialized) return
@@ -186,30 +190,55 @@ class AudioPlayViewModel(
     }
 
     fun changeTo(source: BookSource, book: Book, toc: List<BookChapter>) {
+        val previous = AudioPlay.book ?: return
+        if (changingSource) return
+        if (toc.isEmpty()) {
+            effect(AudioPlayEffect.ShowToast(application.getString(R.string.error_load_toc)))
+            return
+        }
+        changingSource = true
         viewModelScope.launch {
-            if (!book.isAudio) {
-                AudioPlay.stop()
-            }
-            withContext(Dispatchers.IO) {
-                AudioPlay.book?.migrateTo(
-                    book,
-                    toc,
-                    otherSettingsGateway.currentSettings.replaceEnableDefault,
-                    readSettingsGateway.currentSettings.chineseConverterType,
+            try {
+                // 保存播放进度是异步的，换源时以播放器当前的章节和位置为准。
+                val snapshot = previous.copy(
+                    durChapterIndex = AudioPlay.durChapterIndex,
+                    durChapterTitle = AudioPlay.durChapter?.title ?: previous.durChapterTitle,
+                    durChapterPos = AudioPlay.durChapterPos,
                 )
-                book.removeType(BookType.updateError)
-                AudioPlay.book?.delete()
-                bookRepository.insert(book)
-            }
-            if (book.isAudio) {
-                AudioPlay.book = book
-                AudioPlay.bookSource = source
-                bookRepository.insertChapters(*toc.toTypedArray())
-                AudioPlay.upDurChapter()
-                postEvent(EventBus.SOURCE_CHANGED, book.bookUrl)
-                coordinator.refresh()
-            } else {
-                effect(AudioPlayEffect.OpenBookReader(book.bookUrl))
+                withContext(Dispatchers.IO) {
+                    snapshot.migrateTo(
+                        book,
+                        toc,
+                        otherSettingsGateway.currentSettings.replaceEnableDefault,
+                        readSettingsGateway.currentSettings.chineseConverterType,
+                    )
+                    book.totalChapterNum = toc.size
+                    book.removeType(BookType.updateError)
+                }
+                if (AudioPlay.book !== previous) return@launch
+                // 浮层关闭会取消页面协程，事务提交后仍须完成后台播放会话的交接。
+                withContext(NonCancellable) {
+                    bookRepository.replaceWithChapters(previous, book, toc)
+                    if (ReadBook.isCurrentBook(previous)) ReadBook.clearCurrentBook()
+                    if (AudioPlay.book !== previous) return@withContext
+                    if (book.isAudio) {
+                        AudioPlay.changeSource(book, source, toc)
+                        coordinator.prepareBook(book.bookUrl)
+                        coordinator.refresh()
+                        postEvent(EventBus.SOURCE_CHANGED, book.bookUrl)
+                    } else {
+                        coordinator.stop()
+                        AudioPlay.book = null
+                        effect(AudioPlayEffect.OpenBookReader(book.bookUrl))
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.put("有声书换源失败", e)
+                effect(AudioPlayEffect.ShowToast(application.getString(R.string.source_conversion_failed)))
+            } finally {
+                changingSource = false
             }
         }
     }
