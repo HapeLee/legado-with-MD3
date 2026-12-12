@@ -22,8 +22,10 @@ import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.PlayerMessage
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.offline.DefaultDownloaderFactory
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.Downloader
@@ -73,6 +75,7 @@ import io.legado.app.help.readaloud.playback.HttpTtsAudioSynthesizer
 import io.legado.app.help.readaloud.playback.HttpTtsEmotionMapper
 import io.legado.app.help.readaloud.playback.PlaybackSpeedLimits
 import io.legado.app.help.readaloud.playback.ReadAloudAudioStore
+import io.legado.app.help.readaloud.playback.SpeechLevelProcessor
 import io.legado.app.help.readaloud.playback.SystemTtsFileSynthesizer
 import io.legado.app.help.readaloud.playback.httpTtsAudioCacheSourceKey
 import io.legado.app.model.ReadAloud
@@ -160,8 +163,21 @@ class HttpReadAloudService : BaseReadAloudService(),
         val contentList: List<String>,
     )
 
+    private val speechLevels = SpeechLevelProcessor(readAloudSettings.readAloudLoudnessBalance)
+
     private val exoPlayer: ExoPlayer by lazy {
-        ExoPlayer.Builder(this).build()
+        val renderers = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: android.content.Context,
+                enableFloatOutput: Boolean,
+                enableAudioOutputPlaybackParams: Boolean,
+            ) = DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+                .setAudioProcessors(arrayOf(speechLevels))
+                .build()
+        }
+        ExoPlayer.Builder(this, renderers).build()
     }
 
     /** 变声器的会话级效果（混响 / 带通）挂在朗读播放器上，随当前条切换。 */
@@ -385,6 +401,7 @@ class HttpReadAloudService : BaseReadAloudService(),
         lifecycleScope.launch {
             readAloudSettingsGateway.settings.collectLatest {
                 readAloudSettings = it
+                speechLevels.enabled = it.readAloudLoudnessBalance
                 // 全局语速为播放端变速, 设置变化即时生效, 无需重新合成
                 applyCueVoiceEffect(nowSpeak)
             }

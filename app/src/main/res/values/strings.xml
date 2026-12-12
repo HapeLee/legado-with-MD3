@@ -1741,6 +1741,8 @@
     <string name="official_version">Official</string>
     <string name="beta_release_version">Beta</string>
     <string name="beta_releaseA_version">Coexist Version</string>
+    <string name="read_aloud_loudness_balance">Balance voice loudness</string>
+    <string name="read_aloud_loudness_balance_summary">Reduce volume differences between voices during audio playback</string>
     <string name="stream_read_aloud_audio">Stream Audio Playback</string>
     <string name="stream_read_aloud_audio_summary">Play while downloading; may stutter on poor networks. Works only with TTS source</string>
     <string name="pause_read_aloud_while_phone_calls_title">Pause Reading Aloud During Calls</string>

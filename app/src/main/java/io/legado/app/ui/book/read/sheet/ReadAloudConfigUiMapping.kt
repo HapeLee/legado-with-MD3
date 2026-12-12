@@ -23,6 +23,7 @@ fun ReadAloudSettingsUiState.asReadBookUiState(): ReadBookUiState = ReadBookUiSt
     readAloudAndroidMediaControl = readAloudAndroidMediaControl,
     readAloudSystemMediaCompat = readAloudSystemMediaCompat,
     readAloudStreamAudio = readAloudStreamAudio,
+    readAloudLoudnessBalance = readAloudLoudnessBalance,
     speechAnalysisMode = speechAnalysisMode,
     speechAnalysisReasoningLevel = speechAnalysisReasoningLevel,
     useMultiSpeaker = useMultiSpeaker,

@@ -99,6 +99,7 @@ internal fun Preferences.toReadAloudSettings(): ReadAloudSettings = ReadAloudSet
     systemMediaControlCompatibilityChange =
         compatDsValue(ReadAloudKeys.SystemMediaControlCompatibilityChange, true),
     streamReadAloudAudio = compatDsValue(ReadAloudKeys.StreamReadAloudAudio, false),
+    readAloudLoudnessBalance = compatDsValue(ReadAloudKeys.ReadAloudLoudnessBalance, false),
     ttsTimer = PlaybackTimer.normalize(compatDsValue(ReadAloudKeys.TtsTimer, 0)),
     finishCurrentChapterAfterTimer =
         compatDsValue(ReadAloudKeys.FinishCurrentChapterAfterTimer, false),
@@ -173,6 +174,7 @@ internal fun ReadAloudSettings.toPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.readAloudAndroidMediaControl to androidMediaControlEnabled,
     PreferKey.systemMediaControlCompatibilityChange to systemMediaControlCompatibilityChange,
     PreferKey.streamReadAloudAudio to streamReadAloudAudio,
+    PreferKey.readAloudLoudnessBalance to readAloudLoudnessBalance,
     PreferKey.ttsTimer to ttsTimer,
     PreferKey.finishCurrentChapterAfterTimer to finishCurrentChapterAfterTimer,
     PreferKey.readAloudTimerMode to timerMode,
@@ -219,6 +221,7 @@ private object ReadAloudKeys {
     val SystemMediaControlCompatibilityChange =
         booleanPreferencesKey(PreferKey.systemMediaControlCompatibilityChange)
     val StreamReadAloudAudio = booleanPreferencesKey(PreferKey.streamReadAloudAudio)
+    val ReadAloudLoudnessBalance = booleanPreferencesKey(PreferKey.readAloudLoudnessBalance)
     val TtsTimer = intPreferencesKey(PreferKey.ttsTimer)
     val FinishCurrentChapterAfterTimer =
         booleanPreferencesKey(PreferKey.finishCurrentChapterAfterTimer)
