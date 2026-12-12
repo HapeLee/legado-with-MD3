@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
+import io.legado.app.R
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.repository.HttpTtsRepository
@@ -34,6 +35,7 @@ import io.legado.app.utils.openInputStream
 import io.legado.app.utils.openOutputStream
 import io.legado.app.utils.outputStream
 import io.legado.app.utils.writeToOutputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -132,11 +134,15 @@ object Backup {
             Coroutine.async {
                 BackupRestoreLock.withLock {
                     if (shouldBackup()) {
-                        val backupZipFileName = getNowZipFileName()
-                        if (!AppWebDav.hasBackUp(backupZipFileName)) {
-                            backup(context, backupSettingsGateway.currentSettings.backupPath)
-                        } else {
-                            LocalConfig.lastBackup = System.currentTimeMillis()
+                        val settings = backupSettingsGateway.currentSettings
+                        val mode = settings.backupSyncMode
+                        // 默认双备份在没有配置云端时仍应正常备份到本地。
+                        val localOnly = mode == "local" || (mode == "both" && !AppWebDav.isConfigured)
+                        val alreadyUploaded = !localOnly && AppWebDav.hasBackUp(getNowZipFileName())
+                        when {
+                            alreadyUploaded && mode == "webdav" -> LocalConfig.lastBackup = System.currentTimeMillis()
+                            localOnly || alreadyUploaded -> backup(context, settings.backupPath, "local")
+                            else -> backup(context, settings.backupPath, mode)
                         }
                     }
                 }
@@ -154,9 +160,19 @@ object Backup {
         }
     }
 
-    private suspend fun backup(context: Context, path: String?, mode: String = "both") {
+    private suspend fun backup(context: Context, path: String?, mode: String) {
+        require(mode == "local" || mode == "webdav" || mode == "both")
         LogUtils.d(TAG, "开始备份 path:$path")
-        LocalConfig.lastBackup = System.currentTimeMillis()
+        try {
+            writeBackup(context, path, mode)
+            currentCoroutineContext().ensureActive()
+            LocalConfig.lastBackup = System.currentTimeMillis()
+        } finally {
+            clearCacheLocked()
+        }
+    }
+
+    private suspend fun writeBackup(context: Context, path: String?, mode: String) {
         val aes = BackupAES()
         FileUtils.delete(backupPath)
         writeListToJson(
@@ -335,13 +351,27 @@ object Backup {
         } else {
             zipFileName
         }
-        try {
-            check(ZipUtils.zipFiles(paths, zipFilePath)) { "生成备份压缩包失败" }
-            ZipFile(zipFilePath).use { zip ->
-                check(zip.getEntry("config.xml") != null) { "备份压缩包缺少配置文件" }
-            }
+        check(ZipUtils.zipFiles(paths, zipFilePath)) { "生成备份压缩包失败" }
+        ZipFile(zipFilePath).use { zip ->
+            check(zip.getEntry("config.xml") != null) { "备份压缩包缺少配置文件" }
+        }
+        // 两个目标独立执行。任一目标失败都不能把本次备份记为全部成功。
+        val failures = mutableListOf<String>()
+        suspend fun saveTo(label: Int, save: suspend () -> Unit) {
             currentCoroutineContext().ensureActive()
-            if (mode == "both" || mode == "local") {
+            try {
+                save()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = "${context.getString(label)}：${e.localizedMessage ?: e.javaClass.simpleName}"
+                AppLog.put(message, e)
+                if (mode != "both") throw e
+                failures.add(message)
+            }
+        }
+        if (mode != "webdav") {
+            saveTo(R.string.backup_to_local) {
                 when {
                     path.isNullOrBlank() -> {
                         copyBackup(context.externalFiles, backupFileName)
@@ -356,26 +386,20 @@ object Backup {
                     }
                 }
             }
-            if (mode == "both" || mode == "webdav") {
-                try {
-                    AppWebDav.backUpWebDav(zipFileName)
-                } catch (e: Exception) {
-                    AppLog.put("上传备份至webdav失败\n$e", e)
+        }
+        if (mode != "local") {
+            saveTo(R.string.backup_to_network) {
+                val backgrounds = if (BackupConfig.backupIgnoreReadConfig) {
+                    emptyList()
+                } else {
+                    readStyleGateway.allBackgroundImagePaths().map {
+                        if (it.contains(File.separator)) File(it) else appCtx.externalFiles.getFile("bg", it)
+                    }.filter { it.isFile }.distinctBy { it.name }
                 }
+                AppWebDav.backUpWebDav(zipFileName, backgrounds)
             }
-        } finally {
-            clearCache()
         }
-        currentCoroutineContext().ensureActive()
-        readStyleGateway.allBackgroundImagePaths().map {
-            if (it.contains(File.separator)) {
-                File(it)
-            } else {
-                appCtx.externalFiles.getFile("bg", it)
-            }
-        }.let {
-            AppWebDav.upBgs(it.toTypedArray())
-        }
+        if (failures.isNotEmpty()) throw NoStackTraceException(failures.joinToString("\n"))
     }
 
     /**
@@ -478,7 +502,9 @@ object Backup {
         }
     }
 
-    fun clearCache() {
+    suspend fun clearCache() = BackupRestoreLock.withLock { clearCacheLocked() }
+
+    private fun clearCacheLocked() {
         FileUtils.delete(backupPath)
         FileUtils.delete(zipFilePath)
     }

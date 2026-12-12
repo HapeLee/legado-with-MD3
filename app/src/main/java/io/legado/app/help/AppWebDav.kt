@@ -109,26 +109,19 @@ object AppWebDav {
     val isJianGuoYun get() = rootWebDavUrl.startsWith(defaultWebDavUrl, true)
 
     private val rootWebDavUrl: String
-        get() {
-            val configUrl = backupGateway.currentSettings.webDavUrl.trim()
-            var url = if (configUrl.isEmpty()) defaultWebDavUrl else configUrl
-            if (!url.endsWith("/")) url = "${url}/"
-            backupGateway.currentSettings.webDavDir.trim().let {
-                if (it.isNotEmpty()) {
-                    url = "${url}${it}/"
-                }
-            }
-            return url
-        }
+        get() = with(backupGateway.currentSettings) { rootUrl(webDavUrl, webDavDir) }
+
+    private fun rootUrl(url: String, dir: String): String {
+        val base = url.trim().ifEmpty { defaultWebDavUrl }.trimEnd('/') + "/"
+        val folder = dir.trim().trim('/')
+        return if (folder.isEmpty()) base else "$base$folder/"
+    }
 
     suspend fun upConfig() {
         configMutex.withLock {
-            val config = AppliedWebDavConfig(
-                url = backupGateway.currentSettings.webDavUrl,
-                account = backupGateway.currentSettings.webDavAccount,
-                password = backupGateway.currentSettings.webDavPassword,
-                dir = backupGateway.currentSettings.webDavDir,
-            )
+            val config = with(backupGateway.currentSettings) {
+                AppliedWebDavConfig(webDavUrl, webDavAccount, webDavPassword, webDavDir)
+            }
             // 配置没变时状态只会是 Ready 或 Unconfigured，两者都无需重新网络初始化。
             if (appliedConfig == config) return
 
@@ -143,20 +136,23 @@ object AppWebDav {
             _configState.value = WebDavConfigState.Preparing
             kotlin.runCatching {
                 val mAuthorization = Authorization(config.account, config.password)
-                checkAuthorization(mAuthorization)
-                WebDav(rootWebDavUrl, mAuthorization).makeAsDir()
-                WebDav(bookProgressUrl, mAuthorization).makeAsDir()
-                WebDav(exportsWebDavUrl, mAuthorization).makeAsDir()
-                WebDav(bgWebDavUrl, mAuthorization).makeAsDir()
-                val rootBooksUrl = "${rootWebDavUrl}books/"
+                val root = rootUrl(config.url, config.dir)
+                checkAuthorization(mAuthorization, root)
+                WebDav(root, mAuthorization).makeAsDir()
+                WebDav("${root}bookProgress/", mAuthorization).makeAsDir()
+                WebDav("${root}exports/", mAuthorization).makeAsDir()
+                WebDav("${root}background/", mAuthorization).makeAsDir()
+                val rootBooksUrl = "${root}books/"
                 defaultBookWebDav = RemoteBookWebDav(rootBooksUrl, mAuthorization)
                 authorization = mAuthorization
                 _configState.value = WebDavConfigState.Ready
             }.onFailure { e ->
                 // 不再静默：此前异常被吞掉，UI 上表现为进度同步入口无声消失。
+                appliedConfig = null
                 authorization = null
                 defaultBookWebDav = null
                 _configState.value = WebDavConfigState.Failed(e.localizedMessage)
+                currentCoroutineContext().ensureActive()
                 AppLog.put("webDav初始化失败\n${e.localizedMessage}", e)
             }
             // appliedConfig 只在成功时推进，失败留白以便下次设置变化或显式调用时重试。
@@ -187,8 +183,8 @@ object AppWebDav {
     )
 
     @Throws(WebDavException::class)
-    private suspend fun checkAuthorization(authorization: Authorization) {
-        if (!WebDav(rootWebDavUrl, authorization).check()) {
+    private suspend fun checkAuthorization(authorization: Authorization, root: String = rootWebDavUrl) {
+        if (!WebDav(root, authorization).check()) {
             //appCtx.removePref(PreferKey.webDavPassword)
             appCtx.toastOnUi(R.string.webdav_application_authorization_error)
             throw WebDavException(appCtx.getString(R.string.webdav_application_authorization_error))
@@ -287,12 +283,24 @@ object AppWebDav {
      * @param fileName 备份文件名
      */
     @Throws(Exception::class)
-    suspend fun backUpWebDav(fileName: String) {
-        if (!NetworkUtils.isAvailable()) return
-        authorization?.let {
-            val putUrl = "$rootWebDavUrl$fileName"
-            WebDav(putUrl, it).upload(Backup.zipFilePath)
+    suspend fun backUpWebDav(fileName: String, backgrounds: List<File>) {
+        if (!NetworkUtils.isAvailable()) {
+            throw NoStackTraceException(appCtx.getString(R.string.network_connection_unavailable))
         }
+        upConfig()
+        currentCoroutineContext().ensureActive()
+        // 同一批背景图和压缩包必须使用同一份已认证的配置。
+        val (root, auth) = configMutex.withLock {
+            val config = appliedConfig
+            val auth = authorization
+            if (config == null || auth == null) {
+                throw NoStackTraceException(appCtx.getString(R.string.webdav_application_authorization_error))
+            }
+            rootUrl(config.url, config.dir) to auth
+        }
+        // 自动备份会用压缩包是否存在判断当天是否已上传，所以最后才上传压缩包。
+        if (backgrounds.isNotEmpty()) upBgs(backgrounds, "${root}background/", auth)
+        WebDav("$root$fileName", auth).upload(Backup.zipFilePath)
     }
 
     /**
@@ -312,15 +320,13 @@ object AppWebDav {
     /**
      * 上传背景图片
      */
-    suspend fun upBgs(files: Array<File>) {
-        val authorization = authorization ?: return
-        if (!NetworkUtils.isAvailable()) return
-        val bgWebDavFiles = getAllBgWebDavFiles().getOrThrow()
+    private suspend fun upBgs(files: List<File>, directory: String, authorization: Authorization) {
+        val bgWebDavFiles = WebDav(directory, authorization).listFiles()
             .map { it.displayName }
             .toSet()
         files.forEach {
-            if (!bgWebDavFiles.contains(it.name) && it.exists()) {
-                WebDav("$bgWebDavUrl${it.name}", authorization)
+            if (!bgWebDavFiles.contains(it.name) && it.isFile) {
+                WebDav("$directory${it.name}", authorization)
                     .upload(it)
             }
         }

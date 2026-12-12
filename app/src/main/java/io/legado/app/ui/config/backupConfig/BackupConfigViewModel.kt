@@ -10,6 +10,7 @@ import io.legado.app.domain.usecase.BackupRestoreUseCase
 import io.legado.app.domain.usecase.WebDavBackupUseCase
 import io.legado.app.utils.isContentScheme
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -253,18 +254,26 @@ class BackupConfigViewModel(
         )
     }
 
+    private var pendingBackupMode: String? = null
+
     private fun saveBackupPath(path: String, runBackup: Boolean) {
+        val mode = if (runBackup) pendingBackupMode else null
+        pendingBackupMode = null
         viewModelScope.launch {
             settingsGateway.update { it.copy(backupPath = path) }
-            if (runBackup && path.isNotEmpty()) requestBackup("both", path)
+            if (mode != null && path.isNotBlank()) requestBackup(mode, path)
         }
     }
 
     private fun requestBackup(mode: String, selectedPath: String? = null) {
         _uiState.update { it.copy(activeSheet = null) }
         val path = selectedPath ?: _uiState.value.settings.backupPath.orEmpty()
-        if (path.isEmpty() && mode != "webdav") return
-        if (path.isNotEmpty() && !path.isContentScheme()) {
+        if (mode == "webdav") {
+            performBackup("", mode)
+        } else if (path.isBlank()) {
+            pendingBackupMode = mode
+            _uiState.update { it.copy(activeSheet = BackupConfigSheet.ChooseBackupAndRun) }
+        } else if (!path.isContentScheme()) {
             _effects.tryEmit(BackupConfigEffect.RequestStoragePermission(path, mode))
         } else {
             performBackup(path, mode)
@@ -282,10 +291,13 @@ class BackupConfigViewModel(
                     }
                 }
                 .onFailure { error ->
+                    if (error is CancellationException) throw error
                     withContext(Dispatchers.Main) {
                         _uiState.update { it.copy(activeDialog = null) }
                         _effects.tryEmit(
-                            BackupConfigEffect.ShowMessage(R.string.backup_fail, error.localizedMessage)
+                            BackupConfigEffect.ShowMessage(
+                                R.string.backup_fail, error.localizedMessage ?: error.javaClass.simpleName
+                            )
                         )
                     }
                 }
