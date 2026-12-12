@@ -224,6 +224,7 @@ object PreferKey {
     const val updateEndpoint = "updateEndpoint"
     const val autoCheckUpdateOnStart = "autoCheckUpdateOnStart"
     const val streamReadAloudAudio = "streamReadAloudAudio"
+    const val readAloudLoudnessBalance = "readAloudLoudnessBalance"
     const val pauseReadAloudWhilePhoneCalls = "pauseReadAloudWhilePhoneCalls"
     const val readAloudByMediaButton = "readAloudByMediaButton"
     const val showMangaUi = "showMangaUi"

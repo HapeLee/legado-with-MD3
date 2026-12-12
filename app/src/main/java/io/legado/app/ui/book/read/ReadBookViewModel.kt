@@ -1381,6 +1381,9 @@ class ReadBookViewModel(
                 readAloudDelegate.setSystemMediaCompat(intent.value)
             is ReadBookIntent.SetReadAloudAndroidMediaControl ->
                 readAloudDelegate.setAndroidMediaControl(intent.value)
+            is ReadBookIntent.SetReadAloudLoudnessBalance ->
+                readAloudDelegate.setLoudnessBalance(intent.value)
+
             is ReadBookIntent.SetReadAloudStreamAudio ->
                 readAloudDelegate.setStreamAudio(intent.value)
             is ReadBookIntent.ReadAloudPrevParagraph -> readAloudDelegate.prevParagraph()

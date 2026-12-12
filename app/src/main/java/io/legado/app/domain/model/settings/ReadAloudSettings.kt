@@ -70,6 +70,7 @@ data class ReadAloudSettings(
     val androidMediaControlEnabled: Boolean = false,
     val systemMediaControlCompatibilityChange: Boolean = true,
     val streamReadAloudAudio: Boolean = false,
+    val readAloudLoudnessBalance: Boolean = false,
     val ttsTimer: Int = 0,
     /**
      * 分钟定时到点后不立刻停，读完当前章再停。
