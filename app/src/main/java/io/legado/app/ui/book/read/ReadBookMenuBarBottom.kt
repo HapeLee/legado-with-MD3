@@ -184,6 +184,12 @@ internal fun MenuBottomBar(
                         commitSliderValue(sliderValue)
                     },
                     onValueCommit = ::commitSliderValue,
+                    onDragCancel = {
+                        sliderDragging = false
+                        val progress = seek.seekProgress.coerceIn(0, seekMax)
+                        previewPageIndex = progress
+                        sliderValue = progress.toFloat()
+                    },
                     valueRange = 0f..sliderMax,
                     steps = (seekMax - 1).coerceAtLeast(0),
                     enabled = seekMax > 0,
@@ -445,6 +451,11 @@ internal fun BrightnessBar(
                     commitSliderValue(sliderValue)
                 },
                 onValueCommit = ::commitSliderValue,
+                onDragCancel = {
+                    sliderDragging = false
+                    sliderValue = brightness.toFloat()
+                    if (!brightnessAuto) onBrightnessPreview(brightness)
+                },
                 valueRange = 0f..100f,
                 enabled = !brightnessAuto,
                 backdrop = backdrop,
