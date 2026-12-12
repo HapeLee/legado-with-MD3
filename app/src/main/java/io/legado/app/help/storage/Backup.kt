@@ -30,6 +30,7 @@ import io.legado.app.utils.externalFiles
 import io.legado.app.utils.getFile
 import io.legado.app.utils.isContentScheme
 import io.legado.app.utils.normalizeFileName
+import io.legado.app.utils.openInputStream
 import io.legado.app.utils.openOutputStream
 import io.legado.app.utils.outputStream
 import io.legado.app.utils.writeToOutputStream
@@ -41,11 +42,14 @@ import org.koin.core.context.GlobalContext
 import splitties.init.appCtx
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipFile
 
 /**
  * 备份
@@ -71,8 +75,8 @@ object Backup {
     /** 旧版备份把全部气泡包打成一个 zip；仅用于恢复旧备份。 */
     const val legacyBubblePackagesFileName = "bubblePackages.zip"
 
-    private val backupFileNames by lazy {
-        arrayOf(
+    internal val backupFileNames by lazy {
+        listOf(
             "bookshelf.json",
             "bookmark.json",
             "bookMarking.json",
@@ -326,17 +330,21 @@ object Backup {
             .filter { it.isFile || it.isDirectory }
             .map(File::getAbsolutePath)
         FileUtils.delete(zipFilePath)
-        FileUtils.delete(zipFilePath.replace("tmp_", ""))
         val backupFileName = if (backupSettingsGateway.currentSettings.onlyLatestBackup) {
             "backup.zip"
         } else {
             zipFileName
         }
-        if (ZipUtils.zipFiles(paths, zipFilePath)) {
+        try {
+            check(ZipUtils.zipFiles(paths, zipFilePath)) { "生成备份压缩包失败" }
+            ZipFile(zipFilePath).use { zip ->
+                check(zip.getEntry("config.xml") != null) { "备份压缩包缺少配置文件" }
+            }
+            currentCoroutineContext().ensureActive()
             if (mode == "both" || mode == "local") {
                 when {
                     path.isNullOrBlank() -> {
-                        copyBackup(context.getExternalFilesDir(null)!!, backupFileName)
+                        copyBackup(context.externalFiles, backupFileName)
                     }
 
                     path.isContentScheme() -> {
@@ -355,9 +363,9 @@ object Backup {
                     AppLog.put("上传备份至webdav失败\n$e", e)
                 }
             }
+        } finally {
+            clearCache()
         }
-        FileUtils.delete(backupPath)
-        FileUtils.delete(zipFilePath)
         currentCoroutineContext().ensureActive()
         readStyleGateway.allBackgroundImagePaths().map {
             if (it.contains(File.separator)) {
@@ -409,30 +417,64 @@ object Backup {
         }
     }
 
-    @Throws(Exception::class)
-    @Suppress("SameParameterValue")
-    private fun copyBackup(context: Context, uri: Uri, fileName: String) {
-        val treeDoc = DocumentFile.fromTreeUri(context, uri)!!
-        treeDoc.findFile(fileName)?.delete()
-        val fileDoc = treeDoc.createFile("", fileName)
-            ?: throw NoStackTraceException("创建文件失败")
-        val outputS = fileDoc.openOutputStream()
-            ?: throw NoStackTraceException("打开OutputStream失败")
-        outputS.use {
-            FileInputStream(zipFilePath).use { inputS ->
-                inputS.copyTo(outputS)
+    private suspend fun copyBackup(context: Context, uri: Uri, fileName: String) {
+        val directory = DocumentFile.fromTreeUri(context, uri)
+            ?: throw NoStackTraceException("无法打开备份目录")
+        val previous = directory.findFile(fileName)
+        check(previous == null || previous.isFile) { "备份目标不是普通文件，已保留原内容" }
+        val token = UUID.randomUUID()
+        val pendingName = if (previous == null) fileName else "pending-$token.zip"
+        val pending = directory.createFile("application/zip", pendingName)
+            ?: throw NoStackTraceException("无法创建备份文件")
+        try {
+            val output = pending.openOutputStream() ?: throw NoStackTraceException("无法写入备份文件")
+            output.use { out -> FileInputStream(zipFilePath).use { it.copyTo(out) } }
+            // 部分文档提供方不报告大小，重新打开文件核对实际写入字节数。
+            val size = pending.length().takeIf { it > 0 } ?: pending.openInputStream()?.use { input ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var length = 0L
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    length += count
+                }
+                length
             }
+            check(size == File(zipFilePath).length()) { "备份文件写入不完整" }
+            currentCoroutineContext().ensureActive()
+            if (previous == null) return
+
+            // 文档提供方不保证原子替换。先保留旧副本，新文件就位后才能删除它。
+            val savedName = "previous-$token.zip"
+            check(previous.renameTo(savedName)) { "无法重命名原备份，已保留原文件" }
+            try {
+                check(pending.renameTo(fileName)) { "备份文件重命名失败" }
+            } catch (error: Exception) {
+                check(previous.renameTo(fileName)) { "替换失败，原备份保存在 $savedName" }
+                throw error
+            }
+        } catch (error: Exception) {
+            pending.delete()
+            throw error
         }
+        if (!previous.delete()) AppLog.put("旧备份未能清理：${previous.name}")
     }
 
-    @Throws(Exception::class)
-    @Suppress("SameParameterValue")
-    private fun copyBackup(rootFile: File, fileName: String) {
-        FileInputStream(File(zipFilePath)).use { inputS ->
-            val file = FileUtils.createFileIfNotExist(rootFile, fileName)
-            FileOutputStream(file).use { outputS ->
-                inputS.copyTo(outputS)
-            }
+    private suspend fun copyBackup(rootFile: File, fileName: String) {
+        rootFile.createFolderIfNotExist()
+        val pending = File.createTempFile("backup-", ".tmp", rootFile)
+        try {
+            val source = File(zipFilePath)
+            pending.outputStream().use { out -> source.inputStream().use { it.copyTo(out) } }
+            check(pending.length() == source.length()) { "备份文件写入不完整" }
+            currentCoroutineContext().ensureActive()
+            // 临时文件与目标同目录。无法原子替换时保留旧包，避免直接截断它。
+            Files.move(
+                pending.toPath(), File(rootFile, fileName).toPath(),
+                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING,
+            )
+        } finally {
+            pending.delete()
         }
     }
 
