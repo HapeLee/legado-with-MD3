@@ -24,6 +24,7 @@ fun BackupOptionSheet(
         show = show,
         onDismissRequest = onDismissRequest,
         title = stringResource(R.string.backup),
+        scrollable = true,
     ) {
         OptionCard(
             icon = Icons.Default.PhoneAndroid,
@@ -58,6 +59,7 @@ fun RestoreOptionSheet(
         show = show,
         onDismissRequest = onDismissRequest,
         title = stringResource(R.string.restore_choose_source),
+        scrollable = false,
     ) {
         OptionCard(
             Icons.Default.PhoneAndroid,

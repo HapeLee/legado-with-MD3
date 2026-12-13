@@ -13,11 +13,12 @@ import io.legado.app.domain.model.RestoreFailureReason
 import io.legado.app.domain.model.RestoreMode
 import io.legado.app.domain.model.RestorePreview
 import io.legado.app.domain.model.RestoreOperationResult
-import io.legado.app.domain.model.WebDavFailureException
 import io.legado.app.domain.model.WebDavFailureKind
 import io.legado.app.domain.model.settings.BackupSettings
 import io.legado.app.domain.usecase.BackupRestoreUseCase
 import io.legado.app.domain.usecase.WebDavBackupUseCase
+import io.legado.app.help.classifyWebDavFailure
+import io.legado.app.help.messageRes
 import io.legado.app.utils.isContentScheme
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
@@ -282,11 +283,11 @@ class BackupConfigViewModel(
             _uiState.update { it.copy(activeDialog = null) }
             val error = result.exceptionOrNull()
             val messageRes = error
-                ?.let(::webDavFailureMessageRes)
+                ?.let { classifyWebDavFailure(it).kind.messageRes() }
                 ?: if (result.getOrDefault(false)) {
                     R.string.test_sync_status_success
                 } else {
-                    R.string.webdav_test_unknown_failure
+                    R.string.webdav_failure_unknown
                 }
             _effects.trySend(
                 BackupConfigEffect.ShowMessage(
@@ -307,19 +308,15 @@ class BackupConfigViewModel(
         webDav: Boolean = false,
     ): RestoreFailureReason {
         if (webDav) {
-            return when (webDavRestoreFailureReason(error)) {
-                R.string.webdav_restore_reason_invalid_url ->
-                    RestoreFailureReason.WEBDAV_INVALID_ADDRESS
-                R.string.webdav_restore_reason_credentials_missing,
-                R.string.webdav_restore_reason_account_missing,
-                R.string.webdav_restore_reason_password_missing,
-                R.string.webdav_restore_reason_not_configured ->
-                    RestoreFailureReason.WEBDAV_NOT_CONFIGURED
-                R.string.webdav_restore_reason_auth_failed ->
-                    RestoreFailureReason.WEBDAV_AUTHENTICATION
-                R.string.webdav_restore_reason_network -> RestoreFailureReason.NETWORK
-                R.string.webdav_restore_reason_server -> RestoreFailureReason.REMOTE_SERVICE
-                else -> RestoreFailureReason.WEBDAV_UNKNOWN
+            return when (classifyWebDavFailure(error).kind) {
+                WebDavFailureKind.INVALID_ADDRESS -> RestoreFailureReason.WEBDAV_INVALID_ADDRESS
+                WebDavFailureKind.CREDENTIALS_EMPTY,
+                WebDavFailureKind.ACCOUNT_EMPTY,
+                WebDavFailureKind.PASSWORD_EMPTY -> RestoreFailureReason.WEBDAV_NOT_CONFIGURED
+                WebDavFailureKind.AUTHENTICATION -> RestoreFailureReason.WEBDAV_AUTHENTICATION
+                WebDavFailureKind.NETWORK -> RestoreFailureReason.NETWORK
+                WebDavFailureKind.REMOTE_SERVICE -> RestoreFailureReason.REMOTE_SERVICE
+                WebDavFailureKind.UNKNOWN -> RestoreFailureReason.WEBDAV_UNKNOWN
             }
         }
         val detail = error.localizedMessage.orEmpty()
@@ -333,81 +330,6 @@ class BackupConfigViewModel(
             error is IOException -> RestoreFailureReason.STORAGE
             error is SQLiteException -> RestoreFailureReason.DATABASE
             else -> RestoreFailureReason.UNKNOWN
-        }
-    }
-
-    private fun webDavFailureMessageRes(error: Throwable): Int = when {
-        error is WebDavFailureException -> webDavFailureMessageRes(error.kind)
-        else -> webDavFailureMessageRes(error.localizedMessage.orEmpty())
-    }
-
-    private fun webDavFailureMessageRes(kind: WebDavFailureKind): Int = when (kind) {
-            WebDavFailureKind.INVALID_ADDRESS -> R.string.webdav_test_invalid_address
-            WebDavFailureKind.CREDENTIALS_EMPTY -> R.string.webdav_restore_reason_credentials_missing
-            WebDavFailureKind.ACCOUNT_EMPTY -> R.string.webdav_test_account_empty
-            WebDavFailureKind.PASSWORD_EMPTY -> R.string.webdav_test_password_empty
-            WebDavFailureKind.AUTHENTICATION -> R.string.webdav_test_authentication_failed
-            WebDavFailureKind.NETWORK -> R.string.webdav_test_network_failed
-            WebDavFailureKind.REMOTE_SERVICE -> R.string.webdav_test_remote_failed
-            WebDavFailureKind.UNKNOWN -> R.string.webdav_test_unknown_failure
-        }
-
-    private fun webDavFailureMessageRes(message: String): Int {
-        val normalized = message.lowercase()
-        return when {
-                "401" in normalized || "认证" in normalized || "授权" in normalized ||
-                    "authentication" in normalized || "unauthorized" in normalized ->
-                    R.string.webdav_test_authentication_failed
-                "timeout" in normalized || "unknownhost" in normalized ||
-                    "连接" in normalized || "network" in normalized ->
-                    R.string.webdav_test_network_failed
-                "501" in normalized || "405" in normalized || "not implemented" in normalized ->
-                    R.string.webdav_test_remote_failed
-                else -> R.string.webdav_test_unknown_failure
-            }
-    }
-
-    private fun webDavRestoreFailureReason(error: Throwable): Int {
-        if (error is WebDavFailureException) {
-            return when (error.kind) {
-                WebDavFailureKind.INVALID_ADDRESS -> R.string.webdav_restore_reason_invalid_url
-                WebDavFailureKind.CREDENTIALS_EMPTY -> R.string.webdav_restore_reason_credentials_missing
-                WebDavFailureKind.ACCOUNT_EMPTY -> R.string.webdav_restore_reason_account_missing
-                WebDavFailureKind.PASSWORD_EMPTY -> R.string.webdav_restore_reason_password_missing
-                WebDavFailureKind.AUTHENTICATION -> R.string.webdav_restore_reason_auth_failed
-                WebDavFailureKind.NETWORK -> R.string.webdav_restore_reason_network
-                WebDavFailureKind.REMOTE_SERVICE -> R.string.webdav_restore_reason_server
-                WebDavFailureKind.UNKNOWN -> R.string.webdav_restore_reason_unknown
-            }
-        }
-        val detail = error.localizedMessage.orEmpty()
-        return when {
-            detail.contains("账号和密码为空") -> R.string.webdav_restore_reason_credentials_missing
-            detail.contains("账号为空") -> R.string.webdav_restore_reason_account_missing
-            detail.contains("密码为空") -> R.string.webdav_restore_reason_password_missing
-            detail.contains("webDav没有配置", ignoreCase = true) ||
-                detail.contains("账号或密码为空") ||
-                detail.contains("未配置") -> R.string.webdav_restore_reason_not_configured
-            error::class.simpleName == "MalformedURLException" ||
-                detail.contains("url为空", ignoreCase = true) ||
-                detail.contains("url不能为空", ignoreCase = true) ||
-                detail.contains("格式不正确") -> R.string.webdav_restore_reason_invalid_url
-            detail.contains("401") ||
-                detail.contains("认证") ||
-                detail.contains("授权") ||
-                detail.contains("验证") -> R.string.webdav_restore_reason_auth_failed
-            error::class.simpleName in setOf(
-                "UnknownHostException",
-                "ConnectException",
-                "SocketTimeoutException",
-            ) ||
-                detail.contains("网络不可用") ||
-                detail.contains("timeout", ignoreCase = true) ||
-                detail.contains("timed out", ignoreCase = true) -> R.string.webdav_restore_reason_network
-            detail.contains("400") || detail.contains("403") || detail.contains("404") ||
-                detail.contains("405") || detail.contains("500") || detail.contains("501") ||
-                detail.contains("502") || detail.contains("503") -> R.string.webdav_restore_reason_server
-            else -> R.string.webdav_restore_reason_unknown
         }
     }
 
@@ -849,7 +771,7 @@ class BackupConfigViewModel(
                         _uiState.update {
                             it.copy(
                                 activeDialog = BackupConfigDialog.ConfirmLocalRestoreFallback(
-                                    webDavRestoreFailureReason(error)
+                                    classifyWebDavFailure(error).kind.messageRes()
                                 )
                             )
                         }
@@ -953,7 +875,7 @@ class BackupConfigViewModel(
         if (!showResult) {
             _effects.trySend(
                 BackupConfigEffect.ShowMessage(
-                    if (webDav) webDavRestoreFailureReason(error)
+                    if (webDav) classifyWebDavFailure(error).kind.messageRes()
                     else R.string.restore_fail_with_error,
                     severity = BackupConfigMessageSeverity.ERROR,
                 )

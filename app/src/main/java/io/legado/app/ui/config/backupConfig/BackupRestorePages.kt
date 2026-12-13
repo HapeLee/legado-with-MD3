@@ -27,6 +27,7 @@ import io.legado.app.domain.model.RestoreWarningReason
 import io.legado.app.domain.model.RestoreCategoryResult
 import io.legado.app.domain.model.RestoreOperationResult
 import io.legado.app.domain.model.RestoreCategoryStatus
+import io.legado.app.help.messageRes
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.alert.AppAlertDialog
 import io.legado.app.ui.widget.components.card.GlassCard
@@ -398,7 +399,7 @@ internal fun BackupResultDialog(
                 )
                 if (result.webDavFailureKind != null && !result.webDavUploadSucceeded) {
                     AppText(
-                        text = stringResource(R.string.backup_webdav_precondition_failed),
+                        text = stringResource(result.webDavFailureKind.messageRes()),
                         color = stableRestoreErrorColor(),
                         fontSize = 14.sp,
                     )

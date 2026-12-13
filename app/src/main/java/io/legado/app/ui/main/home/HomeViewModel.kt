@@ -1,5 +1,6 @@
 package io.legado.app.ui.main.home
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.legado.app.data.repository.BookRepository
@@ -11,6 +12,8 @@ import io.legado.app.domain.model.WebDavBackup
 import io.legado.app.domain.model.settings.BookshelfHeaderStyle
 import io.legado.app.domain.usecase.HomeDashboardUseCase
 import io.legado.app.domain.usecase.WebDavBackupUseCase
+import io.legado.app.help.classifyWebDavFailure
+import io.legado.app.help.messageRes
 import io.legado.app.help.storage.BackupRestoreProgressBus
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableSet
@@ -92,6 +95,7 @@ class HomeViewModel(
             latestBackup = backup.latest?.toUi(),
             isBackupLoading = backup.isLoading,
             isBackupLoadError = backup.isLoadError,
+            backupLoadErrorRes = backup.loadErrorRes,
             activeDialog = dialog,
             activeSheet = sheet,
         )
@@ -208,6 +212,7 @@ class HomeViewModel(
             it.copy(
                 isLoading = true,
                 isLoadError = false,
+                loadErrorRes = null,
             )
         }
         try {
@@ -217,16 +222,18 @@ class HomeViewModel(
                     latest = latest,
                     isLoading = false,
                     isLoadError = false,
+                    loadErrorRes = null,
                 )
             }
         } catch (error: CancellationException) {
             throw error
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             _backupState.update {
                 it.copy(
                     latest = null,
                     isLoading = false,
                     isLoadError = true,
+                    loadErrorRes = classifyWebDavFailure(error).kind.messageRes(),
                 )
             }
         }
@@ -236,6 +243,7 @@ class HomeViewModel(
         val latest: WebDavBackup? = null,
         val isLoading: Boolean = true,
         val isLoadError: Boolean = false,
+        @StringRes val loadErrorRes: Int? = null,
     )
 
     private fun WebDavBackup.toUi() = HomeBackupUi(

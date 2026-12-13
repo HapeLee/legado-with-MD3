@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -136,6 +137,7 @@ fun BackupRestoreWorkflowHost(
     content: @Composable (state: BackupConfigUiState, onIntent: (BackupConfigIntent) -> Unit) -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val state = viewModel.uiState.collectAsStateWithLifecycle().value
     val currentOnShowMessage by rememberUpdatedState(onShowMessage)
     val selectBackupPathLauncher = rememberLauncherForActivityResult(
@@ -184,12 +186,12 @@ fun BackupRestoreWorkflowHost(
                     backupAndSelectLauncher.launch(null)
                 BackupConfigEffect.BackupDirectorySelectionCancelled ->
                     currentOnShowMessage(
-                        context.getString(R.string.backup_directory_not_selected),
+                        resources.getString(R.string.backup_directory_not_selected),
                         BackupConfigMessageSeverity.INFO,
                     )
                 BackupConfigEffect.RestoreFileSelectionCancelled ->
                     currentOnShowMessage(
-                        context.getString(R.string.restore_file_not_selected),
+                        resources.getString(R.string.restore_file_not_selected),
                         BackupConfigMessageSeverity.INFO,
                     )
                 BackupConfigEffect.LaunchRestoreFilePicker ->
@@ -208,8 +210,8 @@ fun BackupRestoreWorkflowHost(
                 }
                 is BackupConfigEffect.ShowMessage -> {
                     val message = effect.argument?.let {
-                        context.getString(effect.messageRes, it)
-                    } ?: context.getString(effect.messageRes)
+                        resources.getString(effect.messageRes, it)
+                    } ?: resources.getString(effect.messageRes)
                     currentOnShowMessage(message, effect.severity)
                 }
             }

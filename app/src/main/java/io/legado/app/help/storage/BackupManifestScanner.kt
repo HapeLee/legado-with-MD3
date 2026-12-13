@@ -333,48 +333,60 @@ internal fun readBackupConfigXml(file: File): Map<String, Any?> {
         var eventType = parser.eventType
         while (eventType != XmlPullParser.END_DOCUMENT) {
             if (eventType == XmlPullParser.START_TAG) {
-                val tagName = parser.name
-                val name = parser.getAttributeValue(null, "name")
-                if (name != null) {
-                    when (tagName) {
-                        "string" -> map[name] = parser.nextText()
-                        "int" -> map[name] = parser.getAttributeValue(null, "value")
-                            ?.toInt() ?: error("配置 $name 缺少有效 int 值")
-                        "long" -> map[name] = parser.getAttributeValue(null, "value")
-                            ?.toLong() ?: error("配置 $name 缺少有效 long 值")
-                        "float" -> map[name] = parser.getAttributeValue(null, "value")
-                            ?.toFloat() ?: error("配置 $name 缺少有效 float 值")
-                        "boolean" -> {
-                            val value = parser.getAttributeValue(null, "value")
-                                ?: error("配置 $name 缺少有效 boolean 值")
-                            require(value == "true" || value == "false") {
-                                "配置 $name 的 boolean 值无效"
+                if (parser.depth == 1) {
+                    if (parser.name != "map") {
+                        skipXmlSubtree(parser)
+                    }
+                } else {
+                    val tagName = parser.name
+                    val name = parser.getAttributeValue(null, "name")
+                    if (name == null) {
+                        skipXmlSubtree(parser)
+                    } else {
+                        when (tagName) {
+                            "string" -> map[name] = parser.nextText()
+                            "int" -> {
+                                map[name] = parser.getAttributeValue(null, "value")
+                                    ?.toInt() ?: error("配置 $name 缺少有效 int 值")
+                                skipXmlSubtree(parser)
                             }
-                            map[name] = value.toBoolean()
-                        }
-                        "set" -> {
-                            val items = linkedSetOf<String>()
-                            var innerEvent = parser.next()
-                            while (!(innerEvent == XmlPullParser.END_TAG && parser.name == "set") &&
-                                innerEvent != XmlPullParser.END_DOCUMENT
-                            ) {
-                                if (innerEvent == XmlPullParser.START_TAG && parser.name == "string") {
-                                    items += parser.nextText()
+                            "long" -> {
+                                map[name] = parser.getAttributeValue(null, "value")
+                                    ?.toLong() ?: error("配置 $name 缺少有效 long 值")
+                                skipXmlSubtree(parser)
+                            }
+                            "float" -> {
+                                map[name] = parser.getAttributeValue(null, "value")
+                                    ?.toFloat() ?: error("配置 $name 缺少有效 float 值")
+                                skipXmlSubtree(parser)
+                            }
+                            "boolean" -> {
+                                val value = parser.getAttributeValue(null, "value")
+                                    ?: error("配置 $name 缺少有效 boolean 值")
+                                require(value == "true" || value == "false") {
+                                    "配置 $name 的 boolean 值无效"
                                 }
-                                innerEvent = parser.next()
+                                map[name] = value.toBoolean()
+                                skipXmlSubtree(parser)
                             }
-                            map[name] = items
-                        }
-                        else -> {
-                            // 跳过未知或未来版本标签，保持对历史/跨版本 config.xml 的前向兼容。
-                            var depth = 1
-                            while (depth > 0 && eventType != XmlPullParser.END_DOCUMENT) {
-                                eventType = parser.next()
-                                when (eventType) {
-                                    XmlPullParser.START_TAG -> depth++
-                                    XmlPullParser.END_TAG -> depth--
+                            "set" -> {
+                                val items = linkedSetOf<String>()
+                                var innerEvent = parser.next()
+                                while (!(innerEvent == XmlPullParser.END_TAG && parser.name == "set") &&
+                                    innerEvent != XmlPullParser.END_DOCUMENT
+                                ) {
+                                    if (innerEvent == XmlPullParser.START_TAG) {
+                                        if (parser.name == "string") {
+                                            items += parser.nextText()
+                                        } else {
+                                            skipXmlSubtree(parser)
+                                        }
+                                    }
+                                    innerEvent = parser.next()
                                 }
+                                map[name] = items
                             }
+                            else -> skipXmlSubtree(parser)
                         }
                     }
                 }
@@ -383,4 +395,15 @@ internal fun readBackupConfigXml(file: File): Map<String, Any?> {
         }
     }
     return map
+}
+
+private fun skipXmlSubtree(parser: XmlPullParser) {
+    var depth = 1
+    while (depth > 0) {
+        when (parser.next()) {
+            XmlPullParser.START_TAG -> depth++
+            XmlPullParser.END_TAG -> depth--
+            XmlPullParser.END_DOCUMENT -> return
+        }
+    }
 }

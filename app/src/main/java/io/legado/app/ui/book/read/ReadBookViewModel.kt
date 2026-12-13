@@ -91,7 +91,6 @@ import io.legado.app.utils.openUrl
 import io.legado.app.utils.toStringArray
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.awaitClose
@@ -638,9 +637,13 @@ class ReadBookViewModel(
 
     /** 云端进度同步域；投影目标 isReadingProgressSyncConfigured 仍留在 UiState 供菜单读。 */
     private val readingProgressSyncDelegate by lazy {
-        ReadingProgressSyncDelegate(viewModelScope, getReadingProgressUseCase) { configured ->
-            _uiState.update { it.copy(isReadingProgressSyncConfigured = configured) }
-        }
+        ReadingProgressSyncDelegate(
+            context, viewModelScope, getReadingProgressUseCase,
+            onSyncConfigured = { c -> _uiState.update { it.copy(isReadingProgressSyncConfigured = c) } },
+            onConfirmSync = { p -> _uiState.update { it.copy(activeDialog = ReadBookDialog.SureSyncProgress(p)) } },
+            onApplyProgress = ReadBook::setProgress,
+            onToast = { _effects.tryEmit(ReadBookEffect.ShowToast(it)) },
+        )
     }
 
     /** 离线缓存域；范围预览是弹窗瞬态，仍留在 UiState（同 pendingBookmarkTarget）。 */
@@ -1151,46 +1154,7 @@ class ReadBookViewModel(
                 ReadBook.loadContent(false)
             }
 
-            is ReadBookIntent.MenuGetProgress -> {
-                val book = ReadBook.book ?: return
-                viewModelScope.launch {
-                    val remote = withContext(IO) {
-                        try {
-                            getReadingProgressUseCase.execute(book.name, book.author)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            AppLog.put("获取云端阅读进度失败\n${e.localizedMessage}", e)
-                            null
-                        }
-                    }
-                    if (remote == null) {
-                        _effects.tryEmit(
-                            ReadBookEffect.ShowToast(context.getString(R.string.sync_book_progress_empty))
-                        )
-                        return@launch
-                    }
-                    val remoteProgress = BookProgress(
-                        name = remote.name,
-                        author = remote.author,
-                        durChapterIndex = remote.durChapterIndex,
-                        durChapterPos = remote.durChapterPos,
-                        durChapterTime = remote.durChapterTime,
-                        durChapterTitle = remote.durChapterTitle,
-                    )
-                    val localExceedsCloud = remoteProgress.durChapterIndex < book.durChapterIndex ||
-                        (remoteProgress.durChapterIndex == book.durChapterIndex &&
-                            remoteProgress.durChapterPos < book.durChapterPos)
-                    if (localExceedsCloud) {
-                        _uiState.update { it.copy(activeDialog = ReadBookDialog.SureSyncProgress(remoteProgress)) }
-                    } else {
-                        ReadBook.setProgress(remoteProgress)
-                        _effects.tryEmit(
-                            ReadBookEffect.ShowToast(context.getString(R.string.sync_book_progress_success))
-                        )
-                    }
-                }
-            }
+            is ReadBookIntent.MenuGetProgress -> ReadBook.book?.let(readingProgressSyncDelegate::pullCloudProgress)
 
             is ReadBookIntent.MenuChangeSource -> handleChangeSource()
             is ReadBookIntent.MenuBookChangeSource -> {

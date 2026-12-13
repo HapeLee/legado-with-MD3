@@ -1379,6 +1379,7 @@
     <string name="sync_book_progress_plus_s">Sync cloud progress when re-entering the page (e.g., after screen off, returning from background, etc.) or when the network becomes available</string>
     <string name="sync_book_progress_success">Sync progress success</string>
     <string name="sync_book_progress_empty">No cloud reading progress found</string>
+    <string name="sync_book_progress_failed">Failed to fetch cloud reading progress: %1$s</string>
     <string name="create_bookmark_error">Failed to create bookmark</string>
     <string name="single_url">Single URL</string>
     <string name="export_bookshelf">Export Book List</string>
@@ -1819,6 +1820,14 @@
     <string name="only_latest_backup_t">Keep Only the Latest Backup</string>
     <string name="only_latest_backup_s">Local backup keeps only the latest backup file</string>
     <string name="webdav_application_authorization_error">Fail to authorize WebDAV application</string>
+    <string name="webdav_failure_invalid_url">WebDAV address is empty or invalid</string>
+    <string name="webdav_failure_credentials_empty">WebDAV account and password are empty</string>
+    <string name="webdav_failure_account_empty">WebDAV account is empty</string>
+    <string name="webdav_failure_password_empty">WebDAV password is empty</string>
+    <string name="webdav_failure_authentication">WebDAV account or password verification failed</string>
+    <string name="webdav_failure_network">Unable to connect to the WebDAV service. Check the network and address</string>
+    <string name="webdav_failure_remote">The WebDAV service rejected the request or does not support the required operation</string>
+    <string name="webdav_failure_unknown">WebDAV request failed. Check the address and account settings</string>
     <string name="respondTime">respondTime: %1$d ms</string>
     <string name="load_word_count">Load word count</string>
     <string name="replace_exclude_scope">Exclude range, optional title or source URL</string>

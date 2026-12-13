@@ -133,6 +133,7 @@
 
 ### 5.3 验证与自动化覆盖边界
 
-- **纯 JVM 单测覆盖**：已覆盖清单编解码、扫描器、载荷策略、资源标记、ZIP 安全解压、XML 解析、配置归一化、书架恢复规划与变更统计。
+- **纯 JVM 单测覆盖**：已覆盖清单编解码、扫描器（清单与目录计数）、载荷策略、资源标记、ZIP 安全解压、配置归一化、书架恢复规划、变更统计与 WebDAV 失败分类。
+- **Robolectric 单测覆盖**：`BackupManifestScannerTest` 通过 Robolectric 运行真实 `XmlPullParser`，覆盖旧版 `config.xml` 的 `<set>` 往返、无 `name`/未知标签子树跳过与 `<!DOCTYPE`/`<!ENTITY` XXE 拦截；`WebDavClientTest`、`BubblePackageTreeRestoreTest`、`OptionSheetAndDialogContractTest`、`ReadButtonConfigMigrationTest` 均通过 Robolectric 验证。
 - **尚未自动化覆盖**：涉及 Room 事务、SAF `DocumentFile`、OkHttp/Cronet 真实网络、`Backup.backupLocked`/`Restore.restore*`/`AppWebDav`/`BackupConfigViewModel`/`ImportOldData` 以及四套主题引擎渲染的端到端链路，当前依赖真机手工验收；后续可补充 Android Instrumentation 测试覆盖核心 Room 恢复与清空回滚路径。
 - **全量设置项与无障碍实测**：应用设置项总数较多，当前以代表性核心类别真机验证 + 键归属/编解码单测保障，未做全量逐项开关穷举回归；TalkBack 屏幕阅读器全流程实测与 Release R8 全量真机回归待后续补齐。

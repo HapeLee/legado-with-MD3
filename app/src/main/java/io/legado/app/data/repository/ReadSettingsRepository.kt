@@ -43,6 +43,14 @@ class ReadSettingsRepository(
         )
     }
 
+    internal suspend fun updateAndAwait(transform: (ReadSettings) -> ReadSettings) {
+        AppConfigStore.atomicUpdateAndAwait(
+            read = { it.toReadSettings() },
+            toPrefMap = ReadSettings::toGatewayPrefMap,
+            transform = transform,
+        )
+    }
+
     suspend fun setScreenOrientation(value: String) =
         settingsRepository.putString(PreferKey.screenOrientation, value)
 
@@ -645,7 +653,7 @@ class ReadSettingsRepository(
  * 必须覆盖全部字段：通用 `update {}` 只持久化本表里的键，漏一个就是静默丢写——
  * 调用方以为存了，重启后值回退。此前只覆盖 48/102，其余靠专用 setter 兜底，
  * 但没有任何机制阻止新代码走 `update {}` 改到未覆盖的字段。
- * [ReadSettingsGatewayMapCoverageTest] 断言这张表与 [ReadSettings] 字段一一对应。
+ * [ReadSettingsMappingTest] 断言这张表与 [ReadSettings] 字段一一对应。
  *
  * 全量写不是问题：`AppConfigStore.atomicUpdate` 只把与旧值不同的键入队
  * （见 `atomicDiffLocked`），未被 transform 改动的字段不会产生写入。

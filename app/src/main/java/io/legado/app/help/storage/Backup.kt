@@ -11,8 +11,8 @@ import io.legado.app.domain.model.BackupCategoryStatus
 import io.legado.app.domain.model.BackupOperationResult
 import io.legado.app.domain.model.BackupRestoreProgress
 import io.legado.app.domain.model.BackupRestoreStage
-import io.legado.app.domain.model.WebDavFailureException
 import io.legado.app.domain.model.WebDavFailureKind
+import io.legado.app.help.classifyWebDavFailure
 import io.legado.app.BuildConfig
 import io.legado.app.R
 import io.legado.app.constant.AppLog
@@ -287,8 +287,7 @@ object Backup {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                webDavFailureKind = (e as? WebDavFailureException)?.kind
-                    ?: WebDavFailureKind.UNKNOWN
+                webDavFailureKind = classifyWebDavFailure(e).kind
                 webDavError = e.localizedMessage ?: e::class.simpleName
                 AppLog.put("备份前 WebDAV 检查失败\n$e", e)
                 if (mode == "webdav") {
@@ -714,8 +713,7 @@ object Backup {
                     throw e
                 } catch (e: Exception) {
                     AppLog.put("上传备份至webdav失败\n$e", e)
-                    webDavFailureKind = (e as? WebDavFailureException)?.kind
-                        ?: WebDavFailureKind.UNKNOWN
+                    webDavFailureKind = classifyWebDavFailure(e).kind
                     webDavError = e.localizedMessage ?: e::class.simpleName
                 }
             }

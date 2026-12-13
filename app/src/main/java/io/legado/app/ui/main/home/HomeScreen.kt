@@ -808,6 +808,7 @@ internal fun HomeDashboardContent(
                 latestBackup = state.latestBackup,
                 isLoading = state.isBackupLoading,
                 isLoadError = state.isBackupLoadError,
+                loadErrorRes = state.backupLoadErrorRes,
                 isActionRunning = state.isBackupActionRunning,
                 onBackup = { onIntent(HomeIntent.BackupClick) },
                 onRestore = { onIntent(HomeIntent.RestoreClick) },
@@ -1583,6 +1584,7 @@ private fun WebDavBackupCard(
     latestBackup: HomeBackupUi?,
     isLoading: Boolean,
     isLoadError: Boolean,
+    @androidx.annotation.StringRes loadErrorRes: Int?,
     isActionRunning: Boolean,
     onBackup: () -> Unit,
     onRestore: () -> Unit,
@@ -1591,7 +1593,7 @@ private fun WebDavBackupCard(
 ) {
     val lastBackupText = when {
         isLoading -> stringResource(R.string.home_loading_webdav_backup)
-        isLoadError -> stringResource(R.string.home_webdav_backup_load_error)
+        isLoadError -> stringResource(loadErrorRes ?: R.string.home_webdav_backup_load_error)
         latestBackup != null -> {
             val date = remember(latestBackup.lastModify) {
                 DateFormat.getDateTimeInstance(

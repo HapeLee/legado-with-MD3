@@ -1507,6 +1507,14 @@
     <string name="only_latest_backup_t">僅保留最新備份</string>
     <string name="only_latest_backup_s">本機備份僅保留最新備份檔案</string>
     <string name="webdav_application_authorization_error">webDav应用验证失败</string>
+    <string name="webdav_failure_invalid_url">WebDAV 位址為空或格式不正確</string>
+    <string name="webdav_failure_credentials_empty">WebDAV 帳號和密碼均為空</string>
+    <string name="webdav_failure_account_empty">WebDAV 帳號為空</string>
+    <string name="webdav_failure_password_empty">WebDAV 密碼為空</string>
+    <string name="webdav_failure_authentication">WebDAV 帳號或密碼驗證失敗</string>
+    <string name="webdav_failure_network">無法連線至 WebDAV 服務，請檢查網絡和位址</string>
+    <string name="webdav_failure_remote">WebDAV 服務拒絕了請求，或不支援所需操作</string>
+    <string name="webdav_failure_unknown">WebDAV 請求失敗，請檢查位址和帳號設定</string>
     <string name="load_word_count">加載字數</string>
     <string name="replace_exclude_scope">排除范围，选填书名或者书源 URL</string>
     <string name="format_js_rule">格式化规则(formatJs)</string>
@@ -1536,6 +1544,7 @@
     <string name="export_wait">等待导出</string>
     <string name="sync_book_progress_success">進度同步成功</string>
     <string name="sync_book_progress_empty">未取得雲端閱讀進度</string>
+    <string name="sync_book_progress_failed">取得雲端閱讀進度失敗：%1$s</string>
     <string name="default_home_page">默认主页</string>
     <string name="show_bookshelf_fast_scroller">显示快速滚动条</string>
     <string name="export_all_use_book_source">导出所有书的书源</string>

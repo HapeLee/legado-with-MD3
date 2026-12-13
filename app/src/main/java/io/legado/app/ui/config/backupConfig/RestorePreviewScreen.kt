@@ -364,39 +364,31 @@ private fun RestoreModeSheet(
     onDismissRequest: () -> Unit,
     onModeSelected: (RestoreMode) -> Unit,
 ) {
-    fun optionLabel(label: String, selected: Boolean): String =
-        if (selected) "✓ $label" else label
-
     OptionSheet(
         show = show,
         onDismissRequest = onDismissRequest,
         title = stringResource(R.string.restore_change_mode),
+        scrollable = true,
     ) {
         OptionCard(
             icon = Icons.AutoMirrored.Filled.CallMerge,
-            text = optionLabel(
-                stringResource(R.string.restore_strategy_merge),
-                selectedMode == RestoreMode.USE_BACKUP || selectedMode == RestoreMode.KEEP_APPLICATION,
-            ),
+            text = stringResource(R.string.restore_strategy_merge),
             description = stringResource(R.string.restore_merge_desc),
+            selected = selectedMode == RestoreMode.USE_BACKUP || selectedMode == RestoreMode.KEEP_APPLICATION,
             onClick = { onModeSelected(RestoreMode.USE_BACKUP) },
         )
         OptionCard(
             icon = Icons.Default.Tune,
-            text = optionLabel(
-                stringResource(R.string.restore_custom_content),
-                selectedMode == RestoreMode.BY_CATEGORY,
-            ),
+            text = stringResource(R.string.restore_custom_content),
             description = stringResource(R.string.restore_custom_desc),
+            selected = selectedMode == RestoreMode.BY_CATEGORY,
             onClick = { onModeSelected(RestoreMode.BY_CATEGORY) },
         )
         OptionCard(
             icon = Icons.Default.DeleteSweep,
-            text = optionLabel(
-                stringResource(R.string.restore_clear_restore),
-                selectedMode == RestoreMode.CLEAR_THEN_RESTORE,
-            ),
+            text = stringResource(R.string.restore_clear_restore),
             description = stringResource(R.string.restore_mode_clear_then_restore_desc),
+            selected = selectedMode == RestoreMode.CLEAR_THEN_RESTORE,
             onClick = { onModeSelected(RestoreMode.CLEAR_THEN_RESTORE) },
         )
     }

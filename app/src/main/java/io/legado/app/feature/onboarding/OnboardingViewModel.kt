@@ -10,8 +10,9 @@ import io.legado.app.domain.gateway.BackupSettingsGateway
 import io.legado.app.domain.gateway.OtherSettingsGateway
 import io.legado.app.domain.gateway.ThemeSettingsGateway
 import io.legado.app.domain.usecase.WebDavBackupUseCase
-import io.legado.app.exception.NoStackTraceException
+import io.legado.app.help.classifyWebDavFailure
 import io.legado.app.help.config.LocalConfig
+import io.legado.app.help.messageRes
 import io.legado.app.help.storage.Restore
 import io.legado.app.utils.toastOnUi
 import kotlinx.collections.immutable.toImmutableList
@@ -100,16 +101,22 @@ class OnboardingViewModel(
             }
             OnboardingIntent.SaveAndTestWebDav -> viewModelScope.launch {
                 saveWebDavConfig()
-                runCatching { webDavBackupUseCase.test() }
-                    .onFailure {
-                        AppLog.put("WebDav测试连接出错\n${it.localizedMessage}", it)
-                        appCtx.toastOnUi(
-                            appCtx.getString(
-                                R.string.onboarding_webdav_test_error,
-                                it.localizedMessage ?: ""
-                            )
-                        )
+                try {
+                    if (webDavBackupUseCase.test()) {
+                        appCtx.toastOnUi(R.string.test_sync_status_success)
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    val failure = classifyWebDavFailure(e)
+                    AppLog.put("WebDav测试连接出错\n${e.localizedMessage}", e)
+                    appCtx.toastOnUi(
+                        appCtx.getString(
+                            R.string.onboarding_webdav_test_error,
+                            appCtx.getString(failure.kind.messageRes()),
+                        )
+                    )
+                }
             }
             OnboardingIntent.FetchBackups -> fetchBackups()
             is OnboardingIntent.RestoreBackup -> restoreWebDav(intent.name)
@@ -193,7 +200,13 @@ class OnboardingViewModel(
                     appCtx.toastOnUi(R.string.onboarding_jianguoyun_limit)
                 }
                 if (names.isEmpty()) {
-                    throw NoStackTraceException("Web dav no back up file")
+                    _uiState.update {
+                        it.copy(
+                            busyText = null,
+                            restoreErrorMessage = appCtx.getString(R.string.webdav_no_backup_file),
+                        )
+                    }
+                    return@launch
                 }
                 ensureActive()
                 _uiState.update {
@@ -202,13 +215,14 @@ class OnboardingViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val failure = classifyWebDavFailure(e)
                 AppLog.put("恢复备份出错WebDavError\n${e.localizedMessage}", e)
                 _uiState.update {
                     it.copy(
                         busyText = null,
                         restoreErrorMessage = appCtx.getString(
                             R.string.onboarding_restore_error_dialog,
-                            e.localizedMessage ?: ""
+                            appCtx.getString(failure.kind.messageRes()),
                         ),
                     )
                 }
@@ -236,11 +250,12 @@ class OnboardingViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val failure = classifyWebDavFailure(e)
                 AppLog.put("WebDav恢复出错\n${e.localizedMessage}", e)
                 appCtx.toastOnUi(
                     appCtx.getString(
                         R.string.onboarding_webdav_restore_error,
-                        e.localizedMessage ?: ""
+                        appCtx.getString(failure.kind.messageRes()),
                     )
                 )
             } finally {

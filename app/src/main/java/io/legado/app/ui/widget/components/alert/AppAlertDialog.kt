@@ -79,7 +79,7 @@ fun AppAlertDialog(
     onDismiss: (() -> Unit)? = null,
     contentMaxHeight: Dp? = null,
     fixedContentHeight: Boolean = false,
-    actionTopPadding: Dp = 24.dp,
+    actionTopPadding: Dp? = null,
     /** 为 false 时禁止点遮罩或按返回键关闭（用于进行中的备份/恢复等不可中断进度弹窗）。 */
     dismissible: Boolean = true,
 ) {
@@ -93,6 +93,11 @@ fun AppAlertDialog(
                     io.oxygenx.ui.basic.AlertDialog(
                         onDismissRequest = safeOnDismissRequest,
                         modifier = modifier,
+                        properties = DialogProperties(
+                            dismissOnBackPress = dismissible,
+                            dismissOnClickOutside = dismissible,
+                            usePlatformDefaultWidth = false,
+                        ),
                         title = title?.let { value ->
                             {
                                 DisableEInkDialogWindowEffects()
@@ -104,18 +109,10 @@ fun AppAlertDialog(
                                 DisableEInkDialogWindowEffects()
                                 ProvideAppDensity {
                                     Column(
-                                        modifier = Modifier
-                                            .then(
-                                                when {
-                                                    contentMaxHeight == null -> Modifier
-                                                    fixedContentHeight -> Modifier.height(contentMaxHeight)
-                                                    else -> Modifier.heightIn(max = contentMaxHeight)
-                                                }
-                                            )
-                                            .then(
-                                                if (fixedContentHeight) Modifier
-                                                else Modifier.verticalScroll(rememberScrollState())
-                                            )
+                                        modifier = dialogContentModifier(
+                                            contentMaxHeight = contentMaxHeight,
+                                            fixedContentHeight = fixedContentHeight,
+                                        )
                                     ) {
                                         text?.let { value -> SelectionContainer { io.legado.app.ui.widget.components.text.AppText(value) } }
                                         content?.invoke()
@@ -163,15 +160,10 @@ fun AppAlertDialog(
                                     .fillMaxWidth()
                                     .padding(top = 12.dp)
                                     .then(
-                                        when {
-                                            contentMaxHeight == null -> Modifier
-                                            fixedContentHeight -> Modifier.height(contentMaxHeight)
-                                            else -> Modifier.heightIn(max = contentMaxHeight)
-                                        }
-                                    )
-                                    .then(
-                                        if (fixedContentHeight) Modifier
-                                        else Modifier.verticalScroll(rememberScrollState())
+                                        dialogContentModifier(
+                                            contentMaxHeight = contentMaxHeight,
+                                            fixedContentHeight = fixedContentHeight,
+                                        )
                                     )
                             ) {
                                 content()
@@ -182,7 +174,7 @@ fun AppAlertDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = actionTopPadding),
+                                    .padding(top = actionTopPadding ?: 24.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -247,7 +239,7 @@ fun AppAlertDialog(
                     modifier = modifier,
                     title = title,
                     summary = text,
-                    onDismissRequest = safeOnDismissRequest,
+                    onDismissRequest = if (dismissible) onDismissRequest else null,
                     content = dialogBody,
                 )
             }
@@ -262,42 +254,46 @@ fun AppAlertDialog(
                     title = title.orEmpty(),
                     modifier = modifier,
                     dismissOnOutsideTap = dismissible,
+                    dismissOnBack = dismissible,
                     // Native actions auto-dismiss. Forms keep ownership of their asynchronous
                     // confirmation and validation, so render the app buttons in the content slot.
                     actions = persistentListOf(),
                 ) {
                     DisableEInkDialogWindowEffects()
                     ProvideAppDensity {
+                        val useScopedContentHeight = content != null && (contentMaxHeight != null || fixedContentHeight)
                         Column(
                             modifier = mochiOverlayContentModifier(safeOnDismissRequest, title)
+                                .then(
+                                    if (useScopedContentHeight) Modifier
+                                    else Modifier.verticalScroll(rememberScrollState())
+                                )
                         ) {
                             if (text != null) SelectionContainer {
                                 Text(text, Modifier.padding(bottom = if (content != null) 16.dp else 0.dp))
                             }
                             if (content != null) {
-                                // 与 Miuix 分支保持一致：定高/限高只作用在内容区容器，
-                                // 避免 fillMaxHeight 内容把底部操作按钮挤出弹窗可视区域。
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .then(
-                                            when {
-                                                contentMaxHeight == null -> Modifier
-                                                fixedContentHeight -> Modifier.height(contentMaxHeight)
-                                                else -> Modifier.heightIn(max = contentMaxHeight)
-                                            }
-                                        )
-                                        .then(
-                                            if (fixedContentHeight) Modifier
-                                            else Modifier.verticalScroll(rememberScrollState())
-                                        )
-                                ) {
+                                if (useScopedContentHeight) {
+                                    // 定高/限高只作用在内容区容器，避免 fillMaxHeight 内容把底部操作按钮挤出弹窗可视区域。
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(
+                                                dialogContentModifier(
+                                                    contentMaxHeight = contentMaxHeight,
+                                                    fixedContentHeight = fixedContentHeight,
+                                                )
+                                            )
+                                    ) {
+                                        content()
+                                    }
+                                } else {
                                     content()
                                 }
                             }
                             if (onDismiss != null || onConfirm != null) {
                                 Row(
-                                    Modifier.fillMaxWidth().padding(top = actionTopPadding),
+                                    Modifier.fillMaxWidth().padding(top = actionTopPadding ?: 20.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     if (onDismiss != null) SecondaryButton(
@@ -345,18 +341,10 @@ fun AppAlertDialog(
                         DisableEInkDialogWindowEffects()
                         ProvideAppDensity {
                             Column(
-                                modifier = Modifier
-                                    .then(
-                                        when {
-                                            contentMaxHeight == null -> Modifier
-                                            fixedContentHeight -> Modifier.height(contentMaxHeight)
-                                            else -> Modifier.heightIn(max = contentMaxHeight)
-                                        }
-                                    )
-                                    .then(
-                                        if (fixedContentHeight) Modifier
-                                        else Modifier.verticalScroll(rememberScrollState())
-                                    )
+                                modifier = dialogContentModifier(
+                                    contentMaxHeight = contentMaxHeight,
+                                    fixedContentHeight = fixedContentHeight,
+                                )
                             ) {
                                 if (text != null) {
                                     SelectionContainer {
@@ -453,11 +441,11 @@ fun AppAlertDialog(
                                     },
                                 )
                                 .then(
-                                    when {
-                                        contentMaxHeight == null -> Modifier
-                                        fixedContentHeight -> Modifier.height(contentMaxHeight)
-                                        else -> Modifier.heightIn(max = contentMaxHeight)
-                                    }
+                                    dialogContentModifier(
+                                        contentMaxHeight = contentMaxHeight,
+                                        fixedContentHeight = fixedContentHeight,
+                                        enableScrollWhenUnfixed = false,
+                                    )
                                 )
                         ) {
                             content()
@@ -488,7 +476,8 @@ fun <T> AppAlertDialog(
     modifier: Modifier = Modifier,
     contentMaxHeight: Dp? = null,
     fixedContentHeight: Boolean = false,
-    actionTopPadding: Dp = 24.dp,
+    actionTopPadding: Dp? = null,
+    dismissible: Boolean = true,
     content: (@Composable (T) -> Unit)? = null,
 ) {
     var cachedData by remember { mutableStateOf(data) }
@@ -520,9 +509,30 @@ fun <T> AppAlertDialog(
             contentMaxHeight = contentMaxHeight,
             fixedContentHeight = fixedContentHeight,
             actionTopPadding = actionTopPadding,
+            dismissible = dismissible,
             content = content?.let { { it(currentData) } },
         )
     }
+}
+
+@Composable
+private fun dialogContentModifier(
+    contentMaxHeight: Dp?,
+    fixedContentHeight: Boolean,
+    enableScrollWhenUnfixed: Boolean = true,
+): Modifier {
+    val heightModifier = when {
+        contentMaxHeight == null -> Modifier
+        fixedContentHeight -> Modifier.height(contentMaxHeight)
+        else -> Modifier.heightIn(max = contentMaxHeight)
+    }
+    return heightModifier.then(
+        if (!enableScrollWhenUnfixed || fixedContentHeight) {
+            Modifier
+        } else {
+            Modifier.verticalScroll(rememberScrollState())
+        }
+    )
 }
 
 /**

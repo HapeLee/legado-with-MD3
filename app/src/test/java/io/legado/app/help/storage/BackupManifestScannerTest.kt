@@ -1,16 +1,23 @@
 package io.legado.app.help.storage
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertThrows
-import org.junit.Assert.assertTrue
+import android.app.Application
 import com.google.gson.JsonParser
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.local.preferences.LocalPreferencesKeys
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [35])
 class BackupManifestScannerTest {
 
     @get:Rule
@@ -209,7 +216,7 @@ class BackupManifestScannerTest {
     }
 
     @Test
-    fun `legacy config xml supports string sets skips unknown tags and rejects doctype`() {
+    fun `legacy config xml supports string sets skips unknown tags and rejects doctype and entity`() {
         val xmlFile = File(folder.root, "config.xml")
         xmlFile.writeText(
             """
@@ -218,9 +225,12 @@ class BackupManifestScannerTest {
                 <string name="webDavDir">legado</string>
                 <set name="readAloudContentSplitSymbols">
                     <string>。</string>
+                    <unknownChild><string>ignoredInSet</string></unknownChild>
                     <string>！</string>
                 </set>
-                <futureTag name="unknown"><child>ignored</child></futureTag>
+                <futureTag name="unknown"><child><string name="nestedNamed">ignored</string></child></futureTag>
+                <unknownWithoutName><string name="leaked">secret</string></unknownWithoutName>
+                <string>orphanWithoutName</string>
             </map>
             """.trimIndent(),
         )
@@ -228,11 +238,20 @@ class BackupManifestScannerTest {
         val values = readBackupConfigXml(xmlFile)
         assertEquals("legado", values["webDavDir"])
         assertEquals(setOf("。", "！"), values["readAloudContentSplitSymbols"])
+        assertFalse(values.containsKey("unknown"))
+        assertFalse(values.containsKey("nestedNamed"))
+        assertFalse(values.containsKey("leaked"))
 
-        val xxeFile = File(folder.root, "xxe.xml")
-        xxeFile.writeText("""<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><map/>""")
+        val doctypeFile = File(folder.root, "xxe.xml")
+        doctypeFile.writeText("""<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><map/>""")
         assertThrows(IllegalArgumentException::class.java) {
-            readBackupConfigXml(xxeFile)
+            readBackupConfigXml(doctypeFile)
+        }
+
+        val entityOnlyFile = File(folder.root, "entity.xml")
+        entityOnlyFile.writeText("""<?xml version="1.0"?><!ENTITY xxe SYSTEM "file:///etc/passwd"><map/>""")
+        assertThrows(IllegalArgumentException::class.java) {
+            readBackupConfigXml(entityOnlyFile)
         }
     }
 }

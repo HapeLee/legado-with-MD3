@@ -1,5 +1,6 @@
 package io.legado.app.ui.main.home
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
 import io.legado.app.data.entities.Book
 import io.legado.app.domain.model.DEFAULT_DAILY_READING_GOAL_MINUTES
@@ -27,6 +28,7 @@ data class HomeUiState(
     val latestBackup: HomeBackupUi? = null,
     val isBackupLoading: Boolean = true,
     val isBackupLoadError: Boolean = false,
+    @StringRes val backupLoadErrorRes: Int? = null,
     val isBackupActionRunning: Boolean = false,
     val activeDialog: HomeDialog? = null,
     val activeSheet: HomeSheet? = null,
