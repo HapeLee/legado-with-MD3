@@ -82,6 +82,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -227,6 +228,7 @@ fun MainScreen(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
     val context = LocalContext.current
+    val resources by rememberUpdatedState(LocalResources.current)
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
 
@@ -237,7 +239,7 @@ fun MainScreen(
                     if (effect.error == null) {
                         context.toastOnUi(R.string.restore_success)
                     } else {
-                        context.toastOnUi(context.getString(R.string.webdav_restore_fail, effect.error))
+                        context.toastOnUi(resources.getString(R.string.webdav_restore_fail, effect.error))
                     }
                 }
                 is MainEffect.OpenUrl -> {
