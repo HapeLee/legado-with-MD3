@@ -829,16 +829,23 @@ class BackupConfigViewModel(
 
     /**
      * 批量恢复方式只改变类别策略，不改变勾选状态，也不执行恢复。
-     * 有选择时只更新选中类别；无选择时更新所有显示类别，包括可恢复数量为 0 的类别，
-     * 保证顶部批量按钮与每个类别的方式按钮始终一致。
+     * 未选择或处于全选可恢复类别状态时更新所有显示类别（包含 0 项类别）；
+     * 手动勾选部分子集时仅更新所选类别，保证顶部批量按钮与类别按钮始终一致。
      */
     private fun setAllRestoreCategoryModes(mode: RestoreMode) {
         if (mode == RestoreMode.CLEAR_THEN_RESTORE) return
         _uiState.update { state ->
             val preview = state.restorePreview ?: return@update state
-            val targetCategories = preview.selectedCategories.ifEmpty {
-                preview.preview.categories.keys
-            }
+            val emptySet = preview.preview.emptyCategories +
+                preview.preview.categories.filterValues { it <= 0 }.keys
+            val targetCategories = RestoreModeResolver.resolveBatchRestoreModeTargets(
+                availableCategories = preview.preview.categories.keys,
+                selectedCategories = preview.selectedCategories,
+                emptyCategories = emptySet,
+                missingCategories = preview.preview.missingCategories,
+                ignoredCategories = preview.preview.ignoredCategories,
+                associatedResourceCategoryIds = associatedResourceCategoryIds,
+            )
             val modes = preview.categoryModes.toMutableMap()
             targetCategories.forEach { category -> modes[category] = mode }
             val visibleSelected = preview.selectedCategories
@@ -870,9 +877,16 @@ class BackupConfigViewModel(
                 availableCategories = preview.preview.categories.keys,
                 categoryModes = preview.categoryModes + (categoryId to mode),
             )
-            val visibleCategories = preview.selectedCategories
-                .ifEmpty { preview.preview.categories.keys }
-                .filterNot { it in associatedResourceCategoryIds }
+            val emptySet = preview.preview.emptyCategories +
+                preview.preview.categories.filterValues { it <= 0 }.keys
+            val visibleCategories = RestoreModeResolver.resolveBatchRestoreModeTargets(
+                availableCategories = preview.preview.categories.keys,
+                selectedCategories = preview.selectedCategories,
+                emptyCategories = emptySet,
+                missingCategories = preview.preview.missingCategories,
+                ignoredCategories = preview.preview.ignoredCategories,
+                associatedResourceCategoryIds = associatedResourceCategoryIds,
+            )
             val resolvedBatchMode = visibleCategories
                 .map { updatedModes[it] ?: RestoreMode.KEEP_APPLICATION }
                 .distinct()

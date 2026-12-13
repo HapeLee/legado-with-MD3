@@ -160,4 +160,54 @@ class RestoreModeResolverTest {
             ),
         )
     }
+
+    @Test
+    fun `batch restore mode targets include zero-count categories when all non-empty or none selected`() {
+        val available = setOf(
+            "bookshelf",
+            "bookmark",
+            "bookGroup",
+            "bookSource",
+            "rssSource",
+            "configResources",
+        )
+        val empty = setOf("bookmark")
+        val missing = setOf("bookSource")
+        val ignored = setOf("rssSource")
+        val associated = setOf("configResources", "backgroundResources")
+
+        assertEquals(
+            setOf("bookshelf", "bookmark", "bookGroup"),
+            RestoreModeResolver.resolveBatchRestoreModeTargets(
+                availableCategories = available,
+                selectedCategories = setOf("bookshelf", "bookGroup", "configResources"),
+                emptyCategories = empty,
+                missingCategories = missing,
+                ignoredCategories = ignored,
+                associatedResourceCategoryIds = associated,
+            ),
+        )
+        assertEquals(
+            setOf("bookshelf"),
+            RestoreModeResolver.resolveBatchRestoreModeTargets(
+                availableCategories = available,
+                selectedCategories = setOf("bookshelf", "configResources"),
+                emptyCategories = empty,
+                missingCategories = missing,
+                ignoredCategories = ignored,
+                associatedResourceCategoryIds = associated,
+            ),
+        )
+        assertEquals(
+            setOf("bookshelf", "bookmark", "bookGroup"),
+            RestoreModeResolver.resolveBatchRestoreModeTargets(
+                availableCategories = available,
+                selectedCategories = emptySet(),
+                emptyCategories = empty,
+                missingCategories = missing,
+                ignoredCategories = ignored,
+                associatedResourceCategoryIds = associated,
+            ),
+        )
+    }
 }

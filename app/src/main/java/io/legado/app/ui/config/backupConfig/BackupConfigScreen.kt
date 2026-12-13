@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -717,57 +716,48 @@ private fun BackupConfigDialogs(
         text = null,
         content = {
             val clearListState = rememberLazyListState()
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight()
+            FastScrollLazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                state = clearListState,
+                contentPadding = PaddingValues(vertical = 2.dp),
             ) {
-                AppText(
-                    text = stringResource(R.string.restore_clear_confirm_message),
-                    color = LegadoTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
-                AppText(
-                    text = stringResource(R.string.restore_clear_confirm_count, clearCategories.size),
-                    color = stableRestoreErrorColor(),
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
-                // 列表按内容高度收缩，展开/收起按钮紧跟收起提示或类别列表。
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                ) {
-                    FastScrollLazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f, fill = false),
-                        state = clearListState,
-                        contentPadding = PaddingValues(vertical = 2.dp),
-                    ) {
-                        if (clearCategoriesExpanded) {
-                            items(clearCategories, key = { it }) { category ->
-                                AppText(
-                                    text = "• ${restoreCategoryTitle(category)}",
-                                    color = LegadoTheme.colorScheme.onSurfaceVariant,
-                                    fontSize = 14.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(vertical = 2.dp),
-                                )
-                            }
-                        } else {
-                            item(key = "collapsed-clear-scope") {
-                                AppText(
-                                    text = stringResource(R.string.restore_clear_confirm_collapsed_hint),
-                                    color = LegadoTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 4.dp),
-                                )
-                            }
-                        }
+                item(key = "clear-message") {
+                    AppText(
+                        text = stringResource(R.string.restore_clear_confirm_message),
+                        color = LegadoTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
+                item(key = "clear-count") {
+                    AppText(
+                        text = stringResource(R.string.restore_clear_confirm_count, clearCategories.size),
+                        color = stableRestoreErrorColor(),
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
+                if (clearCategoriesExpanded) {
+                    items(clearCategories, key = { "clear-cat:$it" }) { category ->
+                        AppText(
+                            text = "• ${restoreCategoryTitle(category)}",
+                            color = LegadoTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 14.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(vertical = 2.dp),
+                        )
                     }
+                } else {
+                    item(key = "collapsed-clear-scope") {
+                        AppText(
+                            text = stringResource(R.string.restore_clear_confirm_collapsed_hint),
+                            color = LegadoTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                        )
+                    }
+                }
+                item(key = "clear-toggle-button") {
                     MediumTonalButton(
                         text = stringResource(
                             if (clearCategoriesExpanded) {
@@ -781,7 +771,7 @@ private fun BackupConfigDialogs(
                         onClick = { clearCategoriesExpanded = !clearCategoriesExpanded },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 4.dp),
+                            .padding(top = 6.dp),
                     )
                 }
             }

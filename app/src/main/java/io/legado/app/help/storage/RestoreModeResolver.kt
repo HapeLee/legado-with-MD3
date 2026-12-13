@@ -72,6 +72,39 @@ internal object RestoreModeResolver {
         }
         return resolved
     }
+
+    /**
+     * 计算「批量恢复方式」应作用的类别集合：
+     * - 未勾选或已全选全部非空可用类别时，覆盖所有可见可用类别（含 0 项类别），避免全选状态下 0 项类别无法切换策略；
+     * - 仅勾选部分子集时，只更新当前勾选类别，且排除隐藏关联资源/缺失/忽略类别。
+     */
+    fun resolveBatchRestoreModeTargets(
+        availableCategories: Set<String>,
+        selectedCategories: Set<String>,
+        emptyCategories: Set<String>,
+        missingCategories: Set<String>,
+        ignoredCategories: Set<String>,
+        associatedResourceCategoryIds: Set<String>,
+    ): Set<String> {
+        val visibleAvailable = availableCategories.filterNotTo(linkedSetOf()) {
+            it in associatedResourceCategoryIds ||
+                it in missingCategories ||
+                it in ignoredCategories
+        }
+        val visibleSelected = selectedCategories.filterTo(linkedSetOf()) {
+            it in visibleAvailable
+        }
+        val selectableNonEmpty = visibleAvailable.filterNotTo(linkedSetOf()) {
+            it in emptyCategories
+        }
+        return if (visibleSelected.isEmpty() ||
+            (selectableNonEmpty.isNotEmpty() && visibleSelected.containsAll(selectableNonEmpty))
+        ) {
+            visibleAvailable
+        } else {
+            visibleSelected
+        }
+    }
 }
 
 internal fun resolveRestoreCategoryStatus(

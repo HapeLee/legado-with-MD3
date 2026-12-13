@@ -542,6 +542,11 @@ internal fun adaptiveBackupDialogHeight(
     chromeReserve: Dp = 0.dp,
     minHeight: Dp = 160.dp,
 ): Dp {
-    return (LocalConfiguration.current.screenHeightDp.dp * fraction - chromeReserve)
+    val screenHeight = LocalConfiguration.current.screenHeightDp.dp
+    // Miuix 在横屏/宽屏（width >= 600dp）将弹窗总高度上限压至 2/3 屏高；
+    // 预留标题、内外边距与底部双按钮高度，避免 minHeight 在横屏时反向撑爆弹窗裁切按钮。
+    val maxSafeHeight = (screenHeight * 0.62f - 172.dp).coerceAtLeast(72.dp)
+    return (screenHeight * fraction - chromeReserve)
         .coerceAtLeast(minHeight)
+        .coerceAtMost(maxSafeHeight)
 }
