@@ -94,7 +94,9 @@ import io.legado.app.utils.writeToOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.Dispatchers.Main
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.collections.immutable.toImmutableSet
@@ -172,27 +174,51 @@ object Restore : KoinComponent {
 
     /**
      * 仅解压并扫描备份，不执行任何恢复写入。
-     * 预览与实际恢复共用 [BackupManifestScanner]，避免页面自行按文件名统计。
+     * 预览与实际恢复共用 [BackupManifestScanner]，使用独立临时目录避免持有全局锁并支持取消。
      */
     suspend fun preview(context: Context, uri: Uri): RestorePreview {
-        return BackupRestoreLock.withLock {
-            FileUtils.delete(Backup.backupPath)
-            try {
-                if (uri.isContentScheme()) {
-                    val input = DocumentFile.fromSingleUri(context, uri)?.openInputStream()
-                        ?: throw FileNotFoundException("无法打开备份文件")
-                    input.use { BackupZipExtractor.extract(it, File(Backup.backupPath)) }
-                } else {
-                    val filePath = uri.path?.takeIf { it.isNotBlank() }
-                        ?: throw FileNotFoundException("无法打开备份文件")
-                    File(filePath).inputStream().use {
-                        BackupZipExtractor.extract(it, File(Backup.backupPath))
+        val operationId = UUID.randomUUID().toString()
+        val previewDir = File(appCtx.cacheDir, "backup-preview-$operationId")
+        try {
+            val scopeContext = currentCoroutineContext()
+            BackupRestoreProgressBus.emit(
+                BackupRestoreProgress(
+                    operationId = operationId,
+                    stage = BackupRestoreStage.PREPARE,
+                    current = 1,
+                    total = 3,
+                )
+            )
+            scopeContext.ensureActive()
+            if (uri.isContentScheme()) {
+                val input = DocumentFile.fromSingleUri(context, uri)?.openInputStream()
+                    ?: throw FileNotFoundException("无法打开备份文件")
+                input.use {
+                    BackupZipExtractor.extract(it, previewDir) {
+                        scopeContext.ensureActive()
                     }
                 }
-                previewUnzipped(Backup.backupPath)
-            } finally {
-                FileUtils.delete(Backup.backupPath)
+            } else {
+                val filePath = uri.path?.takeIf { it.isNotBlank() }
+                    ?: throw FileNotFoundException("无法打开备份文件")
+                File(filePath).inputStream().use {
+                    BackupZipExtractor.extract(it, previewDir) {
+                        scopeContext.ensureActive()
+                    }
+                }
             }
+            scopeContext.ensureActive()
+            BackupRestoreProgressBus.emit(
+                BackupRestoreProgress(
+                    operationId = operationId,
+                    stage = BackupRestoreStage.READ_BACKUP,
+                    current = 2,
+                    total = 3,
+                )
+            )
+            return previewUnzipped(previewDir.absolutePath)
+        } finally {
+            FileUtils.delete(previewDir)
         }
     }
 
@@ -210,6 +236,7 @@ object Restore : KoinComponent {
         return BackupRestoreLock.withLock {
             val operationId = UUID.randomUUID().toString()
             var completeEmitted = false
+            var cancelled = false
             LogUtils.d(TAG, "开始恢复备份 uri:$uri")
             BackupRestoreProgressBus.emit(
                 BackupRestoreProgress(
@@ -218,17 +245,24 @@ object Restore : KoinComponent {
                 )
             )
             try {
+                val scopeContext = currentCoroutineContext()
                 val unzipResult = restoreRunCatching {
                     FileUtils.delete(Backup.backupPath)
                     if (uri.isContentScheme()) {
                         val input = DocumentFile.fromSingleUri(context, uri)?.openInputStream()
                             ?: throw FileNotFoundException("无法打开备份文件")
-                        input.use { BackupZipExtractor.extract(it, File(Backup.backupPath)) }
+                        input.use {
+                            BackupZipExtractor.extract(it, File(Backup.backupPath)) {
+                                scopeContext.ensureActive()
+                            }
+                        }
                     } else {
                         val filePath = uri.path?.takeIf { it.isNotBlank() }
                             ?: throw FileNotFoundException("无法打开备份文件")
                         File(filePath).inputStream().use {
-                            BackupZipExtractor.extract(it, File(Backup.backupPath))
+                            BackupZipExtractor.extract(it, File(Backup.backupPath)) {
+                                scopeContext.ensureActive()
+                            }
                         }
                     }
                 }.onFailure {
@@ -253,8 +287,11 @@ object Restore : KoinComponent {
                     LocalConfig.lastBackup = System.currentTimeMillis()
                 }
                 result
+            } catch (e: CancellationException) {
+                cancelled = true
+                throw e
             } finally {
-                if (!completeEmitted) {
+                if (!completeEmitted && !cancelled) {
                     BackupRestoreProgressBus.emit(
                         BackupRestoreProgress(
                             operationId = operationId,
@@ -1825,37 +1862,8 @@ object Restore : KoinComponent {
         }
     }
 
-    private val applicationCategoryIds: List<String> by lazy {
-        listOf(
-            "bookshelf",
-            "bookmark",
-            "bookGroup",
-            "bookSeries",
-            "bookSource",
-            "rssSource",
-            "rssStar",
-            "replaceRule",
-            "readRecord",
-            "searchHistory",
-            "sourceSub",
-            "txtTocRule",
-            "httpTTS",
-            "dictRule",
-            "keyboardAssists",
-            "homepageModules",
-            "homepageCustomSets",
-            "highlightRule",
-            "highlightTagRule",
-            "tagGroupRule",
-            "server",
-            "directLinkUploadRule",
-        ) + BackupConfig.configCategoryIds + listOf(
-            "readSettings",
-            "backgroundResources",
-            "configResources",
-            "bubblePackages",
-        )
-    }
+    private val applicationCategoryIds: List<String>
+        get() = BackupRestoreCategoryCatalog.allCategoryIds
 
     private fun countApplicationCategories(selectedCategories: Set<String>): Map<String, Int> = buildMap {
         applicationCategoryIds.forEach { category ->
@@ -2121,7 +2129,10 @@ object Restore : KoinComponent {
         val rootDir = BubblePackageManager.rootDir.apply { mkdirs() }
         val stagingRoot = File(rootDir, ".restore-${UUID.randomUUID()}").apply { mkdirs() }
         try {
-            BackupZipExtractor.extract(zipFile.inputStream(), stagingRoot)
+            val scopeContext = currentCoroutineContext()
+            BackupZipExtractor.extract(zipFile.inputStream(), stagingRoot) {
+                scopeContext.ensureActive()
+            }
             val container = File(stagingRoot, "bubblePackages").takeIf { it.isDirectory }
                 ?: stagingRoot
             container.listFiles()

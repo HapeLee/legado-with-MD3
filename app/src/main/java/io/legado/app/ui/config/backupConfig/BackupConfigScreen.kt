@@ -795,8 +795,12 @@ private fun BackupConfigDialogs(
     val loading = dialog as? BackupConfigDialog.Loading
     AppAlertDialog(
         show = loading != null,
-        dismissible = false,
-        onDismissRequest = {},
+        dismissible = loading?.cancellable == true,
+        onDismissRequest = {
+            if (loading?.cancellable == true) {
+                onIntent(BackupConfigIntent.CancelActiveOperation)
+            }
+        },
         title = loading?.progress?.stage?.localizedTitle()
             ?: loading?.let { stringResource(it.titleRes) }.orEmpty(),
         text = loading?.progress?.let { progress ->
@@ -841,6 +845,10 @@ private fun BackupConfigDialogs(
                 modifier = Modifier.fillMaxWidth(),
             )
         },
+        dismissText = if (loading?.cancellable == true) stringResource(R.string.cancel) else "",
+        onDismiss = if (loading?.cancellable == true) {
+            { onIntent(BackupConfigIntent.CancelActiveOperation) }
+        } else null,
     )
 }
 

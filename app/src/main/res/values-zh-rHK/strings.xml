@@ -85,6 +85,7 @@
 
     <!-- 恢复预览 -->
     <string name="restore_preview_title">復原預覽</string>
+    <string name="restore_preview_loading">正在讀取還原預覽</string>
     <string name="restore_category_counts">本機：%1$d 項　備份：%2$d 項</string>
     <string name="restore_category_keep_application">應用優先</string>
 
@@ -132,7 +133,7 @@
     <string name="backup_result_summary">已寫入 %1$d 個類別</string>
     <string name="backup_result_targets_title">備份目標</string>
     <string name="backup_result_warning">備份完成，但有警告</string>
-    <string name="backup_result_webdav_failed">本地備份已完成，但 WebDAV 上傳失敗（%1$d 個類別）</string>
+    <string name="backup_result_webdav_failed">本機備份已完成，但 WebDAV 上傳失敗（%1$d 個類別）</string>
     <string name="backup_local_result_failed">本機備份：失敗</string>
     <string name="backup_local_result_success">本機備份：成功</string>
     <string name="backup_webdav_result_failed">WebDAV 上傳：失敗</string>
@@ -145,8 +146,9 @@
     <string name="backup_theme_settings">主題與外觀設定</string>
     <string name="backup_cover_settings">封面生成與顯示設定</string>
     <string name="backup_main_navigation_settings">主畫面導覽與底欄設定</string>
+    <string name="backup_bookmark">書籤與劃線</string>
     <string name="backup_homepage_modules">首頁書源模組</string>
-    <string name="backup_homepage_custom_sets">首頁自定義合集</string>
+    <string name="backup_homepage_custom_sets">首頁自訂合集</string>
     <string name="backup_homepage_settings">首頁儀表板與顯示設定</string>
     <string name="backup_bookshelf_settings">書架版面與顯示設定</string>
     <string name="backup_manga_settings">漫畫閱讀與顯示設定</string>
@@ -253,7 +255,7 @@
     <string name="custom_export_section">自定義Epub導出章節</string>
     <string name="bookshelf">書架</string>
     <string name="home">主頁</string>
-    <string name="homepage_modules">首頁模組</string>
+    <string name="homepage_modules">首頁模塊 (JSON)</string>
     <string name="favorites">收藏夾</string>
     <string name="favorite">收藏</string>
     <string name="in_favorites">已收藏</string>
@@ -501,7 +503,7 @@
     <string name="loading">加載中…</string>
     <string name="group_zg">追更區</string>
     <string name="group_yf">養肥區</string>
-    <string name="bookmark">書籤與劃線</string>
+    <string name="bookmark">書籤</string>
     <string name="bookmark_add">添加書籤</string>
     <string name="bookmark_added">已添加書籤</string>
     <string name="swipe_to_add_bookmark">下滑新增書籤</string>

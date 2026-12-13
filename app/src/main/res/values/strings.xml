@@ -86,6 +86,7 @@
 
     <!-- 恢复预览 -->
     <string name="restore_preview_title">Restore preview</string>
+    <string name="restore_preview_loading">Loading restore preview</string>
     <string name="restore_category_counts">Device: %1$d  Backup: %2$d</string>
     <string name="restore_category_keep_application">Application first</string>
 
@@ -146,6 +147,7 @@
     <string name="backup_theme_settings">Theme and appearance settings</string>
     <string name="backup_cover_settings">Cover generation and display settings</string>
     <string name="backup_main_navigation_settings">Main navigation and bottom bar settings</string>
+    <string name="backup_bookmark">Bookmarks and annotations</string>
     <string name="backup_homepage_modules">Homepage source modules</string>
     <string name="backup_homepage_custom_sets">Homepage custom collections</string>
     <string name="backup_homepage_settings">Home dashboard and display settings</string>
@@ -293,7 +295,7 @@
     <string name="replace_purify_search">Search Replacement</string>
     <string name="bookshelf">Bookshelf</string>
     <string name="home">Home</string>
-    <string name="homepage_modules">Homepage modules</string>
+    <string name="homepage_modules">Homepage Modules (JSON)</string>
     <string name="favorites">Favorites</string>
     <string name="favorite">Favorite</string>
     <string name="in_favorites">in Favorites</string>
@@ -592,7 +594,7 @@
     <string name="loading">Loading…</string>
     <string name="group_zg">Awaiting</string>
     <string name="group_yf">Awaiting more</string>
-    <string name="bookmark">Bookmarks and annotations</string>
+    <string name="bookmark">Bookmarks</string>
     <string name="bookmark_add">Add to Bookmarks</string>
     <string name="bookmark_added">Bookmark added</string>
     <string name="swipe_to_add_bookmark">Swipe down to add bookmark</string>

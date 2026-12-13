@@ -1,6 +1,7 @@
 package io.legado.app.data.repository
 
 import io.legado.app.domain.gateway.WebDavBackupGateway
+import io.legado.app.domain.model.BackupOperationResult
 import io.legado.app.domain.model.RestoreMode
 import io.legado.app.domain.model.RestoreOperationResult
 import io.legado.app.domain.model.RestorePreview
@@ -28,10 +29,8 @@ class WebDavBackupRepository : WebDavBackupGateway {
         }
     }
 
-    override suspend fun backup() {
-        withContext(IO) {
-            Backup.backupLocked(appCtx, path = null, mode = "webdav")
-        }
+    override suspend fun backup(): BackupOperationResult = withContext(IO) {
+        Backup.backupLocked(appCtx, path = null, mode = "webdav")
     }
 
     override suspend fun getBackupNames(): List<String> {

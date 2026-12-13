@@ -225,28 +225,8 @@ object Backup {
         val operationId = UUID.randomUUID().toString()
         var completedProgressStages = 0
         var totalProgressStages = if (mode == "both") 7 else 6
-        val exportCategoryTotal = 1 + listOf(
-            "bookmark",
-            "bookGroup",
-            "bookSeries",
-            "bookSource",
-            "rssSource",
-            "rssStar",
-            "replaceRule",
-            "readRecord",
-            "searchHistory",
-            "sourceSub",
-            "txtTocRule",
-            "httpTTS",
-            "keyboardAssists",
-            "dictRule",
-            "homepageModules",
-            "homepageCustomSets",
-            "highlightRule",
-            "highlightTagRule",
-            "tagGroupRule",
-            "server",
-        ).count { BackupConfig.dbIsNotIgnored(it, true) }
+        val exportCategoryTotal = 1 + BackupRestoreCategoryCatalog.dbIgnorableCategoryIds
+            .count { BackupConfig.dbIsNotIgnored(it, true) }
         var exportCategoryCurrent = 0
         fun emitBackupProgress(stage: BackupRestoreStage, failures: Int = 0) {
             completedProgressStages++
@@ -992,7 +972,7 @@ object Backup {
             if (category in BackupConfig.configCategoryIds) return@mapNotNull null
             val payloads = files.map { File(root, it) }.filter(File::isFile)
             if (payloads.isEmpty()) return@mapNotNull null
-            val isConfig = category in setOf("directLinkUploadRule", "readSettings")
+            val isConfig = category in BackupRestoreCategoryCatalog.configGroupCategoryIds
             val count = when {
                 category == "server" -> serverItemCount
                 category == "readSettings" -> payloads.firstOrNull {
@@ -1041,9 +1021,9 @@ object Backup {
                     )
                 }
             }
-            addDirectoryCategory("bubblePackages", bubblePackagesDirName)
-            addDirectoryCategory("backgroundResources", backgroundDirName)
-            addDirectoryCategory("configResources", configResourceDirName)
+            BackupRestoreCategoryCatalog.resourceDirByCategoryId.forEach { (id, dirName) ->
+                addDirectoryCategory(id, dirName)
+            }
         }
         val manifest = BackupManifestDocument(
             appVersion = BuildConfig.VERSION_NAME,

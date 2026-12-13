@@ -17,12 +17,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.legado.app.R
 import io.legado.app.domain.model.BackupCategoryStatus
 
 import io.legado.app.domain.model.BackupOperationResult
+import io.legado.app.help.messageRes
 import io.legado.app.ui.main.SubPageBackSuppression
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.LocalBottomOverlayPadding
@@ -105,6 +108,20 @@ internal fun BackupManifestScreen(
                         },
                         fontSize = 18.sp,
                     )
+                    if (result.webDavFailureKind != null && !result.webDavUploadSucceeded) {
+                        AppText(
+                            text = stringResource(result.webDavFailureKind.messageRes()),
+                            color = stableRestoreErrorColor(),
+                            fontSize = 14.sp,
+                        )
+                    }
+                    if (result.success && !result.message.isNullOrBlank()) {
+                        AppText(
+                            text = result.message,
+                            color = LegadoTheme.colorScheme.tertiary,
+                            fontSize = 14.sp,
+                        )
+                    }
                 }
             }
             item {
@@ -147,7 +164,9 @@ internal fun BackupManifestScreen(
                 AppText(
                     text = stringResource(R.string.backup_manifest_non_empty_categories_title),
                     color = LegadoTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .semantics { heading() },
                 )
             }
             visibleCategoryGroups.forEach { (titleRes, categories) ->

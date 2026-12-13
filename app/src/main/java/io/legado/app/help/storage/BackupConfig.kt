@@ -3,9 +3,12 @@ package io.legado.app.help.storage
 import io.legado.app.R
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.local.preferences.LocalPreferencesKeys
+import io.legado.app.domain.model.BackupIgnoreConfigSnapshot
+import io.legado.app.domain.model.BackupIgnoreEntry
 import io.legado.app.utils.FileUtils
 import io.legado.app.utils.GSON
 import io.legado.app.utils.fromJsonObject
+import kotlinx.collections.immutable.toImmutableList
 import splitties.init.appCtx
 
 internal val alwaysIgnoredPreferenceKeys = setOf(
@@ -106,7 +109,7 @@ object BackupConfig {
     )
 
     val dbIgnoreTitle by lazy { arrayOf(
-        appCtx.getString(R.string.bookmark),
+        appCtx.getString(R.string.backup_bookmark),
         appCtx.getString(R.string.book_group),
         appCtx.getString(R.string.book_source),
         appCtx.getString(R.string.rss_source),
@@ -736,6 +739,61 @@ object BackupConfig {
         get() = backupIgnoreConfig[mainNavigationKey] == true
     val backupIgnoreHomepageSettings: Boolean
         get() = backupIgnoreConfig[homepageSettingsKey] == true
+
+    private val ignoreLock = Any()
+
+    fun snapshotIgnoreConfig(): BackupIgnoreConfigSnapshot = synchronized(ignoreLock) {
+        BackupIgnoreConfigSnapshot(
+            restoreConfigItems = ignoreKeys.mapIndexed { index, key ->
+                BackupIgnoreEntry(
+                    key = key,
+                    title = ignoreTitle[index],
+                    checked = ignoreConfig[key] ?: false,
+                )
+            }.toImmutableList(),
+            backupConfigItems = backupIgnoreKeys.mapIndexed { index, key ->
+                BackupIgnoreEntry(
+                    key = key,
+                    title = backupIgnoreTitle[index],
+                    checked = backupIgnoreConfig[key] ?: false,
+                )
+            }.toImmutableList(),
+            restoreDbItems = dbIgnoreKeys.mapIndexed { index, key ->
+                BackupIgnoreEntry(
+                    key = key,
+                    title = dbIgnoreTitle[index],
+                    checked = dbIgnoreConfig[key] ?: false,
+                )
+            }.toImmutableList(),
+            backupDbItems = backupDbIgnoreKeys.mapIndexed { index, key ->
+                BackupIgnoreEntry(
+                    key = key,
+                    title = backupDbIgnoreTitle[index],
+                    checked = backupDbIgnoreConfig[key] ?: false,
+                )
+            }.toImmutableList(),
+        )
+    }
+
+    fun updateRestoreIgnoreConfig(
+        configIgnored: Map<String, Boolean>,
+        dbIgnored: Map<String, Boolean>,
+    ) = synchronized(ignoreLock) {
+        configIgnored.forEach { (key, checked) -> ignoreConfig[key] = checked }
+        dbIgnored.forEach { (key, checked) -> dbIgnoreConfig[key] = checked }
+        saveIgnoreConfig()
+        saveDbIgnoreConfig()
+    }
+
+    fun updateBackupIgnoreConfig(
+        configIgnored: Map<String, Boolean>,
+        dbIgnored: Map<String, Boolean>,
+    ) = synchronized(ignoreLock) {
+        configIgnored.forEach { (key, checked) -> backupIgnoreConfig[key] = checked }
+        dbIgnored.forEach { (key, checked) -> backupDbIgnoreConfig[key] = checked }
+        saveBackupIgnoreConfig()
+        saveBackupDbIgnoreConfig()
+    }
 
     fun saveIgnoreConfig() {
         val json = GSON.toJson(ignoreConfig)

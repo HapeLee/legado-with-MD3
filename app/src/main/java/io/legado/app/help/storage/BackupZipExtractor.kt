@@ -1,5 +1,6 @@
 package io.legado.app.help.storage
 
+import kotlinx.coroutines.CancellationException
 import java.io.File
 import java.io.InputStream
 import java.util.Locale
@@ -24,6 +25,7 @@ internal object BackupZipExtractor {
         targetDir: File,
         limits: Limits = Limits(),
         filter: ((String) -> Boolean)? = null,
+        checkCancelled: () -> Unit = {},
     ): List<File> {
         targetDir.mkdirs()
         val targetRoot = targetDir.canonicalFile
@@ -34,6 +36,7 @@ internal object BackupZipExtractor {
 
         ZipInputStream(input.buffered()).use { zip ->
             while (true) {
+                checkCancelled()
                 val entry = zip.nextEntry ?: break
                 entryCount++
                 if (entryCount > limits.maxEntryCount) {
@@ -63,6 +66,7 @@ internal object BackupZipExtractor {
                 val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                 target.outputStream().use { output ->
                     while (true) {
+                        checkCancelled()
                         val read = zip.read(buffer)
                         if (read < 0) break
                         entryBytes += read
@@ -87,7 +91,8 @@ internal object BackupZipExtractor {
     fun validate(
         input: InputStream,
         limits: Limits = Limits(),
-    ): Boolean = runCatching {
+        checkCancelled: () -> Unit = {},
+    ): Boolean = try {
         val normalizedNames = hashSetOf<String>()
         var entryCount = 0
         var totalBytes = 0L
@@ -95,6 +100,7 @@ internal object BackupZipExtractor {
 
         ZipInputStream(input.buffered()).use { zip ->
             while (true) {
+                checkCancelled()
                 val entry = zip.nextEntry ?: break
                 entryCount++
                 check(entryCount <= limits.maxEntryCount) { "备份 ZIP 条目数量超过限制" }
@@ -105,6 +111,7 @@ internal object BackupZipExtractor {
 
                 var entryBytes = 0L
                 while (true) {
+                    checkCancelled()
                     val read = zip.read(buffer)
                     if (read < 0) break
                     entryBytes += read
@@ -118,7 +125,11 @@ internal object BackupZipExtractor {
         }
         check(entryCount > 0) { "备份文件不是有效的 ZIP 压缩包或为空" }
         true
-    }.getOrDefault(false)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        false
+    }
 
     private fun normalizeEntryName(rawName: String): String {
         check(rawName.isNotBlank() && '\u0000' !in rawName) {

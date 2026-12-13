@@ -28,32 +28,23 @@ import io.legado.app.domain.model.RestoreCategoryResult
 import io.legado.app.domain.model.RestoreOperationResult
 import io.legado.app.domain.model.RestoreCategoryStatus
 import io.legado.app.help.messageRes
+import io.legado.app.help.storage.BackupRestoreCategoryCatalog
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.alert.AppAlertDialog
 import io.legado.app.ui.widget.components.card.GlassCard
 import io.legado.app.ui.widget.components.text.AppText
 
-internal val backupConfigCategoryIds = setOf(
-    "directLinkUploadRule",
-    "readSettings",
-    "themeConfig",
-    "coverConfig",
-    "mainNavigation",
-    "homepageSettings",
-    "bookshelfSettings",
-    "mangaSettings",
-    "settings",
-)
+internal val backupConfigCategoryIds: Set<String>
+    get() = BackupRestoreCategoryCatalog.configGroupCategoryIds
 
-internal val backupResourceCategoryIds = setOf(
-    "bubblePackages",
-)
-internal val associatedResourceCategoryIds = setOf(
-    "backgroundResources",
-    "configResources",
-)
-internal val allBackupResourceCategoryIds =
-    backupResourceCategoryIds + associatedResourceCategoryIds
+internal val backupResourceCategoryIds: Set<String>
+    get() = BackupRestoreCategoryCatalog.standaloneResourceCategoryIds
+
+internal val associatedResourceCategoryIds: Set<String>
+    get() = BackupRestoreCategoryCatalog.associatedResourceCategoryIds
+
+internal val allBackupResourceCategoryIds: Set<String>
+    get() = BackupRestoreCategoryCatalog.resourceGroupCategoryIds
 
 @Composable
 internal fun userVisibleCountSummary(items: List<Pair<String, Int>>): String =
@@ -323,7 +314,7 @@ internal fun restoreCategoryDetailText(item: RestoreCategoryResult): String {
 @Composable
 internal fun restoreCategoryTitle(categoryId: String): String = when (categoryId) {
     "bookshelf" -> stringResource(R.string.bookshelf)
-    "bookmark" -> stringResource(R.string.bookmark)
+    "bookmark" -> stringResource(R.string.backup_bookmark)
     "bookGroup" -> stringResource(R.string.book_group)
     "bookSeries" -> stringResource(R.string.bookshelf_series)
     "bookSource" -> stringResource(R.string.book_source)
@@ -403,6 +394,19 @@ internal fun BackupResultDialog(
                     AppText(
                         text = stringResource(result.webDavFailureKind.messageRes()),
                         color = stableRestoreErrorColor(),
+                        fontSize = 14.sp,
+                    )
+                }
+                if (!result.message.isNullOrBlank() &&
+                    (hasWarning || (hasFailure && result.webDavFailureKind == null))
+                ) {
+                    AppText(
+                        text = result.message,
+                        color = if (hasFailure) {
+                            stableRestoreErrorColor()
+                        } else {
+                            LegadoTheme.colorScheme.tertiary
+                        },
                         fontSize = 14.sp,
                     )
                 }

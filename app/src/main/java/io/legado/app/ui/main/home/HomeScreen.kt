@@ -301,18 +301,6 @@ fun HomeRouteScreen(
         }
     }
 
-    LaunchedEffect(backupState.backupResult) {
-        if (backupState.backupResult?.webDavUploadSucceeded == true) {
-            viewModel.onIntent(HomeIntent.RetryBackupInfo)
-        }
-    }
-
-    LaunchedEffect(backupState.restoreResult) {
-        if (backupState.restoreResult?.success == true) {
-            viewModel.onIntent(HomeIntent.RetryBackupInfo)
-        }
-    }
-
     LaunchedEffect(homepageViewModel) {
         homepageViewModel.effects.collectLatest { effect ->
             when (effect) {

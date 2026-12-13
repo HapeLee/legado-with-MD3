@@ -13,12 +13,14 @@ import io.legado.app.domain.model.RestoreFailureReason
 import io.legado.app.domain.model.RestoreMode
 import io.legado.app.domain.model.RestorePreview
 import io.legado.app.domain.model.RestoreOperationResult
+import io.legado.app.domain.model.WebDavFailureException
 import io.legado.app.domain.model.WebDavFailureKind
 import io.legado.app.domain.model.settings.BackupSettings
 import io.legado.app.domain.usecase.BackupRestoreUseCase
 import io.legado.app.domain.usecase.WebDavBackupUseCase
 import io.legado.app.help.classifyWebDavFailure
 import io.legado.app.help.messageRes
+import io.legado.app.help.storage.BackupRestoreCategoryCatalog
 import io.legado.app.help.storage.RestoreModeResolver
 import io.legado.app.utils.isContentScheme
 import kotlinx.collections.immutable.toImmutableList
@@ -40,14 +42,8 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.zip.ZipException
 
-private val restoreResourceDependencies = mapOf(
-    "themeConfig" to setOf("configResources"),
-    "coverConfig" to setOf("configResources"),
-    "mainNavigation" to setOf("configResources"),
-    "settings" to setOf("configResources"),
-    "highlightRule" to setOf("configResources"),
-    "readSettings" to setOf("backgroundResources", "configResources"),
-)
+private val restoreResourceDependencies: Map<String, Set<String>>
+    get() = BackupRestoreCategoryCatalog.resourceDependenciesByCategory
 
 class BackupConfigViewModel(
     private val settingsGateway: BackupSettingsGateway,
@@ -70,10 +66,6 @@ class BackupConfigViewModel(
     private val _uiState = MutableStateFlow(
         BackupConfigUiState(
             settings = settingsGateway.currentSettings,
-            ignoreItems = loadIgnoreItems(),
-            backupIgnoreItems = loadBackupIgnoreItems(),
-            dbIgnoreItems = loadDbIgnoreItems(),
-            backupDbIgnoreItems = loadBackupDbIgnoreItems(),
         )
     )
     val uiState = _uiState.asStateFlow()
@@ -95,10 +87,32 @@ class BackupConfigViewModel(
             }
         }
         viewModelScope.launch {
+            val ignoreSnapshot = backupRestoreUseCase.loadIgnoreConfig()
+            _uiState.update { state ->
+                state.copy(
+                    ignoreItems = ignoreSnapshot.restoreConfigItems.map {
+                        BackupIgnoreItem(it.key, it.title, it.checked)
+                    }.toImmutableList(),
+                    backupIgnoreItems = ignoreSnapshot.backupConfigItems.map {
+                        BackupIgnoreItem(it.key, it.title, it.checked)
+                    }.toImmutableList(),
+                    dbIgnoreItems = ignoreSnapshot.restoreDbItems.map {
+                        BackupIgnoreItem(it.key, it.title, it.checked)
+                    }.toImmutableList(),
+                    backupDbIgnoreItems = ignoreSnapshot.backupDbItems.map {
+                        BackupIgnoreItem(it.key, it.title, it.checked)
+                    }.toImmutableList(),
+                )
+            }
+        }
+        viewModelScope.launch {
             BackupRestoreProgressBus.events.collect { progress ->
                 _uiState.update { state ->
                     val loading = state.activeDialog as? BackupConfigDialog.Loading
                         ?: return@update state
+                    if (!loading.trackProgress) {
+                        return@update state
+                    }
                     if (loading.operationId != null && loading.operationId != progress.operationId) {
                         return@update state
                     }
@@ -169,6 +183,7 @@ class BackupConfigViewModel(
                     restoreSource = if (returnToRestorePreview) state.restoreSource else null,
                 )
             }
+            BackupConfigIntent.CancelActiveOperation -> cancelActiveOperation()
             BackupConfigIntent.SelectBackupDirectory -> launchDirectoryPicker(runBackup = false)
             is BackupConfigIntent.BackupDirectorySelected -> saveBackupPath(intent.path, intent.runBackup)
             BackupConfigIntent.BackupDirectorySelectionCancelled ->
@@ -304,9 +319,25 @@ class BackupConfigViewModel(
         }
     }
 
+    private fun cancelActiveOperation() {
+        val loading = _uiState.value.activeDialog as? BackupConfigDialog.Loading ?: return
+        if (!loading.cancellable) return
+        activeOperationJob?.cancel()
+        activeOperationJob = null
+        _uiState.update { it.copy(activeDialog = null) }
+    }
+
     private fun testWebDav() {
         if (isOperationRunning()) return
-        _uiState.update { it.copy(activeDialog = BackupConfigDialog.Loading(R.string.test_sync_loading_text)) }
+        _uiState.update {
+            it.copy(
+                activeDialog = BackupConfigDialog.Loading(
+                    titleRes = R.string.test_sync_loading_text,
+                    trackProgress = false,
+                    cancellable = true,
+                )
+            )
+        }
         activeOperationJob = viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 operationRunCatching { webDavBackupUseCase.test() }
@@ -375,15 +406,13 @@ class BackupConfigViewModel(
     }
 
     private fun saveIgnoreItems() {
-        _uiState.value.ignoreItems.forEach { item ->
-            io.legado.app.help.storage.BackupConfig.ignoreConfig[item.key] = item.checked
-        }
-        _uiState.value.dbIgnoreItems.forEach { item ->
-            io.legado.app.help.storage.BackupConfig.dbIgnoreConfig[item.key] = item.checked
-        }
-        io.legado.app.help.storage.BackupConfig.saveIgnoreConfig()
-        io.legado.app.help.storage.BackupConfig.saveDbIgnoreConfig()
+        val state = _uiState.value
+        val configIgnored = state.ignoreItems.associate { it.key to it.checked }
+        val dbIgnored = state.dbIgnoreItems.associate { it.key to it.checked }
         _uiState.update { it.copy(activeSheet = null) }
+        viewModelScope.launch {
+            backupRestoreUseCase.saveRestoreIgnoreConfig(configIgnored, dbIgnored)
+        }
     }
 
     private fun toggleBackupIgnoreItem(key: String, value: Boolean) {
@@ -397,15 +426,13 @@ class BackupConfigViewModel(
     }
 
     private fun saveBackupIgnoreItems() {
-        _uiState.value.backupIgnoreItems.forEach { item ->
-            io.legado.app.help.storage.BackupConfig.backupIgnoreConfig[item.key] = item.checked
-        }
-        _uiState.value.backupDbIgnoreItems.forEach { item ->
-            io.legado.app.help.storage.BackupConfig.backupDbIgnoreConfig[item.key] = item.checked
-        }
-        io.legado.app.help.storage.BackupConfig.saveBackupIgnoreConfig()
-        io.legado.app.help.storage.BackupConfig.saveBackupDbIgnoreConfig()
+        val state = _uiState.value
+        val configIgnored = state.backupIgnoreItems.associate { it.key to it.checked }
+        val dbIgnored = state.backupDbIgnoreItems.associate { it.key to it.checked }
         _uiState.update { it.copy(activeSheet = null) }
+        viewModelScope.launch {
+            backupRestoreUseCase.saveBackupIgnoreConfig(configIgnored, dbIgnored)
+        }
     }
 
     private fun toggleDbIgnoreItem(key: String, value: Boolean) {
@@ -462,7 +489,11 @@ class BackupConfigViewModel(
         if (isOperationRunning()) return
         _uiState.update {
             it.copy(
-                activeDialog = BackupConfigDialog.Loading(R.string.backup),
+                activeDialog = BackupConfigDialog.Loading(
+                    titleRes = R.string.backup,
+                    trackProgress = true,
+                    cancellable = false,
+                ),
                 backupResult = null,
             )
         }
@@ -483,6 +514,7 @@ class BackupConfigViewModel(
                     onFailure = { error ->
                         if (error is CancellationException) throw error
                         val detail = error.localizedMessage ?: error::class.simpleName
+                        val isWebDavFailure = mode == "webdav" || (mode == "both" && error is WebDavFailureException)
                         AppLog.put("备份失败\n$detail", error)
                         withContext(Dispatchers.Main) {
                             _uiState.update {
@@ -492,7 +524,13 @@ class BackupConfigViewModel(
                                         success = false,
                                         localBackupAttempted = mode == "both" || mode == "local",
                                         webDavUploadAttempted = mode == "both" || mode == "webdav",
-                                        localBackupError = detail,
+                                        webDavFailureKind = if (isWebDavFailure) {
+                                            classifyWebDavFailure(error).kind
+                                        } else {
+                                            null
+                                        },
+                                        localBackupError = if (!isWebDavFailure) detail else null,
+                                        webDavError = if (isWebDavFailure) detail else null,
                                     ),
                                     showBackupManifest = false,
                                 )
@@ -581,7 +619,16 @@ class BackupConfigViewModel(
     private fun restoreLocal(uri: String) {
         if (isOperationRunning()) return
         val mode = _uiState.value.pendingRestoreMode
-        _uiState.update { it.copy(activeDialog = BackupConfigDialog.Loading(R.string.on_restore), restoreResult = null) }
+        _uiState.update {
+            it.copy(
+                activeDialog = BackupConfigDialog.Loading(
+                    titleRes = R.string.restore_preview_loading,
+                    trackProgress = true,
+                    cancellable = true,
+                ),
+                restoreResult = null,
+            )
+        }
         activeOperationJob = viewModelScope.launch(Dispatchers.IO) {
             operationRunCatching { backupRestoreUseCase.previewLocal(Uri.parse(uri).toString()) }
                 .fold(
@@ -679,7 +726,11 @@ class BackupConfigViewModel(
         if (isOperationRunning()) return
         _uiState.update {
             it.copy(
-                activeDialog = BackupConfigDialog.Loading(R.string.on_restore),
+                activeDialog = BackupConfigDialog.Loading(
+                    titleRes = R.string.on_restore,
+                    trackProgress = true,
+                    cancellable = false,
+                ),
                 restoreResult = null,
             )
         }
@@ -840,7 +891,11 @@ class BackupConfigViewModel(
         _uiState.update {
             it.copy(
                 activeSheet = null,
-                activeDialog = BackupConfigDialog.Loading(R.string.loading),
+                activeDialog = BackupConfigDialog.Loading(
+                    titleRes = R.string.loading,
+                    trackProgress = false,
+                    cancellable = true,
+                ),
                 pendingRestoreMode = mode,
             )
         }
@@ -883,7 +938,14 @@ class BackupConfigViewModel(
         if (isOperationRunning()) return
         val mode = _uiState.value.pendingRestoreMode
         _uiState.update {
-            it.copy(activeSheet = null, activeDialog = BackupConfigDialog.Loading(R.string.on_restore))
+            it.copy(
+                activeSheet = null,
+                activeDialog = BackupConfigDialog.Loading(
+                    titleRes = R.string.restore_preview_loading,
+                    trackProgress = true,
+                    cancellable = true,
+                ),
+            )
         }
         activeOperationJob = viewModelScope.launch(Dispatchers.IO) {
             operationRunCatching { webDavBackupUseCase.preview(name) }
@@ -921,7 +983,11 @@ class BackupConfigViewModel(
         if (isOperationRunning()) return
         _uiState.update {
             it.copy(
-                activeDialog = BackupConfigDialog.Loading(R.string.on_restore),
+                activeDialog = BackupConfigDialog.Loading(
+                    titleRes = R.string.on_restore,
+                    trackProgress = true,
+                    cancellable = false,
+                ),
                 restoreResult = null,
             )
         }
@@ -980,49 +1046,5 @@ class BackupConfigViewModel(
                 )
             )
         }
-    }
-
-    private companion object {
-        fun loadIgnoreItems() = io.legado.app.help.storage.BackupConfig.ignoreKeys
-            .mapIndexed { index, key ->
-                BackupIgnoreItem(
-                    key = key,
-                    title = io.legado.app.help.storage.BackupConfig.ignoreTitle[index],
-                    checked = io.legado.app.help.storage.BackupConfig.ignoreConfig[key] ?: false,
-                )
-            }
-            .toImmutableList()
-
-        fun loadBackupIgnoreItems() = io.legado.app.help.storage.BackupConfig.backupIgnoreKeys
-            .mapIndexed { index, key ->
-                BackupIgnoreItem(
-                    key = key,
-                    title = io.legado.app.help.storage.BackupConfig.backupIgnoreTitle[index],
-                    checked = io.legado.app.help.storage.BackupConfig.backupIgnoreConfig[key]
-                        ?: false,
-                )
-            }
-            .toImmutableList()
-
-        fun loadDbIgnoreItems() = io.legado.app.help.storage.BackupConfig.dbIgnoreKeys
-            .mapIndexed { index, key ->
-                BackupIgnoreItem(
-                    key = key,
-                    title = io.legado.app.help.storage.BackupConfig.dbIgnoreTitle[index],
-                    checked = io.legado.app.help.storage.BackupConfig.dbIgnoreConfig[key] ?: false,
-                )
-            }
-            .toImmutableList()
-
-        fun loadBackupDbIgnoreItems() = io.legado.app.help.storage.BackupConfig.backupDbIgnoreKeys
-            .mapIndexed { index, key ->
-                BackupIgnoreItem(
-                    key = key,
-                    title = io.legado.app.help.storage.BackupConfig.backupDbIgnoreTitle[index],
-                    checked = io.legado.app.help.storage.BackupConfig.backupDbIgnoreConfig[key]
-                        ?: false,
-                )
-            }
-            .toImmutableList()
     }
 }

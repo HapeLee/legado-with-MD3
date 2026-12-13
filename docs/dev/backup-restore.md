@@ -81,6 +81,7 @@
 - **ZIP 解压边界（`BackupZipExtractor`）**：本地与 WebDAV 恢复/预览统一走安全解压，拦截路径穿越、绝对路径/盘符、大小写归一化重复条目、空包/非 ZIP、单文件与总大小上限；解压目录在 `finally` 中清理，避免明文残留。
 - **XML 安全与兼容（`readBackupConfigXml`）**：禁止 `<!DOCTYPE` / `<!ENTITY`（防 XXE）；支持 `<set>` 字符串集合；未知标签安全跳过保持前向兼容。
 - **凭据安全（`RestoreConfigNormalizer`）**：`webDavPassword` 解密失败时一律丢弃，禁止将无法解密的 AES Base64 密文当作明文回写。
+- **明文与加密边界**：备份 ZIP 中仅 `servers.json` 与 `config.xml` 内的 `webDavPassword` 通过 `BackupAES`（密钥来自 `LocalConfig.password`）加密；`config.xml` 中的其余应用偏好以及各类专项配置 JSON（含 `llmApiKey` 及第三方接口配置）均以明文保存在备份包中（仅对 `alwaysIgnoredPreferenceKeys` 中的本地登录密码与私密空间/生物凭据做永久排除），请勿将未加密的备份 ZIP 视作加密保险箱。
 - **嵌套 JSON 资源标记（`BackupResourceMarkerPolicy`）**：`resolveReadSettingsMarkers` 按 JSON 字段与嵌套自定义图标 Map 语义解析 `backup-resource:`，避免正则吞掉转义反斜杠破坏 `readerSettings.json`。
 - **单层包裹目录兼容（`Restore.normalizeBackupRoot`）**：若用户手动将备份目录整体压缩为单层子目录 ZIP，预览与恢复均自动向下解包一层。
 
@@ -88,7 +89,7 @@
 
 ## 4. 进度反馈、并发隔离与 WebDAV 边界
 
-1. **进程内互斥与防重入**：底层由 `BackupRestoreLock` 串行化备份/恢复/预览；UI 层由 `BackupConfigViewModel.activeOperationJob` 防止双击并发触发，`BackupConfigDialog.Loading` 设 `dismissible = false` 禁止中途关闭。
+1. **进程内互斥与防重入**：底层由 `BackupRestoreLock` 串行化备份与正式恢复写入；本地与 WebDAV 恢复预览使用独立缓存临时目录，不持有 `BackupRestoreLock`，并发射 `PREPARE`/`READ_BACKUP` 阶段进度且支持取消；UI 层由 `BackupConfigViewModel.activeOperationJob` 防止双击并发触发，执行中的备份/正式恢复弹窗设 `dismissible = false` 禁止中途关闭，而测试同步、拉取列表与恢复预览弹窗支持取消。
 2. **后台自动备份隔离**：`Backup.autoBack()` 沿用原有触发门槛（退出阅读页/应用/漫画阅读页受 `!BuildConfig.DEBUG` 与 24 小时 `LocalConfig.lastBackup` 冷却期限制；`webdav`/`both` 模式下云端当天已有同名备份则跳过），按 `backupSyncMode`（`local` / `webdav` / `both`）执行，且 `emitProgress = false`，不会向 `BackupRestoreProgressBus` 广播从而劫持前台手动操作进度弹窗。
 3. **恢复快照与统计优化**：恢复流程在 `KEEP_APPLICATION` 模式下直接复用恢复前 `beforeSnapshots` 并逐表容错，避免二次全库序列化与单表异常中断整次恢复；结果构建复用首次扫描结果并对无变化/跳过/失败类别跳过 `RestoreChangeStatsCalculator` JSON 对比，降低 `REFRESH_RUNTIME` 阶段耗时与峰值内存。
 4. **WebDAV 连通性预检与错误分类**：
@@ -115,7 +116,7 @@
 |---|---|---|---|
 | 段评气泡包合并模式 | `Restore.restoreBubblePackageTree` 在 `USE_BACKUP` 模式下恢复非空 `bubblePackages/` 仍调用 `BubblePackageManager.replacePackageTree` 整树替换，会覆盖本机独有气泡包 | 气泡包管理器目前只提供整树原子切换事务，直接按目录合并需要补齐包级索引校验、单包冲突策略与失败回滚，超出本次修复范围 | 在 `BubblePackageManager` 增加包级 `mergePackageTree`（同名包覆盖、本机独有包保留），清空模式继续走 `replacePackageTree` |
 | 阅读背景图同名去重与跨设备绝对路径 | `Backup.backupBackgrounds` 按文件名去重，不同目录同名背景仅保留一份；跨设备恢复时 `styles[].bgStr` 若记录了旧设备绝对路径未重写 | 运行时 `ReadBookConfig` 的 `externalFiles/bg/` 目录本身是扁平按文件名索引，修改命名与路径解析会连带改动阅读器背景加载与既有样式格式 | 后续统一阅读器资源寻址（如相对路径或内容哈希索引）时同步升级备份路径与跨设备重写逻辑 |
-| 备份侧资源路径改写与复制失败残留 | `Backup.backupReaderResources` 对 `bookmarkBadgeImage` 使用 `File(it).name` 且以裸 `String.replace` 改写 `readerSettings.json`；`Backup.backupConfigResources` 资源复制失败时仍保留原设备路径；`Restore.applyConfigMap` 写回前未二次校验目标文件是否存在 | 正常本机文件路径可稳定工作；改写为结构化 JSON 字段重建与缺失路径告警会扩大备份编码改动面 | 将备份侧 `backupReaderResources` 也改为 JSON 字段级改写（与恢复侧 `resolveReadSettingsMarkers` 对称），并在复制失败或目标缺失时显式记录警告 |
+| 备份侧资源路径清理策略 | `Backup.backupReaderResources` 与 `Backup.backupConfigResources` 已对 `content://`（含 `bookmarkBadgeImage`）走 `DocumentFile` 取名并按结构化 JSON 字段改写 `readerSettings.json`；资源复制失败时仍保留原设备路径，`Restore.applyConfigMap` 写回前未二次校验目标文件是否存在 | 复制失败时保留原字段避免破坏配置，恢复阶段缺失资源会触发 `MISSING_RESOURCE` 告警 | 后续可在备份阶段增加复制失败告警明细提示 |
 | `servers.json` 与加密凭据密码 | `BackupAES` 以 `LocalConfig.password` 派生密钥加密 `servers.json` 与 `config.xml` 中 `webDavPassword`；跨设备密码不同时解密失败 | 需保持与上游 `main` 的既有加解密协议 100% 兼容，不可单方面改变密文格式 | 若未来引入独立备份口令或恢复时口令输入弹窗，可把 `RestoreFailureReason.DECRYPTION` 扩展为可交互输入口令重试 |
 | 早期遗留高亮规则去重 | `HighlightRule` 主键为 `id`；默认规则已使用固定 ID 走 `REPLACE` 不重复，但极早期版本生成的随机 UUID 同名规则在合并模式下仍可能并存（清空恢复可一次清净） | 不同设备手工新建的同名规则是否属于同一条规则在合并模式下存在语义歧义，不宜仅按名称强删 | 如有明确需求，可在规则层补充内容指纹或由用户在规则管理页提供去重工具 |
 | `manifest.json` 时间精度 | `BackupManifestCodec` 将 `createdAt` 格式化为 `yyyy-MM-dd HH:mm:ss` 可读时间，读回时损失毫秒精度 | 清单面向用户可读，秒级时间已满足全部展示与识别需求 | 若未来需要精确毫秒排序，再视需要增加独立时间戳或 ISO-8601 毫秒格式 |
@@ -128,7 +129,7 @@
 | `ImportOldData` 入口边界 | 仅增量处理 `myBookShelf.json`、`myBookSource.json`、`myBookReplaceRule.json`，冲突保留本机数据，且 `importOldBookshelf` 沿用 `(name, author, origin)` 三元组而非主键 `bookUrl` 去重 | 属于历史遗留独立导入工具，与普通备份/恢复职责分离 | 保持独立小工具定位，必要时在单独 PR 中对齐 `bookUrl` 去重语义 |
 | 遗留 `WebDavManager` 与 `OnboardingViewModel` | 仓库中仍保留无调用方的 `WebDavManager`；新手引导页 `OnboardingViewModel` 仍直写 `LocalConfig.password`、直调 `Restore.restore` 且支持中途取消 | 涉及非备份模块与引导流程，不在本分支职责范围内 | 在独立清理 PR 中移除 `WebDavManager`，并将 `OnboardingViewModel` 迁至 `BackupRestoreUseCase` 与 Gateway |
 | 非备份模块二级 WebDAV 入口与覆盖进度提示 | 远程书籍、导书、`LocalBook`、WebService 等二级入口尚未全部按 `AppWebDav.ensureConfigured()` 统一初始化；阅读器 `MenuCoverProgress` 静默处理部分上传失败 | 改动面跨多个非备份业务模块，与本次备份/恢复主题无关 | 按模块逐一接入 `AppWebDav.ensureConfigured()` 与统一 `WebDavFailureKind` 错误反馈 |
-| 全局共享组件与次要 UI/无障碍细节 | 全局共享组件（`CheckboxItem` `maxLines = 1` 无省略、`OptionCard` 定高 `112.dp`、`MediumTonalButton` 触控热区 < 48dp、`SeriesButton` 未显式设 `selected`、`CollapsibleHeader` 缺合并语义）未顺带修改；备份清单/恢复预览分组标题未设 `heading()`；`BackupResultDialog`/`RestoreResultDialog` 在 `result == null` 时提前 `return` 跳过退场动画；部分历史零引用旧 string key 尚未全量清扫 | 修改全局共享组件会影响全应用数十个无关页面；次要动画与全仓 string 清扫违背最小垂直切片原则 | 在单独的 UI 基础组件无障碍/字体缩放专项与资源清理 PR 中统一治理，并为结果弹窗改用 `show` 驱动退场动画 |
+| 全局共享组件与次要 UI 细节 | 全局共享组件次要交互（`MediumTonalButton` 触控热区 < 48dp、`SeriesButton` 未显式设 `selected`、`CollapsibleHeader` 缺合并语义）未顺带修改；`OptionCard` 已支持 `selected` 语义与 `heightIn`、`CheckboxItem` 已补省略号，备份清单与恢复预览分组标题已加 `heading()`；`BackupResultDialog`/`RestoreResultDialog` 在 `result == null` 时提前 `return` 跳过退场动画；部分历史零引用旧 string key 尚未全量清扫 | 修改其余全局共享组件会影响全应用无关页面；次要动画与全仓 string 清扫违背最小垂直切片原则 | 在单独的 UI 基础组件无障碍/字体缩放专项与资源清理 PR 中统一治理，并为结果弹窗改用 `show` 驱动退场动画 |
 | 配置架构门禁范围 | `build.gradle.kts` 中 `verifyConfigArchitecture` 当前跳过 `feature/**` DAO 检查且 `legacyPreferenceCallBaseline` 无自动下调棘轮 | 门禁脚本属于全仓架构治理基线，超出备份恢复 PR 边界 | 在架构门禁专项中补齐 `feature/**` 检查与基线棘轮 |
 
 ### 5.3 验证与自动化覆盖边界

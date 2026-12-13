@@ -65,23 +65,11 @@ object BackupManifestCodec {
     private const val STATUS_LABEL_EMPTY = "空"
     private const val STATUS_LABEL_MISSING = "缺失"
 
-    private val configGroupCategoryIds: Set<String> = setOf(
-        "directLinkUploadRule",
-        "readSettings",
-        "themeConfig",
-        "coverConfig",
-        "mainNavigation",
-        "homepageSettings",
-        "bookshelfSettings",
-        "mangaSettings",
-        "settings",
-    )
+    private val configGroupCategoryIds: Set<String>
+        get() = BackupRestoreCategoryCatalog.configGroupCategoryIds
 
-    private val resourceGroupCategoryIds: Set<String> = setOf(
-        "bubblePackages",
-        "backgroundResources",
-        "configResources",
-    )
+    private val resourceGroupCategoryIds: Set<String>
+        get() = BackupRestoreCategoryCatalog.resourceGroupCategoryIds
 
     private const val CREATED_AT_PATTERN = "yyyy-MM-dd HH:mm:ss"
 
@@ -90,41 +78,8 @@ object BackupManifestCodec {
         .disableHtmlEscaping()
         .create()
 
-    private val categoryDisplayNameById: Map<String, String> = linkedMapOf(
-        "bookshelf" to "书架",
-        "bookmark" to "书签与划线",
-        "bookGroup" to "书架分组",
-        "bookSeries" to "书架系列",
-        "bookSource" to "书源",
-        "rssSource" to "订阅源",
-        "rssStar" to "RSS 收藏",
-        "replaceRule" to "替换规则",
-        "readRecord" to "阅读记录",
-        "searchHistory" to "搜索历史",
-        "sourceSub" to "书源订阅",
-        "txtTocRule" to "TXT 目录规则",
-        "httpTTS" to "HTTP 朗读源与音色",
-        "keyboardAssists" to "键盘辅助",
-        "dictRule" to "字典规则",
-        "homepageModules" to "首页书源模块",
-        "homepageCustomSets" to "首页自定义合集",
-        "highlightRule" to "高亮规则",
-        "highlightTagRule" to "标签规则",
-        "tagGroupRule" to "标签分组规则",
-        "server" to "服务器配置",
-        "directLinkUploadRule" to "直链上传配置",
-        "readSettings" to "阅读界面、菜单与操作设置",
-        "themeConfig" to "主题与外观设置",
-        "coverConfig" to "封面生成与显示设置",
-        "mainNavigation" to "主界面导航与底栏设置",
-        "homepageSettings" to "首页仪表盘与显示设置",
-        "bookshelfSettings" to "书架布局与显示设置",
-        "mangaSettings" to "漫画阅读与显示设置",
-        "settings" to "应用通用设置",
-        "bubblePackages" to "段评气泡包",
-        "backgroundResources" to "阅读背景图",
-        "configResources" to "主题与界面资源",
-    )
+    private val categoryDisplayNameById: Map<String, String>
+        get() = BackupRestoreCategoryCatalog.displayNameById
 
     private val categoryIdByDisplayName: Map<String, String> =
         categoryDisplayNameById.entries.associate { (id, name) -> name to id }

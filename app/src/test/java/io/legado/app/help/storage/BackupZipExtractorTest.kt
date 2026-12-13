@@ -1,5 +1,6 @@
 package io.legado.app.help.storage
 
+import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -139,6 +140,33 @@ class BackupZipExtractorTest {
         assertTrue(BackupZipExtractor.validate(ByteArrayInputStream(validZip)))
         assertFalse(BackupZipExtractor.validate(ByteArrayInputStream(zipOf("../bad.txt" to "x"))))
         assertFalse(BackupZipExtractor.validate(ByteArrayInputStream(zipOf())))
+    }
+
+    @Test
+    fun `extract and validate propagate CancellationException when cancelled`() {
+        val zip = zipOf("bookshelf.json" to "[]", "bookmark.json" to "[]")
+        val target = folder.newFolder("cancelled")
+
+        var extractChecks = 0
+        assertThrows(CancellationException::class.java) {
+            BackupZipExtractor.extract(
+                input = ByteArrayInputStream(zip),
+                targetDir = target,
+                checkCancelled = {
+                    if (++extractChecks >= 2) throw CancellationException("cancelled")
+                },
+            )
+        }
+
+        var validateChecks = 0
+        assertThrows(CancellationException::class.java) {
+            BackupZipExtractor.validate(
+                input = ByteArrayInputStream(zip),
+                checkCancelled = {
+                    if (++validateChecks >= 2) throw CancellationException("cancelled")
+                },
+            )
+        }
     }
 
     private fun zipOf(vararg entries: Pair<String, String>): ByteArray {

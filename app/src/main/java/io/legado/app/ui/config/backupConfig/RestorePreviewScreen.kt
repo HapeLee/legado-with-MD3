@@ -25,6 +25,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.legado.app.R
@@ -54,9 +56,11 @@ internal fun RestorePreviewScreen(
     SubPageBackSuppression()
     BackHandler { onIntent(BackupConfigIntent.CloseRestorePreview) }
     val preview = state.preview
-    val displayCategories = (preview.categories.keys +
-        if (state.mode == RestoreMode.CLEAR_THEN_RESTORE) emptySet() else preview.missingCategories
-    ).distinct().filterNot { it in associatedResourceCategoryIds }
+    val displayCategories = if (state.mode == RestoreMode.CLEAR_THEN_RESTORE) {
+        preview.categories.keys - preview.missingCategories
+    } else {
+        preview.categories.keys + preview.missingCategories
+    }.distinct().filterNot { it in associatedResourceCategoryIds }
     val visibleSelectedCount = state.selectedCategories.count { it !in associatedResourceCategoryIds }
     val selectedBatchMode = state.batchRestoreMode
     val categoryGroups = listOf(
@@ -188,7 +192,9 @@ internal fun RestorePreviewScreen(
                             text = stringResource(R.string.restore_mode_batch_title),
                             color = LegadoTheme.colorScheme.primary,
                             style = LegadoTheme.typography.bodyLarge,
-                            modifier = Modifier.padding(top = 4.dp),
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .semantics { heading() },
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             MediumTonalButton(
@@ -231,6 +237,7 @@ internal fun RestorePreviewScreen(
                         color = LegadoTheme.colorScheme.primary,
                         style = LegadoTheme.typography.bodyLarge,
                         fontSize = 18.sp,
+                        modifier = Modifier.semantics { heading() },
                     )
                     val description = when {
                         state.mode == RestoreMode.CLEAR_THEN_RESTORE ->
@@ -267,7 +274,9 @@ internal fun RestorePreviewScreen(
             item {
                 AppText(
                     text = stringResource(R.string.restore_preview_contents_title),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .semantics { heading() },
                     color = LegadoTheme.colorScheme.primary,
                     style = LegadoTheme.typography.bodyLarge,
                     fontSize = 18.sp,
@@ -277,7 +286,9 @@ internal fun RestorePreviewScreen(
                 item(key = "preview-group:$titleRes") {
                     AppText(
                         text = stringResource(titleRes),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .semantics { heading() },
                         color = LegadoTheme.colorScheme.primary,
                         style = LegadoTheme.typography.bodyLarge,
                         fontSize = 18.sp,

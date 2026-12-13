@@ -85,6 +85,7 @@
 
     <!-- 恢复预览 -->
     <string name="restore_preview_title">恢复预览</string>
+    <string name="restore_preview_loading">正在读取备份预览</string>
     <string name="restore_category_counts">本机：%1$d 项　备份：%2$d 项</string>
     <string name="restore_category_keep_application">应用优先</string>
 
@@ -145,6 +146,7 @@
     <string name="backup_theme_settings">主题与外观设置</string>
     <string name="backup_cover_settings">封面生成与显示设置</string>
     <string name="backup_main_navigation_settings">主界面导航与底栏设置</string>
+    <string name="backup_bookmark">书签与划线</string>
     <string name="backup_homepage_modules">首页书源模块</string>
     <string name="backup_homepage_custom_sets">首页自定义合集</string>
     <string name="backup_homepage_settings">首页仪表盘与显示设置</string>
@@ -292,7 +294,7 @@
     <string name="replace_purify_search">搜索</string>
     <string name="bookshelf">书架</string>
     <string name="home">首页</string>
-    <string name="homepage_modules">首页模块</string>
+    <string name="homepage_modules">首页模块 (JSON)</string>
     <string name="favorites">收藏夹</string>
     <string name="favorite">收藏</string>
     <string name="in_favorites">已收藏</string>
@@ -562,7 +564,7 @@
     <string name="loading">加载中…</string>
     <string name="group_zg">追更区</string>
     <string name="group_yf">养肥区</string>
-    <string name="bookmark">书签与划线</string>
+    <string name="bookmark">书签</string>
     <string name="bookmark_add">添加书签</string>
     <string name="bookmark_added">已添加书签</string>
     <string name="swipe_to_add_bookmark">下滑添加书签</string>

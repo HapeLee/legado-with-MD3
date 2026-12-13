@@ -15,7 +15,10 @@ object BackupRestoreProgressMerger {
                 failures = maxOf(incoming.failures, previous.failures),
             )
         } else {
-            incoming
+            incoming.copy(
+                warnings = maxOf(incoming.warnings, previous.warnings),
+                failures = maxOf(incoming.failures, previous.failures),
+            )
         }
     }
 }

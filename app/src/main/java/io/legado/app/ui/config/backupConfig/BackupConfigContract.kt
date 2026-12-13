@@ -83,6 +83,8 @@ sealed interface BackupConfigDialog {
         @StringRes val titleRes: Int,
         val progress: BackupRestoreProgress? = null,
         val operationId: String? = null,
+        val trackProgress: Boolean = false,
+        val cancellable: Boolean = false,
     ) : BackupConfigDialog
 }
 
@@ -112,6 +114,7 @@ sealed interface BackupConfigIntent {
     data class ToggleDbIgnoreItem(val key: String, val value: Boolean) : BackupConfigIntent
     data class ToggleBackupDbIgnoreItem(val key: String, val value: Boolean) : BackupConfigIntent
     data object DismissDialog : BackupConfigIntent
+    data object CancelActiveOperation : BackupConfigIntent
     data object SelectBackupDirectory : BackupConfigIntent
     data class BackupDirectorySelected(val path: String, val runBackup: Boolean) : BackupConfigIntent
     data object BackupDirectorySelectionCancelled : BackupConfigIntent

@@ -1,6 +1,7 @@
 package io.legado.app.domain.usecase
 
 import io.legado.app.domain.gateway.WebDavBackupGateway
+import io.legado.app.domain.model.BackupOperationResult
 import io.legado.app.domain.model.RestoreMode
 import io.legado.app.domain.model.RestoreOperationResult
 import io.legado.app.domain.model.RestorePreview
@@ -18,27 +19,22 @@ class WebDavBackupUseCase(
     }
 
     suspend fun test(): Boolean {
-        webDavBackupGateway.syncConfig()
         return webDavBackupGateway.test()
     }
 
-    suspend fun backup() {
-        webDavBackupGateway.syncConfig()
-        webDavBackupGateway.backup()
+    suspend fun backup(): BackupOperationResult {
+        return webDavBackupGateway.backup()
     }
 
     suspend fun getBackupNames(): List<String> {
-        webDavBackupGateway.syncConfig()
         return webDavBackupGateway.getBackupNames()
     }
 
     suspend fun getLatestBackup(): WebDavBackup? {
-        webDavBackupGateway.syncConfig()
         return webDavBackupGateway.getLatestBackup()
     }
 
     suspend fun restore(name: String): RestoreOperationResult {
-        webDavBackupGateway.syncConfig()
         return webDavBackupGateway.restore(name)
     }
 
@@ -48,12 +44,10 @@ class WebDavBackupUseCase(
         selectedCategories: Set<String> = emptySet(),
         categoryModes: Map<String, RestoreMode> = emptyMap(),
     ): RestoreOperationResult {
-        webDavBackupGateway.syncConfig()
         return webDavBackupGateway.restore(name, mode, selectedCategories, categoryModes)
     }
 
     suspend fun preview(name: String): RestorePreview {
-        webDavBackupGateway.syncConfig()
         return webDavBackupGateway.preview(name)
     }
 }

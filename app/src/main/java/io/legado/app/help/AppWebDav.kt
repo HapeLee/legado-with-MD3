@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.koin.core.context.GlobalContext
+import splitties.init.appCtx
 import java.io.File
 import java.net.URL
 import java.util.UUID
@@ -343,6 +344,7 @@ object AppWebDav {
         return BackupRestoreLock.withLock {
             val operationId = UUID.randomUUID().toString()
             var completeEmitted = false
+            var cancelled = false
             BackupRestoreProgressBus.emit(
                 BackupRestoreProgress(
                     operationId = operationId,
@@ -350,10 +352,13 @@ object AppWebDav {
                 )
             )
             try {
+                val scopeContext = currentCoroutineContext()
                 webDav.downloadTo(Backup.zipFilePath, true)
                 FileUtils.delete(Backup.backupPath)
                 File(Backup.zipFilePath).inputStream().use { input ->
-                    BackupZipExtractor.extract(input, File(Backup.backupPath))
+                    BackupZipExtractor.extract(input, File(Backup.backupPath)) {
+                        scopeContext.ensureActive()
+                    }
                 }
                 BackupRestoreProgressBus.emit(
                     BackupRestoreProgress(
@@ -376,8 +381,11 @@ object AppWebDav {
                     LocalConfig.lastBackup = System.currentTimeMillis()
                 }
                 result
+            } catch (e: CancellationException) {
+                cancelled = true
+                throw e
             } finally {
-                if (!completeEmitted) {
+                if (!completeEmitted && !cancelled) {
                     BackupRestoreProgressBus.emit(
                         BackupRestoreProgress(
                             operationId = operationId,
@@ -393,21 +401,42 @@ object AppWebDav {
 
     suspend fun previewWebDav(name: String): io.legado.app.domain.model.RestorePreview {
         val auth = requireAuthorization()
-        return BackupRestoreLock.withLock {
-            try {
-                WebDav(rootWebDavUrl + name, auth).downloadTo(Backup.zipFilePath, true)
-                FileUtils.delete(Backup.backupPath)
-                File(Backup.zipFilePath).inputStream().use { input ->
-                    BackupZipExtractor.extract(input, File(Backup.backupPath))
+        val operationId = UUID.randomUUID().toString()
+        val previewDir = File(appCtx.cacheDir, "webdav-preview-$operationId")
+        val zipFile = File(previewDir, "preview.zip")
+        val extractDir = File(previewDir, "extracted")
+        try {
+            val scopeContext = currentCoroutineContext()
+            BackupRestoreProgressBus.emit(
+                BackupRestoreProgress(
+                    operationId = operationId,
+                    stage = BackupRestoreStage.PREPARE,
+                    current = 1,
+                    total = 3,
+                )
+            )
+            previewDir.mkdirs()
+            WebDav(rootWebDavUrl + name, auth).downloadTo(zipFile.absolutePath, true)
+            scopeContext.ensureActive()
+            BackupRestoreProgressBus.emit(
+                BackupRestoreProgress(
+                    operationId = operationId,
+                    stage = BackupRestoreStage.READ_BACKUP,
+                    current = 2,
+                    total = 3,
+                )
+            )
+            zipFile.inputStream().use { input ->
+                BackupZipExtractor.extract(input, extractDir) {
+                    scopeContext.ensureActive()
                 }
-                if (!File(Backup.backupPath, "manifest.json").isFile) {
-                    downloadLegacyBackgrounds(File(Backup.backupPath, Backup.backgroundDirName))
-                }
-                Restore.previewUnzipped(Backup.backupPath)
-            } finally {
-                FileUtils.delete(Backup.zipFilePath)
-                FileUtils.delete(Backup.backupPath)
             }
+            if (!File(extractDir, "manifest.json").isFile) {
+                downloadLegacyBackgrounds(File(extractDir, Backup.backgroundDirName))
+            }
+            return Restore.previewUnzipped(extractDir.absolutePath)
+        } finally {
+            FileUtils.delete(previewDir)
         }
     }
 

@@ -194,7 +194,6 @@ class OnboardingViewModel(
             }
             try {
                 saveWebDavConfig()
-                webDavBackupUseCase.refreshConfig()
                 val names = webDavBackupUseCase.getBackupNames()
                 if (webDavBackupUseCase.isJianGuoYun && names.size > 700) {
                     appCtx.toastOnUi(R.string.onboarding_jianguoyun_limit)

@@ -50,4 +50,32 @@ class BackupRestoreProgressMergerTest {
         assertEquals(2, merged.warnings)
         assertEquals(2, merged.failures)
     }
+
+    @Test
+    fun `same operation keeps cumulative warnings and failures monotonic when incoming has total`() {
+        val previous = BackupRestoreProgress(
+            operationId = "same",
+            stage = BackupRestoreStage.RESTORE_DATABASE,
+            current = 2,
+            total = 5,
+            warnings = 3,
+            failures = 1,
+        )
+        val incoming = BackupRestoreProgress(
+            operationId = "same",
+            stage = BackupRestoreStage.REFRESH_RUNTIME,
+            current = 5,
+            total = 5,
+            warnings = 1,
+            failures = 0,
+        )
+
+        val merged = BackupRestoreProgressMerger.merge(previous, incoming)
+
+        assertEquals(BackupRestoreStage.REFRESH_RUNTIME, merged.stage)
+        assertEquals(5, merged.current)
+        assertEquals(5, merged.total)
+        assertEquals(3, merged.warnings)
+        assertEquals(1, merged.failures)
+    }
 }
