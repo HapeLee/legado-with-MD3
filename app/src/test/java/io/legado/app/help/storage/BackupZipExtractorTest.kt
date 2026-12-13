@@ -87,6 +87,60 @@ class BackupZipExtractorTest {
         }
     }
 
+    @Test
+    fun `rejects backslash traversal, drive prefix, case-insensitive duplicates, and entry or total limits`() {
+        val target = folder.newFolder("target")
+
+        listOf("..\\outside.txt", "C:\\evil.txt", "D:relative.txt").forEach { entry ->
+            assertThrows(IllegalStateException::class.java) {
+                BackupZipExtractor.extract(ByteArrayInputStream(zipOf(entry to "bad")), target)
+            }
+        }
+
+        assertThrows(IllegalStateException::class.java) {
+            BackupZipExtractor.extract(
+                ByteArrayInputStream(zipOf("A.txt" to "1", "a.txt" to "2")),
+                target,
+            )
+        }
+
+        assertThrows(IllegalStateException::class.java) {
+            BackupZipExtractor.extract(
+                input = ByteArrayInputStream(zipOf("1.txt" to "1", "2.txt" to "2", "3.txt" to "3")),
+                targetDir = target,
+                limits = BackupZipExtractor.Limits(maxEntryCount = 2),
+            )
+        }
+
+        assertThrows(IllegalStateException::class.java) {
+            BackupZipExtractor.extract(
+                input = ByteArrayInputStream(zipOf("1.txt" to "1234", "2.txt" to "5678")),
+                targetDir = target,
+                limits = BackupZipExtractor.Limits(maxEntryBytes = 10, maxTotalBytes = 6),
+            )
+        }
+    }
+
+    @Test
+    fun `filter extracts matching entries only and validate checks zip without writing files`() {
+        val target = folder.newFolder("filtered")
+        val validZip = zipOf("bookshelf.json" to "[]", "background/bg.png" to "img")
+
+        val extracted = BackupZipExtractor.extract(
+            input = ByteArrayInputStream(validZip),
+            targetDir = target,
+            filter = { it == "bookshelf.json" },
+        )
+
+        assertEquals(1, extracted.size)
+        assertTrue(File(target, "bookshelf.json").isFile)
+        assertFalse(File(target, "background/bg.png").exists())
+
+        assertTrue(BackupZipExtractor.validate(ByteArrayInputStream(validZip)))
+        assertFalse(BackupZipExtractor.validate(ByteArrayInputStream(zipOf("../bad.txt" to "x"))))
+        assertFalse(BackupZipExtractor.validate(ByteArrayInputStream(zipOf())))
+    }
+
     private fun zipOf(vararg entries: Pair<String, String>): ByteArray {
         val output = ByteArrayOutputStream()
         ZipOutputStream(output).use { zip ->

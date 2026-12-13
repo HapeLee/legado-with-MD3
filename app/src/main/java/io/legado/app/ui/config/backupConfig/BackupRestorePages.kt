@@ -64,6 +64,7 @@ internal fun backupCategoryStatusTitle(status: BackupCategoryStatus): Int = when
     BackupCategoryStatus.WRITTEN,
     BackupCategoryStatus.CONFIGURED -> R.string.backup_category_status_backed_up
     BackupCategoryStatus.EMPTY -> R.string.backup_manifest_status_empty
+    BackupCategoryStatus.FAILED -> R.string.restore_result_status_failed
 }
 
 @Composable
@@ -216,6 +217,7 @@ internal fun backupCategoryStatusColor(status: BackupCategoryStatus): Color = wh
     BackupCategoryStatus.WRITTEN,
     BackupCategoryStatus.CONFIGURED -> LegadoTheme.colorScheme.primary
     BackupCategoryStatus.EMPTY -> LegadoTheme.colorScheme.onSurface
+    BackupCategoryStatus.FAILED -> stableRestoreErrorColor()
 }
 
 @Composable

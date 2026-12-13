@@ -83,6 +83,43 @@ internal object BackupZipExtractor {
         return files
     }
 
+    /** 校验 ZIP 压缩包路径、重名与大小上限但不落盘写文件；用于清空恢复前置门禁。 */
+    fun validate(
+        input: InputStream,
+        limits: Limits = Limits(),
+    ): Boolean = runCatching {
+        val normalizedNames = hashSetOf<String>()
+        var entryCount = 0
+        var totalBytes = 0L
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+
+        ZipInputStream(input.buffered()).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                entryCount++
+                check(entryCount <= limits.maxEntryCount) { "备份 ZIP 条目数量超过限制" }
+                val normalizedName = normalizeEntryName(entry.name)
+                val duplicateKey = normalizedName.lowercase(Locale.ROOT)
+                check(normalizedNames.add(duplicateKey)) { "备份 ZIP 存在重复条目：$normalizedName" }
+                if (entry.isDirectory) continue
+
+                var entryBytes = 0L
+                while (true) {
+                    val read = zip.read(buffer)
+                    if (read < 0) break
+                    entryBytes += read
+                    totalBytes += read
+                    check(entryBytes <= limits.maxEntryBytes) {
+                        "备份 ZIP 单个条目超过大小限制：$normalizedName"
+                    }
+                    check(totalBytes <= limits.maxTotalBytes) { "备份 ZIP 解压总大小超过限制" }
+                }
+            }
+        }
+        check(entryCount > 0) { "备份文件不是有效的 ZIP 压缩包或为空" }
+        true
+    }.getOrDefault(false)
+
     private fun normalizeEntryName(rawName: String): String {
         check(rawName.isNotBlank() && '\u0000' !in rawName) {
             "备份 ZIP 条目名称无效"

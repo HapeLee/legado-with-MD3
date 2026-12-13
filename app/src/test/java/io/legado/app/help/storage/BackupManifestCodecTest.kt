@@ -4,6 +4,7 @@ import com.google.gson.JsonParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -90,5 +91,37 @@ class BackupManifestCodecTest {
         assertTrue(root.has("数据内容"))
         assertFalse(root.has("配置与设置"))
         assertFalse(root.has("资源文件"))
+    }
+
+    @Test
+    fun `missing status, stable id fallback, and malformed json are handled properly`() {
+        val document = BackupManifestDocument(
+            formatVersion = BACKUP_MANIFEST_FORMAT_VERSION,
+            appVersion = "3.26.28",
+            createdAt = 1_764_950_400_000L,
+            categories = listOf(
+                BackupManifestCategory("bookSource", BACKUP_MANIFEST_STATUS_MISSING, null),
+            ),
+        )
+        val parsed = BackupManifestCodec.fromJson(BackupManifestCodec.toJson(document))
+        assertNotNull(parsed)
+        assertEquals(
+            listOf(BackupManifestCategory("bookSource", BACKUP_MANIFEST_STATUS_MISSING, null)),
+            parsed!!.categories,
+        )
+
+        assertEquals("bookSource", BackupManifestCodec.categoryIdForDisplayName("bookSource"))
+        assertEquals("unknownDisplayName", BackupManifestCodec.categoryIdForDisplayName("unknownDisplayName"))
+
+        val withExplicitId = BackupManifestCodec.fromJson(
+            """{"备份信息":{"备份格式版本":1},"数据内容":[{"id":"bookshelf","名称":"微调后的书架名称","状态":"已备份","数量":5}]}"""
+        )
+        assertEquals(
+            listOf(BackupManifestCategory("bookshelf", BACKUP_MANIFEST_STATUS_DATA, 5)),
+            withExplicitId!!.categories,
+        )
+
+        assertNull(BackupManifestCodec.fromJson("{bad json"))
+        assertNull(BackupManifestCodec.fromJson("""{"unrelated":true}"""))
     }
 }

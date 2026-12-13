@@ -1,7 +1,11 @@
 package io.legado.app.help.storage
 
+import com.google.gson.JsonParser
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.local.preferences.LocalPreferencesKeys
 import org.junit.Rule
@@ -135,5 +139,35 @@ class BackupConfigPayloadCodecTest {
         )
 
         assertEquals(mapOf("ordinarySetting" to "kept"), settingsValues)
+    }
+
+    @Test
+    fun `encodeCategory and decodeCategory preserve extras and reject unsupported versions or types`() {
+        val encoded = BackupConfigPayloadCodec.encodeCategory(
+            values = mapOf(
+                PreferKey.appTheme to "3",
+                "unsupportedPair" to ("a" to "b"),
+            ),
+            extras = mapOf("themes" to JsonParser.parseString("""[{"themeName":"Mochi"}]""")),
+        )
+        assertEquals(setOf("unsupportedPair"), encoded.unsupportedKeys)
+
+        val file = File(folder.root, BackupConfigPayloadCodec.themeConfigPayloadFileName)
+        file.writeText(encoded.json!!)
+        val loaded = BackupConfigPayloadCodec.readCategoryPayload(
+            folder.root,
+            BackupConfigPayloadCodec.themeConfigPayloadFileName,
+        )
+        assertNotNull(loaded)
+        assertEquals(mapOf(PreferKey.appTheme to "3"), loaded!!.values)
+        assertTrue(loaded.extras.containsKey("themes"))
+        assertEquals("Mochi", loaded.extras["themes"]!!.asJsonArray[0].asJsonObject.get("themeName").asString)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            BackupConfigPayloadCodec.decodeCategory("""{"formatVersion":2,"values":{}}""")
+        }
+        assertThrows(IllegalStateException::class.java) {
+            BackupConfigPayloadCodec.decodeCategory("""{"values":{}}""")
+        }
     }
 }

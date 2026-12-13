@@ -4,10 +4,18 @@ import com.google.gson.JsonParser
 import io.legado.app.utils.GSON
 import io.legado.app.utils.fromJsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 
 class BackupResourceMarkerPolicyTest {
+
+    @get:Rule
+    val folder = TemporaryFolder()
 
     @Test
     fun `resolves backup resource markers and escapes target paths`() {
@@ -87,5 +95,75 @@ class BackupResourceMarkerPolicyTest {
             "/data/config-resources/bookmark_badge/star.png",
             parsed.get("bookmarkBadgeImage").asString,
         )
+    }
+
+    @Test
+    fun `rejects unsafe relative resource paths and directory traversal`() {
+        val root = folder.newFolder("config-resources")
+        val outsideFile = File(folder.root, "secret.txt").apply { writeText("secret") }
+        val insideFile = File(root, "read_menu_icons/ok.png").apply {
+            parentFile?.mkdirs()
+            writeText("ok")
+        }
+
+        val unsafePaths = listOf(
+            "",
+            "   ",
+            ".",
+            "..",
+            "../secret.txt",
+            "a/../b.png",
+            "/etc/passwd",
+            "\\windows\\system32",
+            "a\\b.png",
+            "C:drive.png",
+            "content:evil",
+            "a//b.png",
+            "a/b/",
+            "bad\u0000.png",
+            "a".repeat(513),
+        )
+        unsafePaths.forEach { path ->
+            assertFalse("expected unsafe: $path", BackupResourceMarkerPolicy.isSafeRelativeResourcePath(path))
+            assertNull("expected null file: $path", BackupResourceMarkerPolicy.resolveSafeResourceFile(root, path))
+        }
+
+        val resolved = BackupResourceMarkerPolicy.resolveSafeResourceFile(root, "read_menu_icons/ok.png")
+        assertEquals(insideFile.canonicalFile, resolved)
+        assertTrue(outsideFile.isFile)
+
+        val extracted = BackupResourceMarkerPolicy.resourceMarkerPaths(
+            """{"a":"backup-resource:../secret.txt","b":"backup-resource:read_menu_icons/ok.png","c":"backup-resource:C:foo"}"""
+        )
+        assertEquals(setOf("read_menu_icons/ok.png"), extracted)
+    }
+
+    @Test
+    fun `rewriteReadSettingsResources updates icon maps and badge without prefix collisions`() {
+        val raw = """
+            {
+              "formatVersion": 1,
+              "settings": {
+                "readMenuCustomIcons": "{\"a\":\"/icons/a\",\"a2\":\"/icons/a_2\"}",
+                "titleBarCustomIcons": "{\"t\":\"/icons/t\"}",
+                "bookmarkBadgeImage": "/icons/a"
+              }
+            }
+        """.trimIndent()
+
+        val rewritten = BackupResourceMarkerPolicy.rewriteReadSettingsResources(
+            json = raw,
+            readMenuIconMarkers = mapOf("a" to "read_menu_icons/a"),
+            titleBarIconMarkers = emptyMap(),
+            bookmarkBadgeMarker = "bookmark_badge/badge.png",
+        )
+
+        val settings = JsonParser.parseString(rewritten).asJsonObject.getAsJsonObject("settings")
+        val menuIcons = GSON.fromJsonObject<Map<String, String>>(settings.get("readMenuCustomIcons").asString)
+            .getOrThrow()
+        assertEquals("backup-resource:read_menu_icons/a", menuIcons["a"])
+        assertEquals("/icons/a_2", menuIcons["a2"])
+        assertEquals("{\"t\":\"/icons/t\"}", settings.get("titleBarCustomIcons").asString)
+        assertEquals("backup-resource:bookmark_badge/badge.png", settings.get("bookmarkBadgeImage").asString)
     }
 }

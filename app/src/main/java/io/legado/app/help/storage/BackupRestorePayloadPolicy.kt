@@ -1,5 +1,6 @@
 package io.legado.app.help.storage
 
+import com.google.gson.JsonParser
 import java.io.File
 
 /**
@@ -16,14 +17,48 @@ internal object BackupRestorePayloadPolicy {
         if (expectedFiles.isEmpty()) return false
         if (expectedFiles.any { !it.isFile }) return false
         return expectedFiles.all { file ->
-            if (file.name in BackupConfigPayloadCodec.preferenceFileByCategory.values) {
-                runCatching {
-                    BackupConfigPayloadCodec.readCategoryPayload(root, file.name)
-                }.getOrNull() != null
-            } else {
-                BackupManifestScanner.countPayloadItems(file) != null ||
-                    (category == "server" && file.length() > 0)
+            when {
+                file.name in BackupConfigPayloadCodec.preferenceFileByCategory.values -> {
+                    runCatching {
+                        BackupConfigPayloadCodec.readCategoryPayload(root, file.name)
+                    }.getOrNull() != null
+                }
+                file.name == BackupRestoreCategoryCatalog.readSettingsFileName -> {
+                    isValidReaderSettingsPayload(file)
+                }
+                file.name == BackupRestoreCategoryCatalog.legacyReadConfigFileName -> {
+                    runCatching {
+                        JsonParser.parseString(file.readText()).isJsonArray
+                    }.getOrDefault(false)
+                }
+                file.name == BackupRestoreCategoryCatalog.legacyShareReadConfigFileName -> {
+                    runCatching {
+                        JsonParser.parseString(file.readText()).isJsonObject
+                    }.getOrDefault(false)
+                }
+                category == "server" -> {
+                    BackupManifestScanner.countPayloadItems(file) != null ||
+                        runCatching {
+                            file.length() > 0 && file.readText().isNotBlank()
+                        }.getOrDefault(false)
+                }
+                else -> BackupManifestScanner.countPayloadItems(file) != null
             }
         }
     }
+
+    private fun isValidReaderSettingsPayload(file: File): Boolean = runCatching {
+        val root = JsonParser.parseString(file.readText())
+            .takeIf { it.isJsonObject }?.asJsonObject ?: return@runCatching false
+        val formatVersion = root.get("formatVersion")
+            ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
+            ?.asInt
+        if (formatVersion != 1) return@runCatching false
+        if (root.get("settings")?.isJsonObject != true) return@runCatching false
+        val styles = root.get("styles")
+        if (styles != null && !styles.isJsonNull && !styles.isJsonArray) return@runCatching false
+        val shareStyle = root.get("shareStyle")
+        if (shareStyle != null && !shareStyle.isJsonNull && !shareStyle.isJsonObject) return@runCatching false
+        true
+    }.getOrDefault(false)
 }

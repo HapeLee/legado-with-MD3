@@ -4,25 +4,89 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import io.legado.app.utils.GSON
 import io.legado.app.utils.fromJsonObject
+import java.io.File
 
 /** 备份资源标记、阅读资源和高亮规则外部资源的映射规则。 */
 internal object BackupResourceMarkerPolicy {
+
+    private const val MAX_RELATIVE_PATH_LENGTH = 512
 
     private val markerPattern = Regex("""backup-resource:([^"'\\\n\r]+)""")
 
     private val nestedJsonIconFields = setOf("readMenuCustomIcons", "titleBarCustomIcons")
 
-    /** 提取备份载荷中实际引用的资源相对路径。 */
+    /**
+     * 校验 `backup-resource:` 标记后的相对路径是否安全：
+     * 拒绝空串、空白、控制字符、反斜杠、冒号/盘符、绝对路径、`.`/`..` 及超长路径。
+     */
+    fun isSafeRelativeResourcePath(relativePath: String): Boolean {
+        if (relativePath.isBlank() || relativePath.length > MAX_RELATIVE_PATH_LENGTH) return false
+        if (relativePath.any { it.code < 0x20 || it.code == 0x7F }) return false
+        if ('\\' in relativePath || ':' in relativePath) return false
+        if (relativePath.startsWith('/') || relativePath.endsWith('/')) return false
+        val segments = relativePath.split('/')
+        return segments.all { it.isNotEmpty() && it != "." && it != ".." }
+    }
+
+    /** 将受限相对路径解析为 [rootDir] 内的规范文件；越界或非法路径返回 `null`。 */
+    fun resolveSafeResourceFile(rootDir: File, relativePath: String): File? {
+        if (!isSafeRelativeResourcePath(relativePath)) return null
+        val canonicalRoot = runCatching { rootDir.canonicalFile }.getOrNull() ?: return null
+        val candidate = runCatching { File(canonicalRoot, relativePath).canonicalFile }.getOrNull()
+            ?: return null
+        val rootPath = canonicalRoot.path
+        val prefix = if (rootPath.endsWith(File.separator)) rootPath else rootPath + File.separator
+        return candidate.takeIf { it.path.startsWith(prefix) }
+    }
+
+    /** 提取备份载荷中实际引用的安全资源相对路径。 */
     fun resourceMarkerPaths(json: String): Set<String> =
         markerPattern.findAll(json)
             .map { it.groupValues[1] }
+            .filter(::isSafeRelativeResourcePath)
             .toSet()
+
     private val highlightResourceFields = setOf("fontPath", "bgImage")
 
     fun resolveMarkers(json: String, resolvePath: (String) -> String): String =
         markerPattern.replace(json) { match ->
             resolvePath(match.groupValues[1]).replace("\\", "\\\\")
         }
+
+    /**
+     * 按 JSON 字段语义把已复制的阅读设置资源写入 `backup-resource:` 标记，
+     * 消除裸字符串替换导致的前缀碰撞与嵌套 JSON 转义破坏。
+     */
+    fun rewriteReadSettingsResources(
+        json: String,
+        readMenuIconMarkers: Map<String, String>,
+        titleBarIconMarkers: Map<String, String>,
+        bookmarkBadgeMarker: String?,
+    ): String {
+        val root = runCatching { JsonParser.parseString(json) }.getOrNull()
+            ?.takeIf { it.isJsonObject }?.asJsonObject
+            ?: return json
+        val settingsObj = root.get("settings")?.takeIf { it.isJsonObject }?.asJsonObject ?: root
+
+        fun rewriteIconMap(fieldName: String, markers: Map<String, String>) {
+            if (markers.isEmpty()) return
+            val raw = settingsObj.get(fieldName)
+                ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+                ?.asString ?: return
+            val iconMap = GSON.fromJsonObject<Map<String, String>>(raw).getOrNull() ?: return
+            val updated = iconMap.mapValues { (key, value) ->
+                markers[key]?.let { "backup-resource:$it" } ?: value
+            }
+            settingsObj.addProperty(fieldName, GSON.toJson(updated))
+        }
+
+        rewriteIconMap("readMenuCustomIcons", readMenuIconMarkers)
+        rewriteIconMap("titleBarCustomIcons", titleBarIconMarkers)
+        if (bookmarkBadgeMarker != null) {
+            settingsObj.addProperty("bookmarkBadgeImage", "backup-resource:$bookmarkBadgeMarker")
+        }
+        return root.toString()
+    }
 
     /**
      * 按 JSON 字段语义解析阅读设置中的资源标记，避免嵌套 JSON 字符串（如自定义图标映射）

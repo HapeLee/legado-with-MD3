@@ -254,4 +254,27 @@ class BackupManifestScannerTest {
             readBackupConfigXml(entityOnlyFile)
         }
     }
+
+    @Test
+    fun `unknown manifest display name does not become missing and disk payload still scans`() {
+        val root = folder.root
+        File(root, "bookshelf.json").writeText("[{},{}]")
+        File(root, BACKUP_MANIFEST_FILE_NAME).writeText(
+            """
+            {
+              "备份信息": { "备份格式版本": 1 },
+              "数据内容": [
+                { "名称": "未来微调名称", "状态": "已备份", "数量": 2 }
+              ]
+            }
+            """.trimIndent(),
+        )
+
+        val scan = BackupManifestScanner.scan(root)
+        val byId = scan.categories.associateBy { it.id }
+
+        assertFalse(byId.containsKey("未来微调名称"))
+        assertEquals(BACKUP_MANIFEST_STATUS_DATA, byId.getValue("bookshelf").status)
+        assertEquals(2, byId.getValue("bookshelf").itemCount)
+    }
 }

@@ -1,5 +1,6 @@
 package io.legado.app.help.storage
 
+import io.legado.app.domain.model.RestoreCategoryStatus
 import io.legado.app.domain.model.RestoreMode
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -62,6 +63,100 @@ class RestoreModeResolverTest {
                 RestoreMode.BY_CATEGORY,
                 "bookSource",
                 mapOf("bookSource" to RestoreMode.CLEAR_THEN_RESTORE),
+            ),
+        )
+    }
+
+    @Test
+    fun `associated hidden resource mode tracks dependent categories in BY_CATEGORY mode`() {
+        assertEquals(
+            RestoreMode.USE_BACKUP,
+            RestoreModeResolver.resolveAssociatedResourceMode(
+                globalMode = RestoreMode.BY_CATEGORY,
+                resourceCategory = "configResources",
+                categoryModes = mapOf("themeConfig" to RestoreMode.USE_BACKUP),
+                dependentCategoryNeedsRestore = true,
+            ),
+        )
+        assertEquals(
+            RestoreMode.KEEP_APPLICATION,
+            RestoreModeResolver.resolveAssociatedResourceMode(
+                globalMode = RestoreMode.BY_CATEGORY,
+                resourceCategory = "configResources",
+                categoryModes = emptyMap(),
+                dependentCategoryNeedsRestore = false,
+            ),
+        )
+        assertEquals(
+            RestoreMode.CLEAR_THEN_RESTORE,
+            RestoreModeResolver.resolveAssociatedResourceMode(
+                globalMode = RestoreMode.CLEAR_THEN_RESTORE,
+                resourceCategory = "backgroundResources",
+                categoryModes = emptyMap(),
+                dependentCategoryNeedsRestore = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `default selected categories include explicit empty categories only in CLEAR_THEN_RESTORE`() {
+        val categories = linkedMapOf(
+            "bookshelf" to 5,
+            "bookmark" to 0,
+            "themeConfig" to 2,
+            "configResources" to 3,
+            "bookSource" to 1,
+            "rssSource" to 1,
+        )
+        val deps = mapOf("themeConfig" to setOf("configResources"))
+
+        val mergeSelected = RestoreModeResolver.selectDefaultRestoreCategories(
+            categories = categories,
+            emptyCategories = setOf("bookmark"),
+            missingCategories = setOf("bookSource"),
+            ignoredCategories = setOf("rssSource"),
+            associatedResourceCategoryIds = setOf("configResources", "backgroundResources"),
+            resourceDependencies = deps,
+            mode = RestoreMode.USE_BACKUP,
+        )
+        assertEquals(setOf("bookshelf", "themeConfig", "configResources"), mergeSelected)
+
+        val clearSelected = RestoreModeResolver.selectDefaultRestoreCategories(
+            categories = categories,
+            emptyCategories = setOf("bookmark"),
+            missingCategories = setOf("bookSource"),
+            ignoredCategories = setOf("rssSource"),
+            associatedResourceCategoryIds = setOf("configResources", "backgroundResources"),
+            resourceDependencies = deps,
+            mode = RestoreMode.CLEAR_THEN_RESTORE,
+        )
+        assertEquals(setOf("bookshelf", "bookmark", "themeConfig", "configResources"), clearSelected)
+    }
+
+    @Test
+    fun `empty backup keeping local data resolves to UNCHANGED rather than EMPTY`() {
+        assertEquals(
+            RestoreCategoryStatus.EMPTY,
+            resolveRestoreCategoryStatus(
+                isSelected = true,
+                isIgnored = false,
+                hasFailure = false,
+                manifestStatus = BACKUP_MANIFEST_STATUS_EMPTY,
+                backupCount = 0,
+                unchanged = true,
+                afterCount = 0,
+            ),
+        )
+        assertEquals(
+            RestoreCategoryStatus.UNCHANGED,
+            resolveRestoreCategoryStatus(
+                isSelected = true,
+                isIgnored = false,
+                hasFailure = false,
+                manifestStatus = BACKUP_MANIFEST_STATUS_EMPTY,
+                backupCount = 0,
+                unchanged = true,
+                afterCount = 12,
             ),
         )
     }

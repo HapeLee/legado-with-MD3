@@ -129,11 +129,15 @@ object BackupManifestCodec {
     private val categoryIdByDisplayName: Map<String, String> =
         categoryDisplayNameById.entries.associate { (id, name) -> name to id }
 
+    fun isKnownCategoryId(categoryId: String): Boolean =
+        categoryId in categoryDisplayNameById
+
     fun displayNameForCategory(categoryId: String): String =
         categoryDisplayNameById[categoryId] ?: categoryId
 
     fun categoryIdForDisplayName(displayName: String): String {
         val trimmed = displayName.trim()
+        if (trimmed in categoryDisplayNameById) return trimmed
         return categoryIdByDisplayName[trimmed] ?: trimmed
     }
 
@@ -195,9 +199,11 @@ object BackupManifestCodec {
                 ?.asJsonArray
                 ?.mapNotNull { entry ->
                     val obj = entry.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
+                    val rawId = obj.stringOrNull("id")?.trim()?.takeIf(::isKnownCategoryId)
                     val rawName = obj.stringOrNull(KEY_CATEGORY_NAME)?.takeIf { it.isNotBlank() }
+                        ?: rawId
                         ?: return@mapNotNull null
-                    val id = categoryIdForDisplayName(rawName)
+                    val id = rawId ?: categoryIdForDisplayName(rawName)
                     val parsedStatus = statusCodeFor(obj.stringOrNull(KEY_CATEGORY_STATUS))
                     val status = if (
                         parsedStatus == BACKUP_MANIFEST_STATUS_DATA &&

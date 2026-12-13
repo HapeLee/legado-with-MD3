@@ -142,4 +142,52 @@ class RestoreChangeStatsCalculatorTest {
         assertEquals(1, stats.updatedCount)
         assertEquals(0, stats.deletedCount)
     }
+
+    @Test
+    fun `counts readRecord three tables, bookmark and marking, and themeConfigExtras`() {
+        val readRecordStats = RestoreChangeStatsCalculator.calculate(
+            category = "readRecord",
+            before = mapOf(
+                "readRecord" to """[{"deviceId":"local","bookName":"A","bookAuthor":"X","readTime":10}]""",
+                "readRecordDetail" to """[{"deviceId":"local","bookName":"A","bookAuthor":"X","date":"2026-12-01","readTime":10}]""",
+                "readRecordSession" to """[{"deviceId":"local","bookName":"A","bookAuthor":"X","bookUrl":"u1","startTime":1,"endTime":2,"words":100}]""",
+            ),
+            after = mapOf(
+                "readRecord" to """[{"deviceId":"local","bookName":"A","bookAuthor":"X","readTime":20}]""",
+                "readRecordDetail" to """[{"deviceId":"local","bookName":"A","bookAuthor":"X","date":"2026-12-01","readTime":10}]""",
+                "readRecordSession" to """[{"deviceId":"local","bookName":"A","bookAuthor":"X","bookUrl":"u1","startTime":1,"endTime":2,"words":100},{"deviceId":"local","bookName":"A","bookAuthor":"X","bookUrl":"u1","startTime":3,"endTime":4,"words":50}]""",
+            ),
+        )
+        assertEquals(1, readRecordStats.addedCount)
+        assertEquals(1, readRecordStats.updatedCount)
+        assertEquals(0, readRecordStats.deletedCount)
+
+        val bookmarkStats = RestoreChangeStatsCalculator.calculate(
+            category = "bookmark",
+            before = mapOf(
+                "bookmark" to """[{"time":1,"bookName":"A","bookAuthor":"X","chapterName":"C1"}]""",
+                "bookMarking" to """[{"id":1,"bookName":"A","bookAuthor":"X","note":"old"}]""",
+            ),
+            after = mapOf(
+                "bookmark" to """[{"time":1,"bookName":"A","bookAuthor":"X","chapterName":"C1"}]""",
+                "bookMarking" to """[{"id":1,"bookName":"A","bookAuthor":"X","note":"new"},{"id":2,"bookName":"A","bookAuthor":"X","note":"added"}]""",
+            ),
+        )
+        assertEquals(1, bookmarkStats.addedCount)
+        assertEquals(1, bookmarkStats.updatedCount)
+        assertEquals(0, bookmarkStats.deletedCount)
+
+        val themeStats = RestoreChangeStatsCalculator.calculate(
+            category = "themeConfig",
+            before = mapOf(
+                "themeConfigExtras" to """[{"themeName":"Day","primaryColor":"#111111"},{"themeName":"Removed","primaryColor":"#222222"}]""",
+            ),
+            after = mapOf(
+                "themeConfigExtras" to """[{"themeName":"Day","primaryColor":"#333333"},{"themeName":"Added","primaryColor":"#444444"}]""",
+            ),
+        )
+        assertEquals(1, themeStats.addedCount)
+        assertEquals(1, themeStats.updatedCount)
+        assertEquals(1, themeStats.deletedCount)
+    }
 }

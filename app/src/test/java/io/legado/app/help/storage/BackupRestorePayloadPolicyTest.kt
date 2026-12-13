@@ -1,8 +1,10 @@
 package io.legado.app.help.storage
 
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import com.google.gson.JsonParser
+import io.legado.app.model.BookCover
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -116,5 +118,46 @@ class BackupRestorePayloadPolicyTest {
                 root,
             ),
         )
+    }
+
+    @Test
+    fun `server and readerSettings payload policies reject blank or malformed payloads`() {
+        val root = folder.root
+        val serversFile = File(root, "servers.json")
+
+        serversFile.writeText("   ")
+        assertFalse(BackupRestorePayloadPolicy.hasCompleteRestorablePayloadGroup("server", root))
+
+        serversFile.writeText("ZW5jcnlwdGVk")
+        assertTrue(BackupRestorePayloadPolicy.hasCompleteRestorablePayloadGroup("server", root))
+
+        val readerFile = File(root, BackupRestoreCategoryCatalog.readSettingsFileName)
+        readerFile.writeText("""{"formatVersion":2,"settings":{}}""")
+        assertFalse(BackupRestorePayloadPolicy.hasCompleteRestorablePayloadGroup("readSettings", root))
+
+        readerFile.writeText("""{"formatVersion":1,"settings":{},"styles":{}}""")
+        assertFalse(BackupRestorePayloadPolicy.hasCompleteRestorablePayloadGroup("readSettings", root))
+
+        readerFile.writeText("""{"formatVersion":1,"settings":{},"shareStyle":[]}""")
+        assertFalse(BackupRestorePayloadPolicy.hasCompleteRestorablePayloadGroup("readSettings", root))
+
+        readerFile.writeText("""{"formatVersion":1,"settings":{},"styles":[],"shareStyle":{}}""")
+        assertTrue(BackupRestorePayloadPolicy.hasCompleteRestorablePayloadGroup("readSettings", root))
+    }
+
+    @Test
+    fun `BookCover validateCoverRuleJson preserves unknown fields and rejects missing required fields`() {
+        assertFalse(BookCover.validateCoverRuleJson("{}"))
+        assertTrue(
+            BookCover.validateCoverRuleJson(
+                """{"enable":true,"searchUrl":"https://example.com/s?q={{key}}","coverRule":"img@src","customField":"kept"}"""
+            )
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            BookCover.validateCoverRuleJson("""{"enable":true}""")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BookCover.validateCoverRuleJson("[]")
+        }
     }
 }

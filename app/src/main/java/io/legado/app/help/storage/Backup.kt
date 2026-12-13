@@ -571,7 +571,7 @@ object Backup {
                     ?: error("配置类别 $category 没有独立偏好载荷")
                 val extras = when (category) {
                     BackupConfig.configCategoryTheme -> mapOf(
-                        "themes" to GSON.toJsonTree(ThemeConfigStore.configList),
+                        "themes" to GSON.toJsonTree(ThemeConfigStore.snapshotConfigs()),
                     )
                     BackupConfig.configCategoryCover -> mapOf(
                         "rules" to GSON.toJsonTree(BookCover.getCoverRule()),
@@ -654,7 +654,12 @@ object Backup {
         backupBackgrounds(backupPath)
         backupBubblePackages(backupPath)
         emitBackupProgress(BackupRestoreStage.GENERATE_MANIFEST)
-        writeBackupManifest(backupPath, serverItemCount)
+        val missingManifestCategories = writeBackupManifest(backupPath, serverItemCount)
+        if (missingManifestCategories.isNotEmpty()) {
+            failedConfigKeys += configReportKeys.filter { key ->
+                BackupConfig.configCategoryForKey(key) in missingManifestCategories
+            }
+        }
         val zipFileName = getNowZipFileName()
         emitBackupProgress(BackupRestoreStage.GENERATE_ZIP)
         val paths = (
@@ -732,6 +737,7 @@ object Backup {
                         status = when (category.status) {
                             BACKUP_MANIFEST_STATUS_EMPTY -> BackupCategoryStatus.EMPTY
                             BACKUP_MANIFEST_STATUS_CONFIGURED -> BackupCategoryStatus.CONFIGURED
+                            BACKUP_MANIFEST_STATUS_MISSING -> BackupCategoryStatus.FAILED
                             else -> BackupCategoryStatus.WRITTEN
                         },
                     )
@@ -892,49 +898,96 @@ object Backup {
         return failures
     }
 
+    private sealed interface ReaderResourceTarget {
+        data class ReadMenuIcon(val key: String) : ReaderResourceTarget
+        data class TitleBarIcon(val key: String) : ReaderResourceTarget
+        data object BookmarkBadge : ReaderResourceTarget
+    }
+
     /** 复制阅读菜单、顶栏和书签徽标引用的本地资源，并把备份内的引用改成稳定标记。 */
     private suspend fun backupReaderResources(path: String) {
         val settingsFile = File(path, BackupRestoreCategoryCatalog.readSettingsFileName)
         if (!settingsFile.isFile) return
         val references = buildList {
             ReadBookConfig.readMenuCustomIcons.forEach { (id, value) ->
-                add("read_menu_icons/$id" to value)
+                val safeId = if (
+                    '/' !in id &&
+                    BackupResourceMarkerPolicy.isSafeRelativeResourcePath("read_menu_icons/$id")
+                ) {
+                    id
+                } else {
+                    id.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "icon" }
+                }
+                add(Triple(ReaderResourceTarget.ReadMenuIcon(id), "read_menu_icons/$safeId", value))
             }
             ReadBookConfig.titleBarCustomIcons.forEach { (id, value) ->
-                add("title_bar_icons/$id" to value)
+                val safeId = if (
+                    '/' !in id &&
+                    BackupResourceMarkerPolicy.isSafeRelativeResourcePath("title_bar_icons/$id")
+                ) {
+                    id
+                } else {
+                    id.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "icon" }
+                }
+                add(Triple(ReaderResourceTarget.TitleBarIcon(id), "title_bar_icons/$safeId", value))
             }
             GlobalContext.get().get<ReadSettingsGateway>().currentSettings.bookmarkBadgeImage
                 .takeIf { it.isNotBlank() }
-                ?.let { add("bookmark_badge/${File(it).name}" to it) }
+                ?.let { source ->
+                    val sourceUri = source.takeIf { it.startsWith("content://") }?.let(Uri::parse)
+                    val rawName = if (sourceUri != null) {
+                        DocumentFile.fromSingleUri(appCtx, sourceUri)?.name
+                            ?: sourceUri.lastPathSegment?.substringAfterLast('/')
+                    } else {
+                        File(source).name
+                    }
+                    val safeName = rawName
+                        ?.takeIf { it.isNotBlank() }
+                        ?.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                        ?: "badge"
+                    add(Triple(ReaderResourceTarget.BookmarkBadge, "bookmark_badge/$safeName", source))
+                }
         }
         if (references.isEmpty()) return
         val resourceRoot = File(path, configResourceDirName)
-        val copied = copyResourcesConcurrently(references) { (relativePath, sourcePath) ->
+        val copied = copyResourcesConcurrently(references) { (targetKey, relativePath, sourcePath) ->
             val sourceUri = sourcePath.takeIf { it.startsWith("content://") }?.let(Uri::parse)
             val sourceFile = sourceUri?.let { null } ?: File(sourcePath).takeIf { it.isFile }
-            val target = File(resourceRoot, relativePath)
+            val target = BackupResourceMarkerPolicy.resolveSafeResourceFile(resourceRoot, relativePath)
+                ?: return@copyResourcesConcurrently null
             if (copyResource(ResourceCopyRequest(target, sourceUri, sourceFile))) {
-                relativePath to sourcePath
+                targetKey to relativePath
             } else {
                 null
             }
         }.filterNotNull()
         if (copied.isEmpty()) return
-        var json = settingsFile.readText()
-        copied.forEach { (relativePath, sourcePath) ->
-            val marker = "backup-resource:$relativePath"
-            json = json.replace(sourcePath, marker)
-                .replace(sourcePath.replace("\\", "\\\\"), marker)
+        val readMenuIconMarkers = linkedMapOf<String, String>()
+        val titleBarIconMarkers = linkedMapOf<String, String>()
+        var bookmarkBadgeMarker: String? = null
+        copied.forEach { (targetKey, relativePath) ->
+            when (targetKey) {
+                is ReaderResourceTarget.ReadMenuIcon -> readMenuIconMarkers[targetKey.key] = relativePath
+                is ReaderResourceTarget.TitleBarIcon -> titleBarIconMarkers[targetKey.key] = relativePath
+                ReaderResourceTarget.BookmarkBadge -> bookmarkBadgeMarker = relativePath
+            }
         }
-        settingsFile.writeText(json)
+        val rewritten = BackupResourceMarkerPolicy.rewriteReadSettingsResources(
+            json = settingsFile.readText(),
+            readMenuIconMarkers = readMenuIconMarkers,
+            titleBarIconMarkers = titleBarIconMarkers,
+            bookmarkBadgeMarker = bookmarkBadgeMarker,
+        )
+        settingsFile.writeText(rewritten)
     }
 
     /**
      * 写入用户层清单。清单只从实际生成的载荷文件推导，不把忽略项、永久排除项或恢复技术字段写入。
      * 旧备份没有该文件时，恢复扫描仍应按 [BackupRestoreCategoryCatalog] 做兼容判断。
      */
-    private fun writeBackupManifest(path: String, serverItemCount: Int? = null) {
+    private fun writeBackupManifest(path: String, serverItemCount: Int? = null): Set<String> {
         val root = File(path)
+        val missingConfigCategories = linkedSetOf<String>()
         val categories = BackupRestoreCategoryCatalog.filesByCategory.mapNotNull { (category, files) ->
             if (category in BackupConfig.configCategoryIds) return@mapNotNull null
             val payloads = files.map { File(root, it) }.filter(File::isFile)
@@ -964,7 +1017,10 @@ object Backup {
                 itemCount = count,
             )
         } + BackupManifestScanner.scanConfigCategories(root).map { category ->
-            check(category.status != BACKUP_MANIFEST_STATUS_MISSING) { "无法读取已生成的配置载荷" }
+            if (category.status == BACKUP_MANIFEST_STATUS_MISSING) {
+                missingConfigCategories += category.id
+                AppLog.put("备份清单自检警告：配置类别 ${category.id} 载荷缺失或不可读")
+            }
             BackupManifestCategory(category.id, category.status, category.itemCount)
         }
 
@@ -996,6 +1052,7 @@ object Backup {
         )
         FileUtils.createFileIfNotExist(path + File.separator + BACKUP_MANIFEST_FILE_NAME)
             .writeText(BackupManifestCodec.toJson(manifest))
+        return missingConfigCategories
     }
 
     /** 只复制阅读配置实际引用的背景图，按文件名复用，避免把整个用户目录放进备份。 */

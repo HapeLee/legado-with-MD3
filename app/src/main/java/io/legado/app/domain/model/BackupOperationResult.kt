@@ -11,6 +11,7 @@ enum class BackupCategoryStatus {
     WRITTEN,
     EMPTY,
     CONFIGURED,
+    FAILED,
 }
 
 enum class BackupConfigKeyStatus {

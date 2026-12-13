@@ -56,7 +56,17 @@ object BackupManifestScanner {
                 }.distinctBy { it.id }.toMutableList()
         }
 
-        // 旧备份没有 manifest，或 manifest 没有记录目录类别时，按实际目录补充。
+        // 旧备份没有 manifest，或 manifest 名称微调/未记录已有载荷时，按实际目录和已知类别补充。
+        if (manifest != null) {
+            BackupRestoreCategoryCatalog.filesByCategory.keys
+                .filterNot { it in BackupConfig.configCategoryIds }
+                .filterNot { it == "readSettings" && !hasReadSettings }
+                .forEach { category ->
+                    if (categories.none { it.id == category }) {
+                        scanCategory(root, category, null, null)?.let(categories::add)
+                    }
+                }
+        }
         directoryCategories.forEach { category ->
             if (categories.none { it.id == category }) {
                 scanDirectoryCategory(root, category, null)?.let(categories::add)
@@ -174,6 +184,9 @@ object BackupManifestScanner {
         val expectedFiles = BackupRestoreCategoryCatalog.payloadFiles(root, id)
         val files = expectedFiles.filter { File(root, it).isFile }
         if (files.isEmpty()) {
+            if (expectedFiles.isEmpty() && !BackupManifestCodec.isKnownCategoryId(id)) {
+                return null
+            }
             // 新版清单明确记录为空的类别也要保留，避免预览和结果把“明确为空”误当成“未备份”。
             return if (manifestStatus == BACKUP_MANIFEST_STATUS_EMPTY) {
                 BackupScanCategory(

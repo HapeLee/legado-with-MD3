@@ -19,6 +19,7 @@ import io.legado.app.domain.usecase.BackupRestoreUseCase
 import io.legado.app.domain.usecase.WebDavBackupUseCase
 import io.legado.app.help.classifyWebDavFailure
 import io.legado.app.help.messageRes
+import io.legado.app.help.storage.RestoreModeResolver
 import io.legado.app.utils.isContentScheme
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
@@ -185,7 +186,37 @@ class BackupConfigViewModel(
             is BackupConfigIntent.SetRestoreMode ->
                 _uiState.update { state ->
                     state.restorePreview?.let { preview ->
-                        state.copy(restorePreview = preview.copy(mode = intent.mode))
+                        val nextSelected = if (
+                            intent.mode == RestoreMode.CLEAR_THEN_RESTORE ||
+                            preview.mode == RestoreMode.CLEAR_THEN_RESTORE
+                        ) {
+                            preview.preview.defaultSelectedCategories(intent.mode).toImmutableSet()
+                        } else {
+                            preview.selectedCategories
+                        }
+                        val baseModes = if (
+                            intent.mode == RestoreMode.BY_CATEGORY &&
+                            preview.categoryModes.isEmpty()
+                        ) {
+                            preview.preview.categoryModesFor(intent.mode)
+                        } else {
+                            preview.categoryModes
+                        }
+                        val nextModes = withDerivedAssociatedResourceModes(
+                            mode = intent.mode,
+                            visibleSelected = nextSelected.filterNotTo(linkedSetOf()) {
+                                it in associatedResourceCategoryIds
+                            },
+                            availableCategories = preview.preview.categories.keys,
+                            categoryModes = baseModes,
+                        )
+                        state.copy(
+                            restorePreview = preview.copy(
+                                mode = intent.mode,
+                                selectedCategories = nextSelected,
+                                categoryModes = nextModes.toImmutableMap(),
+                            )
+                        )
                     } ?: state
                 }
             is BackupConfigIntent.SetAllRestoreCategoryModes -> setAllRestoreCategoryModes(intent.mode)
@@ -489,20 +520,44 @@ class BackupConfigViewModel(
         return resolved
     }
 
+    private fun withDerivedAssociatedResourceModes(
+        mode: RestoreMode,
+        visibleSelected: Set<String>,
+        availableCategories: Set<String>,
+        categoryModes: Map<String, RestoreMode>,
+    ): Map<String, RestoreMode> {
+        if (mode != RestoreMode.BY_CATEGORY) return categoryModes
+        val updated = categoryModes.toMutableMap()
+        associatedResourceCategoryIds.forEach { resourceCategory ->
+            if (resourceCategory in availableCategories) {
+                val needsRestore = visibleSelected.any { category ->
+                    val dependencies = restoreResourceDependencies[category].orEmpty()
+                    resourceCategory in dependencies && (
+                        category == "highlightRule" ||
+                            (updated[category] ?: RestoreMode.KEEP_APPLICATION) != RestoreMode.KEEP_APPLICATION
+                        )
+                }
+                updated[resourceCategory] = if (needsRestore) {
+                    RestoreMode.USE_BACKUP
+                } else {
+                    RestoreMode.KEEP_APPLICATION
+                }
+            }
+        }
+        return updated
+    }
+
     private fun RestorePreview.defaultSelectedCategories(
         mode: RestoreMode,
-    ): Set<String> {
-        val visibleSelected = categories.asSequence()
-            .filter { (category, count) ->
-                category !in associatedResourceCategoryIds &&
-                    count > 0 &&
-                    category !in emptyCategories &&
-                    category !in missingCategories &&
-                    category !in ignoredCategories
-            }
-            .mapTo(linkedSetOf()) { it.key }
-        return withDerivedAssociatedResources(visibleSelected, categories.keys)
-    }
+    ): Set<String> = RestoreModeResolver.selectDefaultRestoreCategories(
+        categories = categories,
+        emptyCategories = emptyCategories,
+        missingCategories = missingCategories,
+        ignoredCategories = ignoredCategories,
+        associatedResourceCategoryIds = associatedResourceCategoryIds,
+        resourceDependencies = restoreResourceDependencies,
+        mode = mode,
+    )
 
     private fun RestorePreview.categoryModesFor(
         mode: RestoreMode,
@@ -657,7 +712,18 @@ class BackupConfigViewModel(
                 visibleSelected = visibleSelected,
                 availableCategories = preview.preview.categories.keys,
             )
-            state.copy(restorePreview = preview.copy(selectedCategories = updated.toImmutableSet()))
+            val updatedModes = withDerivedAssociatedResourceModes(
+                mode = preview.mode,
+                visibleSelected = visibleSelected,
+                availableCategories = preview.preview.categories.keys,
+                categoryModes = preview.categoryModes,
+            )
+            state.copy(
+                restorePreview = preview.copy(
+                    selectedCategories = updated.toImmutableSet(),
+                    categoryModes = updatedModes.toImmutableMap(),
+                )
+            )
         }
     }
 
@@ -677,9 +743,16 @@ class BackupConfigViewModel(
                 visibleSelected = visibleSelected,
                 availableCategories = preview.preview.categories.keys,
             )
+            val updatedModes = withDerivedAssociatedResourceModes(
+                mode = preview.mode,
+                visibleSelected = visibleSelected,
+                availableCategories = preview.preview.categories.keys,
+                categoryModes = preview.categoryModes,
+            )
             state.copy(
                 restorePreview = preview.copy(
                     selectedCategories = updated.toImmutableSet(),
+                    categoryModes = updatedModes.toImmutableMap(),
                 )
             )
         }
@@ -688,7 +761,18 @@ class BackupConfigViewModel(
     private fun clearRestoreCategories() {
         _uiState.update { state ->
             val preview = state.restorePreview ?: return@update state
-            state.copy(restorePreview = preview.copy(selectedCategories = emptySet<String>().toImmutableSet()))
+            val updatedModes = withDerivedAssociatedResourceModes(
+                mode = preview.mode,
+                visibleSelected = emptySet(),
+                availableCategories = preview.preview.categories.keys,
+                categoryModes = preview.categoryModes,
+            )
+            state.copy(
+                restorePreview = preview.copy(
+                    selectedCategories = emptySet<String>().toImmutableSet(),
+                    categoryModes = updatedModes.toImmutableMap(),
+                )
+            )
         }
     }
 
@@ -706,9 +790,17 @@ class BackupConfigViewModel(
             }
             val modes = preview.categoryModes.toMutableMap()
             targetCategories.forEach { category -> modes[category] = mode }
+            val visibleSelected = preview.selectedCategories
+                .filterNotTo(linkedSetOf()) { it in associatedResourceCategoryIds }
+            val updatedModes = withDerivedAssociatedResourceModes(
+                mode = preview.mode,
+                visibleSelected = visibleSelected,
+                availableCategories = preview.preview.categories.keys,
+                categoryModes = modes,
+            )
             state.copy(
                 restorePreview = preview.copy(
-                    categoryModes = modes.toImmutableMap(),
+                    categoryModes = updatedModes.toImmutableMap(),
                     batchRestoreMode = mode,
                 ),
             )
@@ -719,7 +811,14 @@ class BackupConfigViewModel(
         if (mode == RestoreMode.CLEAR_THEN_RESTORE) return
         _uiState.update { state ->
             val preview = state.restorePreview ?: return@update state
-            val updatedModes = preview.categoryModes + (categoryId to mode)
+            val visibleSelected = preview.selectedCategories
+                .filterNotTo(linkedSetOf()) { it in associatedResourceCategoryIds }
+            val updatedModes = withDerivedAssociatedResourceModes(
+                mode = preview.mode,
+                visibleSelected = visibleSelected,
+                availableCategories = preview.preview.categories.keys,
+                categoryModes = preview.categoryModes + (categoryId to mode),
+            )
             val visibleCategories = preview.selectedCategories
                 .ifEmpty { preview.preview.categories.keys }
                 .filterNot { it in associatedResourceCategoryIds }
