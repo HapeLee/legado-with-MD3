@@ -176,11 +176,33 @@ android {
 
     lint {
         baseline = file("lint-baseline.xml")
-        checkDependencies = true
+        // 依赖模块是跟随上游 vendored 的 UI fork（miuix / coui / mochi）与内部模块，
+        // 不随本工程维护。挖依赖会让每个模块、每个变体各跑一次 lintAnalyze，
+        // 实测把单次分析推到小时级，收益只是看到别人的告警。
+        checkDependencies = false
+        // 注意：GradleDetector 会读完 libs.versions.toml 后对每个坐标发 HTTPS 去
+        // dl.google.com 查最新版，走裸 HttpURLConnection，不经 Gradle 仓库镜像重写。
+        // 本机直连 Google 会挂到超时，几十个坐标串起来就是几十分钟无输出；而且请求发生
+        // 在 runDelayedRunnables 里、早于 issue 启用判断，disable 那几条 issue 也拦不住。
+        // AGP 9 移除了 checkGradleDependencies 开关，唯一有效的做法是跑 lint 时带
+        // Gradle 的 --offline（见 docs/构建-lint慢因分析.md）。
+        // 测试源不查：单测与仪器测试的判据在 testAppCoreDebugUnitTest / 真机流程里，
+        // 让 lint 再分析一遍 androidTest 变体只是重复。
+        checkTestSources = false
+        ignoreTestSources = true
         // UnusedResources 在基线里占 1223/1621 条、12218 行（全文件的 75%），几乎全是
         // 跟随上游时留下的资源；release 本来就开了精确资源压缩，它们不会进 APK。
         // 关掉它让基线只剩真正值得盯的那部分，新增问题照样报红。
-        disable += "UnusedResources"
+        // 后面四条是「依赖有新版本」类检查：GradleDetector 会对 libs.versions.toml 里
+        // 每个坐标发起真实 HTTPS 请求查 dl.google.com。本机直连 Google 会挂到超时，
+        // 几十个坐标串起来就是小时级无输出；而版本是按上游 fork 钉死的，本就不该提示升级。
+        disable += setOf(
+            "UnusedResources",
+            "GradleDependency",
+            "NewerVersionAvailable",
+            "AndroidGradlePluginVersion",
+            "GradlePluginVersion",
+        )
     }
 
     testOptions {
