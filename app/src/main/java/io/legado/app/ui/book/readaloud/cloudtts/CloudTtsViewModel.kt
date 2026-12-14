@@ -41,6 +41,7 @@ import io.legado.app.help.readaloud.playback.BreezeCloudTtsOptions
 import io.legado.app.help.readaloud.playback.BreezeCustomVoiceEntry
 import io.legado.app.help.readaloud.playback.CloudTtsAudioSynthesizer
 import io.legado.app.help.readaloud.playback.HttpTtsAudioSynthesizer
+import io.legado.app.help.readaloud.playback.HttpTtsSynthesisLimiter
 import io.legado.app.help.readaloud.playback.SystemTtsFileSynthesizer
 import io.legado.app.help.readaloud.playback.SystemTtsVoiceCatalog
 import io.legado.app.lib.dialogs.SelectItem
@@ -339,6 +340,7 @@ class CloudTtsViewModel(
                 } else {
                     ""
                 },
+                maxConcurrency = engine.maxConcurrency.takeIf { it > 0 }?.toString().orEmpty(),
             ),
         ) }
     }
@@ -917,8 +919,9 @@ class CloudTtsViewModel(
             appId = editor.appId.trim(),
             model = editor.model.trim(),
             optionsJson = resolvedOptionsJson,
-            // 编辑页还没有并发表单，沿用旧值，避免每次保存把已配置的上限抹成 0
-            maxConcurrency = old?.maxConcurrency ?: 0,
+            // 空串 / 非数字 / 越界一律按不限与上限夹断，不再沿用旧值，避免表单与库内不一致
+            maxConcurrency = editor.maxConcurrency.trim().toIntOrNull()
+                ?.coerceIn(0, HttpTtsSynthesisLimiter.MAX_CONCURRENCY) ?: 0,
             createdAt = old?.createdAt ?: now,
             updatedAt = now,
         )

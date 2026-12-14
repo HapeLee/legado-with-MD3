@@ -12,6 +12,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 
 internal class MimoCloudTtsProvider : CloudTtsProvider {
     override val type = CloudTtsProviderType.Mimo
@@ -22,6 +23,36 @@ internal class MimoCloudTtsProvider : CloudTtsProvider {
         engine: CloudTtsEngine,
         request: CloudTtsSynthesisRequest,
     ): CloudTtsAudio {
+        val pcm = ByteArrayOutputStream()
+        streamPcm(engine, request) { chunk -> pcm.write(chunk) }
+        val bytes = pcm.toByteArray()
+        require(bytes.isNotEmpty()) { "MiMo TTS 没有返回音频数据" }
+        return CloudTtsAudio(pcm16MonoToWav(bytes, SAMPLE_RATE), "wav", SAMPLE_RATE)
+    }
+
+    override fun streamTo(
+        engine: CloudTtsEngine,
+        request: CloudTtsSynthesisRequest,
+        output: File,
+    ): Boolean {
+        var received = 0
+        output.parentFile?.mkdirs()
+        WavStreamWriter(output, SAMPLE_RATE).use { writer ->
+            streamPcm(engine, request) { chunk ->
+                received += chunk.size
+                writer.write(chunk)
+            }
+        }
+        require(received > 0) { "MiMo TTS 没有返回音频数据" }
+        return true
+    }
+
+    /** SSE 逐块解码 PCM；首块到达即回调，不累计整段。 */
+    private fun streamPcm(
+        engine: CloudTtsEngine,
+        request: CloudTtsSynthesisRequest,
+        onPcm: (ByteArray) -> Unit,
+    ) {
         require(engine.apiKey.isNotBlank()) { "MiMo API Key 不能为空" }
         require(engine.model.isNotBlank()) { "MiMo 模型不能为空" }
         require(request.text.isNotBlank()) { "朗读文本不能为空" }
@@ -30,9 +61,11 @@ internal class MimoCloudTtsProvider : CloudTtsProvider {
             request.instructions.takeIf(String::isNotBlank)?.let { instruction ->
                 put(JSONObject().put("role", "user").put("content", instruction))
             }
-            put(JSONObject()
-                .put("role", "assistant")
-                .put("content", "$expression${request.text}"))
+            put(
+                JSONObject()
+                    .put("role", "assistant")
+                    .put("content", "$expression${request.text}")
+            )
         }
         val body = JSONObject().apply {
             put("model", engine.model)
@@ -47,9 +80,8 @@ internal class MimoCloudTtsProvider : CloudTtsProvider {
             .header("Content-Type", "application/json")
             .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
-        return cloudTtsHttpClient.newCall(httpRequest).execute().use { response ->
+        cloudTtsHttpClient.newCall(httpRequest).execute().use { response ->
             response.requireCloudTtsSuccessful("MiMo TTS")
-            val pcm = ByteArrayOutputStream()
             response.body.source().use { source ->
                 while (!source.exhausted()) {
                     val line = source.readUtf8Line()?.trim().orEmpty()
@@ -60,12 +92,11 @@ internal class MimoCloudTtsProvider : CloudTtsProvider {
                         JSONObject(payload).optJSONArray("choices")?.optJSONObject(0)
                             ?.optJSONObject("delta")?.optJSONObject("audio")?.optString("data")
                     }.getOrNull()
-                    if (!audio.isNullOrBlank()) pcm.write(Base64.decode(audio, Base64.DEFAULT))
+                    if (!audio.isNullOrBlank()) {
+                        onPcm(Base64.decode(audio, Base64.DEFAULT))
+                    }
                 }
             }
-            val bytes = pcm.toByteArray()
-            require(bytes.isNotEmpty()) { "MiMo TTS 没有返回音频数据" }
-            CloudTtsAudio(pcm16MonoToWav(bytes, SAMPLE_RATE), "wav", SAMPLE_RATE)
         }
     }
 

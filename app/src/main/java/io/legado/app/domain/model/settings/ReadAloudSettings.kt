@@ -69,7 +69,8 @@ data class ReadAloudSettings(
     val contentSplitSymbols: Set<String> = emptySet(),
     val androidMediaControlEnabled: Boolean = false,
     val systemMediaControlCompatibilityChange: Boolean = true,
-    val streamReadAloudAudio: Boolean = false,
+    /** 渐进起播：整章 cue 全为流式 HTTP 源时边下载边播。默认开启。 */
+    val streamReadAloudAudio: Boolean = true,
     val ttsTimer: Int = 0,
     /**
      * 分钟定时到点后不立刻停，读完当前章再停。

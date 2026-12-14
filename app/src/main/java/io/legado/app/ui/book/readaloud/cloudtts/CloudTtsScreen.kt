@@ -1066,6 +1066,11 @@ private fun CloudTtsEngineEditorContent(
                 } else if (profile.modelInputEnabled) {
                     Field(editor.model, { update(editor.copy(model = it)) }, profile.modelLabel)
                 }
+                Field(
+                    editor.maxConcurrency,
+                    { update(editor.copy(maxConcurrency = it.filter(Char::isDigit).take(2))) },
+                    stringResource(R.string.cloud_tts_max_concurrency),
+                )
                 if (provider == CloudTtsProviderType.BreezeTts) {
                     AppTextField(
                         value = editor.customVoicesText,

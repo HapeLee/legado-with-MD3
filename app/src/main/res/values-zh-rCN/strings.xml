@@ -3460,6 +3460,7 @@
     <string name="cloud_tts_copy_error">复制错误</string>
     <string name="cloud_tts_edit_engine">编辑云 TTS 引擎</string>
     <string name="cloud_tts_engine_name">引擎名称</string>
+    <string name="cloud_tts_max_concurrency">并发上限（0 = 不限）</string>
     <string name="cloud_tts_custom_base_url">自定义 Base URL（可选）</string>
     <string name="cloud_tts_region_value">区域：%1$s</string>
     <string name="cloud_tts_please_select">请选择</string>

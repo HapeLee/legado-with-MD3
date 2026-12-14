@@ -3465,6 +3465,7 @@
     <string name="cloud_tts_copy_error">Copy error</string>
     <string name="cloud_tts_edit_engine">Edit cloud TTS engine</string>
     <string name="cloud_tts_engine_name">Engine name</string>
+    <string name="cloud_tts_max_concurrency">Concurrency limit (0 = unlimited)</string>
     <string name="cloud_tts_custom_base_url">Custom Base URL (optional)</string>
     <string name="cloud_tts_region_value">Region: %1$s</string>
     <string name="cloud_tts_please_select">Select</string>

@@ -119,6 +119,8 @@ data class CloudTtsEngineEditorUi(
     val model: String = "",
     val optionsJson: String = "{}",
     val customVoicesText: String = "",
+    /** 单引擎并发上限，空串表示不限。 */
+    val maxConcurrency: String = "",
 )
 
 @Stable

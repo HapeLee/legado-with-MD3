@@ -52,10 +52,13 @@ class CloudTtsAudioSynthesizer(
         request: CloudTtsSynthesisRequest,
         output: File,
     ): Boolean = withContext(Dispatchers.IO) {
-        val audio = registry.get(engine.provider).synthesize(engine, request.normalizedFor(engine.provider))
-        output.parentFile?.mkdirs()
-        output.writeBytes(audio.bytes)
-        output.length() > 0
+        CloudTtsSynthesisQuota.with(engine) {
+            writeAudio(
+                engine = engine,
+                request = request.normalizedFor(engine.provider),
+                output = output,
+            )
+        }
     }
 
     suspend fun synthesize(
@@ -92,24 +95,49 @@ class CloudTtsAudioSynthesizer(
             roleInstruction.takeIf(String::isNotBlank),
             emotionControl.instruction.takeIf(String::isNotBlank),
         ).joinToString(" ")
-        val audio = registry.get(engine.provider).synthesize(
-            engine = engine,
-            request = CloudTtsSynthesisRequest(
-                text = text,
-                voiceId = voice.speakerId,
-                locale = config.locale,
-                style = mappedStyle ?: config.style,
-                role = config.role,
-                instructions = instructions,
-                speed = config.speed,
-                pitch = config.pitch,
-                volume = config.volume,
-                format = config.format,
-                sampleRate = config.sampleRate,
-            ).normalizedFor(engine.provider),
-        )
+        CloudTtsSynthesisQuota.with(engine) {
+            writeAudio(
+                engine = engine,
+                request = CloudTtsSynthesisRequest(
+                    text = text,
+                    voiceId = voice.speakerId,
+                    locale = config.locale,
+                    style = mappedStyle ?: config.style,
+                    role = config.role,
+                    instructions = instructions,
+                    speed = config.speed,
+                    pitch = config.pitch,
+                    volume = config.volume,
+                    format = config.format,
+                    sampleRate = config.sampleRate,
+                ).normalizedFor(engine.provider),
+                output = output,
+            )
+        }
+    }
+
+    /**
+     * 落盘统一入口：目标格式为 wav 时先试 provider 的流式写入，不支持再回落整段合成。
+     * 失败时删掉半截文件，避免留下「头里长度为 0」的残留。
+     */
+    private fun writeAudio(
+        engine: CloudTtsEngine,
+        request: CloudTtsSynthesisRequest,
+        output: File,
+    ): Boolean {
+        val provider = registry.get(engine.provider)
         output.parentFile?.mkdirs()
-        output.writeBytes(audio.bytes)
-        output.length() > 0
+        return try {
+            val streamed = request.format == WAV_FORMAT && provider.streamTo(engine, request, output)
+            if (!streamed) output.writeBytes(provider.synthesize(engine, request).bytes)
+            output.length() > 0
+        } catch (error: Throwable) {
+            output.delete()
+            throw error
+        }
+    }
+
+    private companion object {
+        const val WAV_FORMAT = "wav"
     }
 }

@@ -73,6 +73,7 @@ import io.legado.app.help.readaloud.playback.HttpTtsAudioSynthesizer
 import io.legado.app.help.readaloud.playback.HttpTtsEmotionMapper
 import io.legado.app.help.readaloud.playback.PlaybackSpeedLimits
 import io.legado.app.help.readaloud.playback.ReadAloudAudioStore
+import io.legado.app.help.readaloud.playback.ReadAloudBackpressure
 import io.legado.app.help.readaloud.playback.SpeakFilePublisher
 import io.legado.app.help.readaloud.playback.SystemTtsFileSynthesizer
 import io.legado.app.help.readaloud.playback.TtsCacheTextIndex
@@ -1298,15 +1299,20 @@ class HttpReadAloudService : BaseReadAloudService(),
             downloadTaskActiveLock.withLock {
                 ensureActive()
                 val httpTts = ReadAloud.httpTTS ?: throw NoStackTraceException("tts is null")
-                val downloaderChannel = Channel<Downloader>()
-                launch {
-                    for (downloader in downloaderChannel) {
-                        try {
-                            downloader.download(null)
-                        } catch (error: CancellationException) {
-                            throw error
-                        } catch (error: Exception) {
-                            AppLog.put("流式朗读音频下载失败", error)
+                val concurrency = synthesisConcurrency()
+                val downloaderChannel = Channel<Downloader>(
+                    capacity = ReadAloudBackpressure.queueCapacity(concurrency)
+                )
+                repeat(ReadAloudBackpressure.consumerCount(concurrency)) {
+                    launch {
+                        for (downloader in downloaderChannel) {
+                            try {
+                                downloader.download(null)
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (error: Exception) {
+                                AppLog.put("流式朗读音频下载失败", error)
+                            }
                         }
                     }
                 }

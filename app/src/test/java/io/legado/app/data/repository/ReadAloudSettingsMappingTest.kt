@@ -57,6 +57,13 @@ class ReadAloudSettingsMappingTest {
     }
 
     @Test
+    fun `渐进起播默认开启`() {
+        val settings = emptyMap<String, Any?>().toTestPreferences().toReadAloudSettings()
+
+        assertEquals(true, settings.streamReadAloudAudio)
+    }
+
+    @Test
     fun `定时默认按时间且未开启`() {
         val settings = emptyMap<String, Any?>().toTestPreferences().toReadAloudSettings()
 

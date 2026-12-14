@@ -9,8 +9,7 @@ import io.legado.app.domain.model.readaloud.profile
 import io.legado.app.help.http.okHttpClient
 import okhttp3.OkHttpClient
 import okhttp3.Response
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 internal interface CloudTtsProvider {
@@ -30,6 +29,16 @@ internal interface CloudTtsProvider {
         CloudTtsVoiceDescriptor(id = entry.id, displayName = entry.name.ifBlank { entry.id })
     }
     fun synthesize(engine: CloudTtsEngine, request: CloudTtsSynthesisRequest): CloudTtsAudio
+
+    /**
+     * 直接把 WAV 边收边写进 [output]；返回 false 表示不支持，调用方回落 [synthesize]。
+     * 只有目标格式为 wav 时才会被调用。写入方负责在异常时清掉半截文件。
+     */
+    fun streamTo(
+        engine: CloudTtsEngine,
+        request: CloudTtsSynthesisRequest,
+        output: File,
+    ): Boolean = false
 }
 
 internal class CloudTtsProviderRegistry(
@@ -99,12 +108,9 @@ internal fun String.escapeXml(): String = buildString(length) {
 }
 
 internal fun pcm16MonoToWav(pcm: ByteArray, sampleRate: Int): ByteArray {
-    val output = ByteBuffer.allocate(WAV_HEADER_SIZE + pcm.size).order(ByteOrder.LITTLE_ENDIAN)
-    output.put("RIFF".toByteArray()).putInt(36 + pcm.size).put("WAVE".toByteArray())
-    output.put("fmt ".toByteArray()).putInt(16).putShort(1.toShort()).putShort(1.toShort())
-    output.putInt(sampleRate).putInt(sampleRate * 2).putShort(2.toShort()).putShort(16.toShort())
-    output.put("data".toByteArray()).putInt(pcm.size).put(pcm)
-    return output.array()
+    val header = wavHeader(pcm.size, sampleRate)
+    return ByteArray(header.size + pcm.size).also { output ->
+        System.arraycopy(header, 0, output, 0, header.size)
+        System.arraycopy(pcm, 0, output, header.size, pcm.size)
+    }
 }
-
-private const val WAV_HEADER_SIZE = 44
