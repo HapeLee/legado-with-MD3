@@ -214,6 +214,17 @@ object ReadAloudAudioStore {
     suspend fun deleteChapters(bookUrl: String, chapterIndices: Collection<Int>): Int =
         chapterIndices.sumOf { delete(bookUrl, it) }
 
+    /**
+     * 删掉一本书的整个下载音频目录，返回是否清掉了东西。
+     *
+     * 删书路径上 `read_aloud_audio_downloads` 的行已经在删书事务里清掉（见
+     * `BookAssetsCleaner`），此时已经拿不到文件名清单，只能整目录删；目录名是
+     * bookUrl 的 md5，与记录无关，所以可行。不在这里删的话，这些文件再没有人
+     * 认领，会一直占着盘。
+     */
+    fun deleteAudioDir(bookUrl: String): Boolean =
+        dirOf(bookUrl).deleteRecursively()
+
     /** 整本书的下载音频全清（书架/缓存管理里用）。 */
     suspend fun deleteBook(bookUrl: String): Int {
         val rows = appDb.readAloudAudioDownloadDao.getForBook(bookUrl)

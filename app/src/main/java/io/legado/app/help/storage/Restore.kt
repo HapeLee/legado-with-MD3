@@ -41,7 +41,23 @@ import io.legado.app.data.repository.ReadRecordRepository
 import io.legado.app.domain.gateway.AppLocaleGateway
 import io.legado.app.domain.gateway.ReadStyleGateway
 import io.legado.app.data.repository.HttpTtsRepository
+import io.legado.app.data.repository.ReadAloudBackup
+import io.legado.app.data.repository.ReadAloudBackupRepository
 import io.legado.app.data.entities.ReadAloudVoiceEntity
+import io.legado.app.data.entities.CloudTtsEngineEntity
+import io.legado.app.data.entities.BookVoiceBindingEntity
+import io.legado.app.data.entities.CastCharacter
+import io.legado.app.data.entities.VoicePoolEntity
+import io.legado.app.data.entities.VoicePoolGroupEntity
+import io.legado.app.data.entities.VoicePoolMember
+import io.legado.app.data.entities.BgmTrackEntity
+import io.legado.app.data.entities.BgmPoolEntity
+import io.legado.app.data.entities.BgmPoolGroupEntity
+import io.legado.app.data.entities.BgmPoolMember
+import io.legado.app.data.entities.RegexCastRule
+import io.legado.app.data.entities.RegexCastGroup
+import io.legado.app.data.entities.VoiceEffectPreset
+import io.legado.app.data.entities.ReadAloudAudioDownload
 import io.legado.app.help.DirectLinkUpload
 import io.legado.app.help.LauncherIconHelp
 import io.legado.app.help.book.ContentProcessor
@@ -253,6 +269,9 @@ object Restore : KoinComponent {
             fileToListT<HttpTTS>(path, "httpTTS.json")?.let {
                 restoreHttpTtsCatalogs(path, "httpTTS.json", it)
             }
+        }
+        if (BackupConfig.dbIsNotIgnored("readAloudConfig")) {
+            restoreReadAloudConfig(path)
         }
         if (BackupConfig.dbIsNotIgnored("dictRule")) {
             fileToListT<DictRule>(path, "dictRule.json")?.let {
@@ -668,6 +687,37 @@ object Restore : KoinComponent {
             GSON.fromJsonArray<ReadAloudVoiceEntity>(voicesFile.readText()).getOrThrow()
         } else null
         get<HttpTtsRepository>().restore(sources.zip(drafts), voices)
+    }
+
+    /**
+     * 恢复朗读配置十五张表。
+     *
+     * 逐文件读、缺文件即跳过（旧备份没有这些成员），拼成一个快照后交由仓库在**一个事务**里
+     * 写回，中途失败整体回滚（N-07）。
+     */
+    private suspend fun restoreReadAloudConfig(path: String) {
+        val bundle = ReadAloudBackup(
+            engines = fileToListT<CloudTtsEngineEntity>(path, ReadAloudBackup.FILE_ENGINES).orEmpty(),
+            voices = fileToListT<ReadAloudVoiceEntity>(path, ReadAloudBackup.FILE_VOICES).orEmpty(),
+            bindings = fileToListT<BookVoiceBindingEntity>(path, ReadAloudBackup.FILE_BINDINGS).orEmpty(),
+            castCharacters = fileToListT<CastCharacter>(path, ReadAloudBackup.FILE_CAST_CHARACTERS).orEmpty(),
+            voicePools = fileToListT<VoicePoolEntity>(path, ReadAloudBackup.FILE_VOICE_POOLS).orEmpty(),
+            voicePoolGroups = fileToListT<VoicePoolGroupEntity>(path, ReadAloudBackup.FILE_VOICE_POOL_GROUPS).orEmpty(),
+            voicePoolMembers = fileToListT<VoicePoolMember>(path, ReadAloudBackup.FILE_VOICE_POOL_MEMBERS).orEmpty(),
+            bgmTracks = fileToListT<BgmTrackEntity>(path, ReadAloudBackup.FILE_BGM_TRACKS).orEmpty(),
+            bgmPools = fileToListT<BgmPoolEntity>(path, ReadAloudBackup.FILE_BGM_POOLS).orEmpty(),
+            bgmPoolGroups = fileToListT<BgmPoolGroupEntity>(path, ReadAloudBackup.FILE_BGM_POOL_GROUPS).orEmpty(),
+            bgmPoolMembers = fileToListT<BgmPoolMember>(path, ReadAloudBackup.FILE_BGM_POOL_MEMBERS).orEmpty(),
+            regexRules = fileToListT<RegexCastRule>(path, ReadAloudBackup.FILE_REGEX_RULES).orEmpty(),
+            regexGroups = fileToListT<RegexCastGroup>(path, ReadAloudBackup.FILE_REGEX_GROUPS).orEmpty(),
+            voiceEffects = fileToListT<VoiceEffectPreset>(path, ReadAloudBackup.FILE_VOICE_EFFECTS).orEmpty(),
+            downloads = fileToListT<ReadAloudAudioDownload>(path, ReadAloudBackup.FILE_DOWNLOADS).orEmpty(),
+        )
+        if (ReadAloudBackup.allFileNames.none { File(path, it).exists() }) {
+            LogUtils.d(TAG, "备份内没有朗读配置成员，跳过")
+            return
+        }
+        get<ReadAloudBackupRepository>().restore(bundle)
     }
 
     private inline fun <reified T> fileToListT(path: String, fileName: String): List<T>? {

@@ -83,4 +83,7 @@ interface BookmarkDao {
     @Delete
     fun delete(vararg bookmark: Bookmark)
 
+    /** 删书级联：书签依附于书，书没了书签无处落。 */
+    @Query("delete from bookmarks where bookUrl = :bookUrl")
+    suspend fun deleteForBook(bookUrl: String)
 }

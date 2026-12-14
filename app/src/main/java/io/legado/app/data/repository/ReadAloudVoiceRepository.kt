@@ -38,14 +38,19 @@ class ReadAloudVoiceRepository(
         }
 
     override suspend fun getVoices(): List<ReadAloudVoice> = withContext(Dispatchers.IO) {
-        filterAvailable(dao.getVoices(), database.cloudTtsEngineDao.getAll(), database.httpTTSDao.all)
+        filterAvailable(
+            dao.getVoices(),
+            database.cloudTtsEngineDao.getAll(),
+            // 事务内必须用挂起查询，阻塞版会被 Room 的 assertNotSuspendingTransaction 拒绝。
+            database.httpTTSDao.getAllSourcesSuspend(),
+        )
     }
 
     override suspend fun getEnabledVoices(): List<ReadAloudVoice> = withContext(Dispatchers.IO) {
         filterAvailable(
             dao.getEnabledVoices(),
             database.cloudTtsEngineDao.getAll(),
-            database.httpTTSDao.all,
+            database.httpTTSDao.getAllSourcesSuspend(),
         )
     }
 
@@ -71,15 +76,27 @@ class ReadAloudVoiceRepository(
         database.withTransaction {
             // 目录可能在删除引擎之前已生成草稿；删除之后的迟到同步不能重建孤儿。
             if (voice.engineType == ReadAloudVoice.ENGINE_HTTP &&
-                voice.engineId.toLongOrNull()?.let(database.httpTTSDao::get) == null) {
+                voice.engineId.toLongOrNull()?.let { database.httpTTSDao.getSuspend(it) } == null) {
                 return@withTransaction
             }
             dao.upsertVoice(voice.toEntity())
         }
     }
 
+    /**
+     * 删音色连同它被引用的三处一起清。
+     *
+     * 只删 `read_aloud_voices` 会留下三类悬空引用：池成员抽到不存在的音色、角色 `voiceId`
+     * 指向已删音色、书籍绑定绑着已删音色。三者都在同一事务里处理，避免删一半。
+     * 角色本身保留（用户建的），只把音色置空。
+     */
     override suspend fun deleteVoice(voice: ReadAloudVoice) = withContext(Dispatchers.IO) {
-        dao.deleteVoice(voice.toEntity())
+        database.withTransaction {
+            database.voicePoolDao.deleteMembersByVoiceId(voice.id)
+            database.castCharacterDao.clearVoiceId(voice.id)
+            database.readAloudVoiceDao.deleteBindingsByVoiceId(voice.id)
+            dao.deleteVoice(voice.toEntity())
+        }
     }
 
     override fun observeBindings(bookUrl: String): Flow<List<BookVoiceBinding>> =

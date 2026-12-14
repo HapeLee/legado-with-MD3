@@ -84,4 +84,8 @@ interface BookMarkingDao {
 
     @Query("delete from book_marks where id = :id")
     suspend fun delete(id: String)
+
+    /** 删书级联：正文批注同样依附于书。 */
+    @Query("delete from book_marks where bookUrl = :bookUrl")
+    suspend fun deleteForBook(bookUrl: String)
 }

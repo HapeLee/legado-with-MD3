@@ -174,8 +174,13 @@ class HttpReadAloudService : BaseReadAloudService(),
     /** 单引擎重试策略：429 读 `Retry-After`、5xx 指数退避、审核/配置类当场放弃。 */
     private val retryPolicy = TtsRetryPolicy()
 
-    /** 回落候选来自已保存的音色表；引擎可用性过滤在仓库侧已完成。 */
-    private val readAloudVoiceGateway = GlobalContext.get().get<ReadAloudVoiceGateway>()
+    /**
+     * 回落候选来自已保存的音色表；引擎可用性过滤在仓库侧已完成。
+     *
+     * 取用放在 lazy 里：它只在回落真正发生时才需要，构造期就去解析会让只跑播放路径的
+     * 单测（没装音色仓库）直接 NoDefinitionFound。
+     */
+    private val readAloudVoiceGateway by lazy { GlobalContext.get().get<ReadAloudVoiceGateway>() }
 
     private data class PreDownloadChapter(
         val chapterTitle: String,

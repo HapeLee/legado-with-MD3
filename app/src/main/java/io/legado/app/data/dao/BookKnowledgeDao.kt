@@ -171,4 +171,20 @@ interface BookKnowledgeDao {
 
     @Query("delete from book_knowledge_entries where id = :entryId")
     suspend fun deleteKnowledgeEntry(entryId: String)
+
+    /** 删书级联：角色档案、事件、关系、设定条目、大纲节点都是书级派生数据。 */
+    @Query("delete from book_character_profiles where bookUrl = :bookUrl")
+    suspend fun deleteProfilesForBook(bookUrl: String)
+
+    @Query("delete from book_character_events where bookUrl = :bookUrl")
+    suspend fun deleteEventsForBook(bookUrl: String)
+
+    @Query("delete from book_character_relations where bookUrl = :bookUrl")
+    suspend fun deleteRelationsForBook(bookUrl: String)
+
+    @Query("delete from book_knowledge_entries where bookUrl = :bookUrl")
+    suspend fun deleteKnowledgeForBook(bookUrl: String)
+
+    @Query("delete from book_outline_nodes where bookUrl = :bookUrl")
+    suspend fun deleteOutlineForBook(bookUrl: String)
 }
