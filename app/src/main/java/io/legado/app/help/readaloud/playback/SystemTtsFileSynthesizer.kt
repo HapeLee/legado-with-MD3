@@ -136,8 +136,17 @@ class SystemTtsFileSynthesizer(
                         }
                     }
                 })
-                if (instance.setSpeechRate(speechRate) == TextToSpeech.ERROR ||
-                    instance.setPitch(pitch) == TextToSpeech.ERROR
+                // 系统引擎只接受约 4× 以内的语速与 0.5–2.0 的音高，超出部分会被静默夹断；
+                // 先夹住再下发，让缓存键与实际出声的语速/音高一致。
+                val clampedPitch = SystemTtsPitchRange.clamp(pitch)
+                if (SystemTtsPitchRange.isClamped(pitch)) {
+                    AppLog.put(
+                        "合成路径的音高 ${"%.2f".format(pitch)} 超出引擎区间，" +
+                                "实际按 ${"%.2f".format(clampedPitch)} 合成",
+                    )
+                }
+                if (instance.setSpeechRate(SystemTtsRateCeiling.clamp(speechRate)) == TextToSpeech.ERROR ||
+                    instance.setPitch(clampedPitch) == TextToSpeech.ERROR
                 ) {
                     fail(engine, voiceName, "引擎拒绝设置语速/音高")
                     continuation.resume(false)

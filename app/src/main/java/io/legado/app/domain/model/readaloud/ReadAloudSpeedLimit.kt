@@ -21,4 +21,13 @@ object ReadAloudSpeedLimit {
      */
     fun sliderMax(maxSpeed: Float): Int =
         ((maxSpeed * 10f) - 5f).roundToInt().coerceIn(0, 80)
+
+    /**
+     * 叠加用户设置的倍速上限。
+     *
+     * [userCap] 为 0 表示不额外限制，直接用链路本身的上限。上限只会收窄不会放大：
+     * 设成 9× 不会让 8.0× 的 ExoPlayer 链路跑到 9×，否则界面显示与实速又对不上。
+     */
+    fun cap(linkMax: Float, userCap: Float): Float =
+        if (userCap <= 0f) linkMax else minOf(linkMax, userCap)
 }

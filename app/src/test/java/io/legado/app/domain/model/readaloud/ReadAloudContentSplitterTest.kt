@@ -175,4 +175,59 @@ class ReadAloudContentSplitterTest {
             ReadAloudContentSplitSetting.decode("不认识的取值"),
         )
     }
+
+    private fun symbolsPolicy(vararg symbols: Char) = ContentSplitPolicies.forMode(
+        ReadAloudContentSplitMode.Symbols,
+        symbols.map { it.toString() },
+    )
+
+    @Test
+    fun `punctuation inside quotes does not split the unit`() {
+        // 引号内的句号是台词内部停顿，切开会把一句台词拆成两条请求，角色判定也跟着碎。
+        val units = ReadAloudContentSplitter.splitLines(
+            semanticContent = "“走吧。别回头。”他说。她走了。",
+            policy = symbolsPolicy('。'),
+        )
+
+        assertEquals(listOf("“走吧。别回头。”他说。", "她走了。"), units.map { it.text })
+        assertEquals(listOf(0, 12), units.map { it.chapterPosition })
+    }
+
+    @Test
+    fun `closing quote right after the cut point stays with the previous unit`() {
+        val units = ReadAloudContentSplitter.splitLines(
+            semanticContent = "他说走吧。”她走了。",
+            policy = symbolsPolicy('。'),
+        )
+
+        assertEquals(listOf("他说走吧。”", "她走了。"), units.map { it.text })
+    }
+
+    @Test
+    fun `overlong unit splits at the last secondary punctuation inside the window`() {
+        val head = "甲".repeat(300)
+        val tail = "乙".repeat(100)
+        val units = ReadAloudContentSplitter.splitLines(
+            semanticContent = "$head，$tail",
+            policy = symbolsPolicy('。'),
+        )
+
+        assertEquals(2, units.size)
+        assertEquals("$head，", units[0].text)
+        assertEquals(head.length + 1, units[1].chapterPosition)
+    }
+
+    @Test
+    fun `hard cut never splits a surrogate pair`() {
+        // 319 个字符 + emoji（代理对占两格）：上限落在 emoji 中间时必须往前退一格。
+        val units = ReadAloudContentSplitter.splitLines(
+            semanticContent = "a".repeat(319) + "😀" + "b".repeat(400),
+            policy = symbolsPolicy('。'),
+        )
+
+        assertEquals(319, units[0].text.length)
+        assertTrue(units.drop(1).all { it.text.isNotEmpty() })
+        assertEquals(319, units[1].chapterPosition)
+        assertEquals("😀", units[1].text.substring(0, 2))
+    }
 }

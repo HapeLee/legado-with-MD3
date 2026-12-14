@@ -14,6 +14,7 @@ import io.legado.app.domain.model.readaloud.BookVoiceBinding
 import io.legado.app.domain.model.readaloud.ContentSplitPolicies
 import io.legado.app.domain.model.readaloud.ReadAloudEngineSelection
 import io.legado.app.domain.model.readaloud.ReadAloudSessionStatus
+import io.legado.app.domain.model.readaloud.ReadAloudSpeedLimit
 import io.legado.app.domain.model.readaloud.ReadAloudVoice
 import io.legado.app.domain.model.readaloud.VoiceCatalogEntry
 import io.legado.app.domain.model.settings.ReadAloudContentSplitMode
@@ -175,7 +176,10 @@ class ReadAloudPlayerCoordinator(
             isPaused = session.status != ReadAloudSessionStatus.Playing,
             speed = readAloudSettingsGateway.currentSettings.ttsSpeechRate,
             ttsFollowSys = settings.ttsFollowSys,
-            maxPlaybackSpeed = ReadAloud.maxPlaybackSpeed,
+            maxPlaybackSpeed = ReadAloudSpeedLimit.cap(
+                ReadAloud.maxPlaybackSpeed,
+                settings.playbackSpeedCap,
+            ),
             timerMinutes = session.timerMinutes,
             timerMode = settings.timerMode,
             timerChapters = if (session.timerChapters > 0 || session.status != ReadAloudSessionStatus.Idle) {
@@ -214,7 +218,10 @@ class ReadAloudPlayerCoordinator(
             isPaused = session.status != ReadAloudSessionStatus.Playing,
             speed = readAloudSettingsGateway.currentSettings.ttsSpeechRate,
             ttsFollowSys = readAloudSettingsGateway.currentSettings.ttsFollowSys,
-            maxPlaybackSpeed = ReadAloud.maxPlaybackSpeed,
+            maxPlaybackSpeed = ReadAloudSpeedLimit.cap(
+                ReadAloud.maxPlaybackSpeed,
+                readAloudSettingsGateway.currentSettings.playbackSpeedCap,
+            ),
             timerMinutes = session.timerMinutes,
             timerMode = readAloudSettingsGateway.currentSettings.timerMode,
             timerChapters = if (session.timerChapters > 0 || session.status != ReadAloudSessionStatus.Idle) {

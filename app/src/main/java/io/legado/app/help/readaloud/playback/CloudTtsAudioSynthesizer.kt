@@ -10,6 +10,7 @@ import io.legado.app.domain.model.readaloud.CloudTtsVoiceDescriptor
 import io.legado.app.domain.model.readaloud.CharacterPerformanceProfile
 import io.legado.app.domain.model.readaloud.ReadAloudVoice
 import io.legado.app.domain.model.readaloud.SpeechRoleType
+import io.legado.app.domain.model.readaloud.profile
 import io.legado.app.utils.GSON
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -69,9 +70,17 @@ class CloudTtsAudioSynthesizer(
         styleOverride: String = "",
         characterPerformance: CharacterPerformanceProfile? = null,
         roleType: SpeechRoleType = SpeechRoleType.Unknown,
+        /**
+         * 合成端承担的倍率（播放-5 的拆分结果）。
+         *
+         * 调用方按 `ReadAloudSpeedSplit.synthesisPart` 算好再传，避免这里反向依赖设置层；
+         * 引擎不支持语速参数时由 [normalizedFor] 归一到 1×，调用方必须用同一个判断算播放端剩余值。
+         */
+        synthesisSpeedMultiplier: Float = 1f,
     ): Boolean = withContext(Dispatchers.IO) {
         val engine = engineGateway.get(voice.engineId) ?: return@withContext false
         if (!engine.enabled) return@withContext false
+        providerByEngineId = providerByEngineId + (engine.id to engine.provider)
         val config = runCatching {
             GSON.fromJson(voice.traitsJson, CloudTtsVoiceConfig::class.java)
         }.onFailure {
@@ -113,7 +122,9 @@ class CloudTtsAudioSynthesizer(
                     style = mappedStyle ?: config.style,
                     role = config.role,
                     instructions = instructions,
-                    speed = config.speed,
+                    // 音色自己的 speed 与全局拆分倍数相乘：前者是「这条音色听起来多快」，
+                    // 后者是「全局倍速里交给合成端的那段」，两者语义独立
+                    speed = (config.speed * synthesisSpeedMultiplier).coerceIn(0.1f, 8f),
                     pitch = config.pitch,
                     volume = config.volume,
                     format = config.format,
@@ -123,6 +134,22 @@ class CloudTtsAudioSynthesizer(
             )
         }
     }
+
+    /**
+     * 该音色所在引擎是否接受语速参数。
+     *
+     * 播放端要靠它算「合成端承担了多少」，判断口径必须与 [normalizedFor] 完全一致，
+     * 否则会出现「合成端没变速、播放端却少变速」的整章慢放。
+     *
+     * 引擎查询是挂起函数，而播放参数是同步算的，所以这里只读合成时顺手记下的缓存；
+     * 缓存里没有（这一章还没合成过）就按不支持处理——保守方向是「播放端全量变速」，
+     * 也就是旧行为，不会出现语速翻倍。
+     */
+    fun supportsSynthesisSpeed(voice: ReadAloudVoice): Boolean =
+        providerByEngineId[voice.engineId]?.profile?.controls?.speed == true
+
+    @Volatile
+    private var providerByEngineId: Map<String, CloudTtsProviderType> = emptyMap()
 
     /**
      * 落盘统一入口：目标格式为 wav 时先试 provider 的流式写入，不支持再回落整段合成。

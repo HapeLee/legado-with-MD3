@@ -4,13 +4,27 @@ import io.legado.app.domain.model.readaloud.CanonicalSpeechParagraph
 import io.legado.app.domain.model.readaloud.ContentSplitPolicies
 import io.legado.app.domain.model.readaloud.SpeechEmotion
 import io.legado.app.domain.model.readaloud.SpeechRoleType
+import io.legado.app.domain.model.readaloud.SpeechRuleReason
 import io.legado.app.domain.model.readaloud.SpeechSegmentDraft
 import io.legado.app.domain.model.settings.ReadAloudContentSplitMode
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 class RuleBasedSpeechSegmenterTest {
+
+    /** 纯 JVM 测试里没有 `android.util.Log`，判定依据的日志出口必须关掉。 */
+    @Before
+    fun muteReasonSink() {
+        RuleBasedSpeechSegmenter.reasonSink = null
+    }
+
+    @After
+    fun restoreReasonSink() {
+        RuleBasedSpeechSegmenter.reasonSink = { io.legado.app.constant.AppLog.put(it) }
+    }
 
     @Test
     fun `splits narration and dialogue without losing text`() {
@@ -145,6 +159,97 @@ class RuleBasedSpeechSegmenterTest {
         assertEquals(paragraphs.map { it.text }, result.map { it.text })
         assertEquals(paragraphs.map { it.chapterPosition }, result.map { it.chapterPosition })
         assertCoverage(paragraphs, result)
+    }
+
+    @Test
+    fun `attribution cue is recognized beyond the old 24 char window`() {
+        // 「深吸一口气，缓缓说道：」落在 24 字符以外时，旧窗口会把台词判成旁白。
+        val longCue = "他站在门口，手指在门框上敲了两下，才深吸一口气，缓缓说道："
+        val paragraph = paragraph(0, "${longCue}我来了。")
+
+        val result = RuleBasedSpeechSegmenter.segment(listOf(paragraph))
+
+        assertTrue(longCue.length > 24)
+        assertEquals(SpeechRoleType.Character, result.last().roleType)
+        assertEquals("我来了。", result.last().text)
+        assertCoverage(listOf(paragraph), result)
+    }
+
+    @Test
+    fun `character emotion carries within a paragraph but not across paragraphs`() {
+        val paragraphs = listOf(
+            paragraph(0, "他怒道：“你走！”她低下头：“好吧。”"),
+            paragraph(1, "“好吧。”", 20),
+        )
+
+        val result = RuleBasedSpeechSegmenter.segment(paragraphs)
+
+        val inFirst = result.filter { it.paragraphIndex == 0 && it.roleType == SpeechRoleType.Character }
+        assertEquals(listOf(SpeechEmotion.Angry.storageValue, SpeechEmotion.Angry.storageValue), inFirst.map { it.emotion })
+        val inSecond = result.filter { it.paragraphIndex == 1 && it.roleType == SpeechRoleType.Character }
+        assertEquals(listOf(SpeechEmotion.Neutral.storageValue), inSecond.map { it.emotion })
+        assertCoverage(paragraphs, result)
+    }
+
+    /** 文本-4：每段都要带上判定依据，事后能说明「为什么这句是角色」。 */
+    @Test
+    fun `records the rule reason behind each decision`() {
+        val paragraph = paragraph(0, "张三停下脚步。“你终于来了！”他看向门口。", 0)
+
+        val result = RuleBasedSpeechSegmenter.segment(listOf(paragraph))
+
+        assertEquals(
+            listOf(
+                SpeechRuleReason.FALLBACK,
+                SpeechRuleReason.QUOTE_LONG,
+                SpeechRuleReason.FALLBACK,
+            ),
+            result.map { it.ruleReason },
+        )
+    }
+
+    @Test
+    fun `records short quotes as narration with their own reason`() {
+        val paragraph = paragraph(0, "牌子上写着“王”字。", 0)
+
+        val quotes = RuleBasedSpeechSegmenter.segment(listOf(paragraph))
+            .filter { it.text.contains("“") }
+
+        assertEquals(listOf(SpeechRuleReason.QUOTE_SHORT), quotes.map { it.ruleReason })
+        assertEquals(listOf(SpeechRoleType.Narrator), quotes.map { it.roleType })
+    }
+
+    @Test
+    fun `records colon cue as its own reason`() {
+        val paragraph = paragraph(0, "老人缓缓说道：路还长。", 0)
+
+        val result = RuleBasedSpeechSegmenter.segment(listOf(paragraph))
+
+        assertEquals(
+            listOf(SpeechRuleReason.COLON_CUE, SpeechRuleReason.COLON_CUE),
+            result.map { it.ruleReason },
+        )
+    }
+
+    /** 汇总日志每章一条，按依据聚合，不逐句刷。 */
+    @Test
+    fun `emits one aggregated reason summary per chapter`() {
+        val captured = mutableListOf<String>()
+        RuleBasedSpeechSegmenter.reasonSink = { captured += it }
+
+        RuleBasedSpeechSegmenter.segment(
+            listOf(
+                paragraph(0, "张三停下脚步。“你终于来了！”他看向门口。", 0),
+                paragraph(1, "老人缓缓说道：路还长。", 40),
+            )
+        )
+
+        assertEquals(1, captured.size)
+        val line = captured.single()
+        assertTrue(line, line.contains("共 5 段"))
+        assertTrue(line, line.contains("${SpeechRuleReason.FALLBACK}×2"))
+        assertTrue(line, line.contains("${SpeechRuleReason.QUOTE_LONG}×1"))
+        assertTrue(line, line.contains("${SpeechRuleReason.COLON_CUE}×2"))
     }
 
     private fun paragraph(index: Int, text: String, chapterPosition: Int = 0) =

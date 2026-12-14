@@ -48,9 +48,11 @@ import io.legado.app.domain.gateway.ReadAloudSettingsGateway
 import io.legado.app.domain.gateway.ReadAloudVoiceGateway
 import io.legado.app.domain.model.readaloud.ReadAloudPlaybackCursor
 import io.legado.app.domain.model.readaloud.ReadAloudPlaybackQueue
+import io.legado.app.domain.model.readaloud.ReadAloudSpeedSplit
 import io.legado.app.domain.model.readaloud.ReadAloudVoice
 import io.legado.app.domain.model.readaloud.SpeechEngineRoute
 import io.legado.app.domain.model.readaloud.SpeechRoleType
+import io.legado.app.domain.model.readaloud.SpeechTimingEstimator
 import io.legado.app.domain.model.readaloud.SpeechVoiceRouter
 import io.legado.app.domain.model.readaloud.SystemTtsVoiceConfig
 import io.legado.app.domain.model.readaloud.shouldSpeakChapterTitle
@@ -79,6 +81,7 @@ import io.legado.app.help.readaloud.playback.SpeechFallbackChain
 import io.legado.app.help.readaloud.playback.SpeakFilePublisher
 import io.legado.app.help.readaloud.playback.SynthesisFailureNotice
 import io.legado.app.help.readaloud.playback.SystemTtsFileSynthesizer
+import io.legado.app.help.readaloud.playback.SystemTtsRateCeiling
 import io.legado.app.help.readaloud.playback.TtsCacheTextIndex
 import io.legado.app.help.readaloud.playback.TtsContentException
 import io.legado.app.help.readaloud.playback.TtsFailure
@@ -158,6 +161,14 @@ class HttpReadAloudService : BaseReadAloudService(),
      */
     private fun synthesisSpeed(httpTts: HttpTTS?): Float =
         ((httpTts?.speed ?: DEFAULT_TTS_SPEED) + 5) / 10f
+
+    /** 云引擎在合成端承担的倍率；关闭开关或引擎不接受语速参数时恒为 1×。 */
+    private fun cloudSynthesisSpeedMultiplier(voice: ReadAloudVoice): Float =
+        ReadAloudSpeedSplit.synthesisPart(
+            globalRate = globalPlaybackSpeed,
+            enabled = readAloudSettings.synthesisSpeedSplit,
+            supportsSynthesisSpeed = cloudTtsAudioSynthesizer.supportsSynthesisSpeed(voice),
+        )
 
     /** 全局任务上限；实际源的配额在共用合成器中约束。 */
     private fun synthesisConcurrency(): Int = readAloudSettings.ttsPreSynthesisConcurrency
@@ -249,16 +260,31 @@ class HttpReadAloudService : BaseReadAloudService(),
     private fun playbackParametersFor(index: Int) =
         VoiceEffectAudio.parameters(
             cueEffect(index),
-            globalPlaybackSpeed,
+            playbackSpeedFor(index),
             PlaybackSpeedLimits.EXOPLAYER_MAX,
         )
+
+    /**
+     * 这一句播放端该用多大倍率。
+     *
+     * 云引擎开启合成端拆分后，合成出来的音频本身已经是「全局倍率 / 播放端倍数」的速度，
+     * 播放端再套全局倍率会得到两倍于设置的语速。所以这里按 cue 自己的音色回算剩余倍数：
+     * 没开拆分或引擎不接受语速参数时，剩余倍数等于全局倍率，与旧行为完全一致。
+     */
+    private fun playbackSpeedFor(index: Int): Float {
+        val voice = playbackQueue.cues.getOrNull(index)?.voice ?: return globalPlaybackSpeed
+        return ReadAloudSpeedSplit.playerPart(
+            globalPlaybackSpeed,
+            cloudSynthesisSpeedMultiplier(voice),
+        )
+    }
 
     /**
      * 换句时把这一句的音高/语速设到播放器上。
      *
      * 句边界串音没有干净的解：`playbackParameters` 在解码链当前位置生效，与出声位置隔着
      * 管线缓冲；本仓库锁的 media3 1.11 没有「参数绑到单条 MediaItem」的 API，只能按
-     * [EFFECT_PITCH_SWITCH_LEAD_MS] 打一点提前量逼近。要根除只能把音高烘进合成文件本身
+     * 朗读设置里的「音效提前量」打一点提前量逼近。要根除只能把音高烘进合成文件本身
      * （云端引擎请求里有 pitch 字段，本地 TTS Server 只收文本+语速，做不到）。
      */
     private fun applyCuePitch(index: Int) {
@@ -294,7 +320,7 @@ class HttpReadAloudService : BaseReadAloudService(),
      * 排期消息的载荷：句下标 + 队列代次 + 这一条只管哪一层。
      *
      * 两层各一条消息，因为它们生效的位置不同：音高/语速在解码链上生效，比出声位置早
-     * 一整段管线缓冲，要提前 [EFFECT_PITCH_SWITCH_LEAD_MS] 才落在句边界；混响/带通挂在
+     * 一整段管线缓冲，要提前「音效提前量」才落在句边界；混响/带通挂在
      * 输出会话上，作用在正在出声的信号上，只提前 [EFFECT_SESSION_LEAD_MS]。
      */
     private class CuePitchTick(val index: Int, val generation: Int, val pitch: Boolean)
@@ -331,7 +357,9 @@ class HttpReadAloudService : BaseReadAloudService(),
         val durationMs = exoPlayer.duration
         if (durationMs == C.TIME_UNSET || durationMs <= 0) return
         val sessionLead = minOf(EFFECT_SESSION_LEAD_MS, durationMs / 3)
-        val pitchLead = minOf(EFFECT_PITCH_SWITCH_LEAD_MS, durationMs / 3)
+        // 提前量可配：设备解码链缓冲差异很大（蓝牙耳机比有线多 200–400ms），
+        // 固定 900ms 在慢设备上仍会晚、在快设备上会提前换掉上一句的尾巴
+        val pitchLead = minOf(readAloudSettings.effectLeadMs.toLong(), durationMs / 3)
         pendingPitchMessage?.cancel()
         pendingSessionMessage?.cancel()
         runCatching {
@@ -1000,6 +1028,7 @@ class HttpReadAloudService : BaseReadAloudService(),
                                             styleOverride = cueEmotion,
                                             characterPerformance = characterPerformance,
                                             roleType = cueRoleType,
+                                            synthesisSpeedMultiplier = cloudSynthesisSpeedMultiplier(routedVoice),
                                         )
                                     }
                                     if (!synthesized) {
@@ -1340,6 +1369,7 @@ class HttpReadAloudService : BaseReadAloudService(),
                             styleOverride = cue?.emotion.orEmpty(),
                             characterPerformance = cue?.characterPerformance,
                             roleType = cue?.roleType ?: SpeechRoleType.Unknown,
+                            synthesisSpeedMultiplier = cloudSynthesisSpeedMultiplier(routedVoice),
                         )
                     }
                 }
@@ -1794,7 +1824,15 @@ class HttpReadAloudService : BaseReadAloudService(),
                 } finally {
                     retriever.release()
                 }
-            }.getOrNull()?.takeIf { it > 0 } ?: return null
+            }.getOrNull()?.takeIf { it > 0 }
+                // 取不到时长（容器缺头、格式不被探针支持）时不能放弃裁剪：放弃等于把已经听过的
+                // 半句从头再放一遍。按文本加权估一个时长，宁可偏一点也不要重复。
+                ?: SpeechTimingEstimator.estimateMs(
+                    synthesis.position.spoken.text,
+                    // speechRate 是 0.1× 刻度的整数（5 = 1.0×），不是倍率：
+                    // 直接 toFloat() 会被当成 5 倍速，时长低估 5–10 倍，裁剪点跑到句子中段
+                    (speechRate / 10f).coerceIn(0.25f, SystemTtsRateCeiling.MAX_RATE),
+                )
             item.setClippingConfiguration(
                 MediaItem.ClippingConfiguration.Builder()
                     .setStartPositionMs((duration * synthesis.position.startFraction).toLong().coerceAtMost(duration - 1))
@@ -2314,7 +2352,7 @@ private const val EFFECT_SESSION_LEAD_MS = 150L
  * AudioTrack 缓冲（几百毫秒到一秒），所以必须给足，否则上一句的音高会拖进下一句开头。
  * 调参方向：大了串到上一句，小了串到下一句。
  */
-private const val EFFECT_PITCH_SWITCH_LEAD_MS = 900L
+
 
 /** 只是转发给自家 Target 的标记，播放器不解释它。 */
 private const val PITCH_MESSAGE_TYPE = 0x4C470001

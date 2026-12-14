@@ -1,0 +1,43 @@
+package io.legado.app.domain.model.readaloud
+
+/**
+ * 全局播放倍率在「合成端」与「播放端」之间的拆分（播放-5）。
+ *
+ * 现状是全局倍率完全由播放端变速，合成请求只带音色自己的 speed。播放端变速靠重采样，
+ * 超过 2× 之后齿音和换气声会明显失真；云端合成端的变速质量通常更好，但它有代价：
+ * 换倍率等于换一份音频，缓存全部失效，且音色自然度会变。
+ *
+ * 所以这里不替用户做决定，只提供可逆的换算：
+ * - 开启且引擎声明支持 speed：合成端承担到 [SYNTHESIS_MAX]，其余留给播放端；
+ * - 关闭或引擎不支持：合成端 1×，全局倍率全给播放端（与旧行为完全一致）。
+ */
+object ReadAloudSpeedSplit {
+
+    /**
+     * 合成端承担的倍率上限。
+     *
+     * 取 2× 而不是更高：主流云引擎的语速参数普遍以 2× 为常见上界，
+     * 再往上各家开始出现截断或直接拒绝，而 2× 以上的失真在播放端也还能接受。
+     */
+    const val SYNTHESIS_MAX = 2.0f
+
+    /** 合成端倍数；[enabled] 为 false 或引擎不支持语速参数时恒为 1×。 */
+    fun synthesisPart(
+        globalRate: Float,
+        enabled: Boolean,
+        supportsSynthesisSpeed: Boolean,
+    ): Float = when {
+        !enabled || !supportsSynthesisSpeed -> 1f
+        globalRate <= 1f -> globalRate.coerceAtLeast(0.1f)
+        else -> globalRate.coerceAtMost(SYNTHESIS_MAX)
+    }
+
+    /**
+     * 播放端剩余倍数。
+     *
+     * 与 [synthesisPart] 相乘必须还原 [globalRate]，否则两处叠加后会得到第三种语速——
+     * 这是「合成端也开始变速」这类改动最容易踩的坑。
+     */
+    fun playerPart(globalRate: Float, synthesisPart: Float): Float =
+        if (synthesisPart <= 0f) globalRate else globalRate / synthesisPart
+}

@@ -14,6 +14,7 @@ import io.legado.app.domain.model.AiTaskType
 import io.legado.app.domain.model.PlaybackTimer
 import io.legado.app.domain.model.readaloud.ReadAloudContentSplitSetting
 import io.legado.app.domain.model.readaloud.ReadAloudProgress
+import io.legado.app.domain.model.readaloud.ReadAloudSpeedLimit
 import io.legado.app.domain.model.readaloud.ReadAloudSessionStatus
 import io.legado.app.domain.model.readaloud.ReadAloudSplitSymbol
 import io.legado.app.domain.model.readaloud.ReadAloudVoice
@@ -27,6 +28,7 @@ import io.legado.app.model.ReadBook
 import io.legado.app.model.activeReadAloudProgress
 import io.legado.app.service.BaseReadAloudService
 import io.legado.app.ui.book.readaloud.ReadAloudPlayerOverlayBus
+import io.legado.app.ui.config.readConfig.ReadConfig
 import io.legado.app.utils.TTSCacheUtils
 import io.legado.app.utils.postEvent
 import kotlinx.collections.immutable.toImmutableSet
@@ -128,7 +130,10 @@ class ReadAloudDelegate(
                         readAloudStreamAudio = prefs.streamReadAloudAudio,
                         readAloudTtsFollowSys = prefs.ttsFollowSys,
                         readAloudTtsSpeechRate = prefs.ttsSpeechRate,
-                        readAloudMaxPlaybackSpeed = ReadAloud.maxPlaybackSpeed,
+                        readAloudMaxPlaybackSpeed = ReadAloudSpeedLimit.cap(
+                            ReadAloud.maxPlaybackSpeed,
+                            prefs.playbackSpeedCap,
+                        ),
                         readAloudTtsTimer = prefs.ttsTimer,
                         readAloudFinishCurrentChapterAfterTimer =
                             prefs.finishCurrentChapterAfterTimer,
@@ -156,7 +161,12 @@ class ReadAloudDelegate(
             combine(
                 ReadAloud.bookSession.state,
                 ReadAloud.idleExoPlayerChain,
-            ) { _, _ -> ReadAloud.maxPlaybackSpeed }
+            ) { _, _ ->
+                ReadAloudSpeedLimit.cap(
+                    ReadAloud.maxPlaybackSpeed,
+                    ReadConfig.readAloudPlaybackSpeedCap,
+                )
+            }
                 .distinctUntilChanged()
                 .collect { maxSpeed ->
                     host.updateState { it.copy(readAloudMaxPlaybackSpeed = maxSpeed) }
