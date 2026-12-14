@@ -21,9 +21,24 @@ FORKS = (
 CHECK_ONLY_FORKS = ("miuix",)
 
 
-def android_environment() -> dict[str, str]:
-    """子模块继承根项目的 SDK 路径，不要求 Android Studio 用户另设环境变量。"""
+def build_environment(
+    java_home: Path | None,
+    gradle_user_home: Path | None,
+) -> dict[str, str]:
+    """继承 SDK、JDK 和 Gradle 用户目录，避免子模块使用默认 C 盘环境。"""
     environment = os.environ.copy()
+    java = (java_home or Path(environment.get("JAVA_HOME", ""))).expanduser()
+    java_executable = java / "bin" / ("java.exe" if os.name == "nt" else "java")
+    if not java.is_dir() or not java_executable.is_file():
+        raise RuntimeError(f"JDK 路径无效或缺少 Java 可执行文件: {java_executable}")
+    gradle_home = (
+        gradle_user_home or Path(environment.get("GRADLE_USER_HOME", Path.home() / ".gradle"))
+    ).expanduser()
+    environment["JAVA_HOME"] = str(java.resolve())
+    environment["PATH"] = str(java.resolve() / "bin") + os.pathsep + environment.get("PATH", "")
+    environment["GRADLE_USER_HOME"] = str(gradle_home.resolve())
+    print(f"Java: {java.resolve()}", flush=True)
+    print(f"Gradle user home: {gradle_home.resolve()}", flush=True)
     sdk = None
     properties = ROOT / "local.properties"
     if properties.is_file():
@@ -77,7 +92,11 @@ def validate_fork(name: str, versions: dict[str, str], *, strict_suffix: bool) -
     return commit
 
 
-def prepare(check_only: bool) -> None:
+def prepare(
+    check_only: bool,
+    java_home: Path | None = None,
+    gradle_user_home: Path | None = None,
+) -> None:
     with (ROOT / "gradle/libs.versions.toml").open("rb") as source:
         versions = tomllib.load(source)["versions"]
 
@@ -113,7 +132,7 @@ def prepare(check_only: bool) -> None:
     print(f"Maven repository: {REPOSITORY}", flush=True)
     if check_only:
         return
-    environment = android_environment()
+    environment = build_environment(java_home, gradle_user_home)
     for directory, command, group, artifacts, version in commands:
         subprocess.run(command, cwd=directory, env=environment, check=True)
         # 同时检查元数据，防止只复制 AAR 后遗漏传递依赖。
@@ -128,5 +147,7 @@ def prepare(check_only: bool) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="仅校验子模块和版本，不执行 Gradle")
+    parser.add_argument("--java-home", type=Path, help="JDK 21 目录；默认读取 JAVA_HOME")
+    parser.add_argument("--gradle-user-home", type=Path, help="Gradle 用户目录；默认读取 GRADLE_USER_HOME")
     arguments = parser.parse_args()
-    prepare(arguments.check)
+    prepare(arguments.check, arguments.java_home, arguments.gradle_user_home)
