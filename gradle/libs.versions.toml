@@ -14,7 +14,7 @@ adaptiveNavigation = "1.3.0"
 # 升级时请把 composeTrain 下的全部构件一起升。
 composeTrain = "1.13.0-beta01"
 biometric = "1.4.0-alpha07"
-coilCompose = "3.6.3"
+coilCompose = "3.7.0"
 composeBom = "2026.09.00"
 constraintlayoutCompose = "1.1.2"
 coreSplashscreen = "1.2.0"
