@@ -9,6 +9,7 @@ import io.legado.app.domain.model.readaloud.TtsNativeVoice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import splitties.init.appCtx
 import kotlin.coroutines.resume
 
 class SystemTtsVoiceCatalog(context: Context) {
@@ -94,5 +95,13 @@ class SystemTtsVoiceCatalog(context: Context) {
 
     companion object {
         fun engineId(sourceId: String): String = "system:$sourceId"
+
+        /**
+         * 引擎包是否仍装在本机。卸载后 `TextToSpeech.engines` 里就没有它了，但已保存的
+         * 音色还在 `read_aloud_voices` 里，需要用这个判断把它们从可选列表剔除。
+         */
+        fun isEngineInstalled(enginePackage: String): Boolean = runCatching {
+            appCtx.packageManager.getPackageInfo(enginePackage, 0)
+        }.isSuccess
     }
 }

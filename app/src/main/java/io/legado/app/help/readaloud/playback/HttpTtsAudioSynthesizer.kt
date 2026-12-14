@@ -104,11 +104,24 @@ class HttpTtsAudioSynthesizer(private val repository: HttpTtsRepository) {
                 response = checked
             }
             currentCoroutineContext().ensureActive()
+            // 状态码必须在读 body 之前落到异常里：原先非 2xx 会被 content-type 那条分支
+            // 揉成一句「TTS服务器返回错误：<body>」，上游再也分不出 429 与 403。
+            if (!audioResponse.isSuccessful) {
+                throw TtsHttpStatusException(
+                    code = audioResponse.code,
+                    retryAfterSeconds = parseRetryAfterSeconds(audioResponse.header("Retry-After")),
+                    bodyHead = runCatching { audioResponse.peekBody(512).string() }
+                        .getOrElse { "" }
+                        .replace('\n', ' ')
+                        .replace('\r', ' ')
+                        .trim(),
+                )
+            }
             audioResponse.headers["Content-Type"]?.substringBefore(';')?.let { contentType ->
                 val expected = source.contentType
                 if (contentType == "application/json" || contentType.startsWith("text/") ||
                     (!expected.isNullOrBlank() && !contentType.matches(expected.toRegex()))) {
-                    throw NoStackTraceException("TTS服务器返回错误：${audioResponse.body.string()}")
+                    throw TtsContentException("Content-Type=$contentType")
                 }
             }
             val input = audioResponse.body.byteStream()
@@ -157,3 +170,10 @@ internal fun httpTtsAudioCacheSourceKey(source: HttpTTS, voice: ReadAloudVoice, 
         "${HttpTtsEmotionMapper.VERSION}:${voice.emotionCatalogJson}:${source.speed}:${source.lastUpdateTime}:" +
         "${source.header}:${source.jsLib}:${source.url}"
 }
+
+/**
+ * `Retry-After` 只有秒数形式能直接用；HTTP 日期形式解析成本高且收益低，
+ * 解析不出来就当作没有这个头，由 [TtsRetryPolicy] 退化为指数退避。
+ */
+internal fun parseRetryAfterSeconds(raw: String?): Long? =
+    raw?.trim()?.toLongOrNull()?.takeIf { it >= 0 }

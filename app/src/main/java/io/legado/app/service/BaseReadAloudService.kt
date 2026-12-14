@@ -1984,7 +1984,10 @@ abstract class BaseReadAloudService : BaseService(),
     }
 
     private fun initPhoneStateListener() {
-        val needRegister = ReadConfig.ignoreAudioFocus && ReadConfig.pauseReadAloudWhilePhoneCalls
+        // 来电暂停只看自己的开关。原先要求 ignoreAudioFocus 与
+        // pauseReadAloudWhilePhoneCalls 同时开启才注册，等于两个开关才能生效，
+        // 用户只开一个就完全收不到来电事件。
+        val needRegister = ReadConfig.pauseReadAloudWhilePhoneCalls
         if (needRegister && registeredPhoneStateListener) {
             return
         }
@@ -2054,7 +2057,15 @@ abstract class BaseReadAloudService : BaseService(),
                 }
 
                 TelephonyManager.CALL_STATE_OFFHOOK -> {
-                    AppLog.put("来电接听,不做处理")
+                    // 接听意味着用户在用听筒说话，朗读必须停住且不要在挂断后自动续播，
+                    // 否则会在不合时宜的场合突然出声；恢复由用户自己点。
+                    needResumeOnCallStateIdle = false
+                    if (!pause) {
+                        AppLog.put("来电接听,暂停朗读")
+                        pauseReadAloud()
+                    } else {
+                        AppLog.put("来电接听")
+                    }
                 }
             }
         }

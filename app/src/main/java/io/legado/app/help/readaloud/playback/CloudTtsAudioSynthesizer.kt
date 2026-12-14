@@ -1,5 +1,6 @@
 package io.legado.app.help.readaloud.playback
 
+import io.legado.app.constant.AppLog
 import io.legado.app.domain.gateway.CloudTtsEngineGateway
 import io.legado.app.domain.model.readaloud.CloudTtsEngine
 import io.legado.app.domain.model.readaloud.CloudTtsProviderType
@@ -73,6 +74,13 @@ class CloudTtsAudioSynthesizer(
         if (!engine.enabled) return@withContext false
         val config = runCatching {
             GSON.fromJson(voice.traitsJson, CloudTtsVoiceConfig::class.java)
+        }.onFailure {
+            // 静默回退默认配置的后果是「用户配的音色参数不生效」，没有日志就只能靠猜：
+            // 听感变了却找不到原因。回退照旧，但要说一声。
+            AppLog.put(
+                "音色「${voice.displayName.ifBlank { voice.speakerId }}」参数解析失败，已用默认参数：" +
+                    it.localizedMessage
+            )
         }.getOrNull() ?: CloudTtsVoiceConfig()
         val supportedStyles = runCatching {
             GSON.fromJson(voice.emotionCatalogJson, Array<String>::class.java).toSet()

@@ -2,6 +2,7 @@ package io.legado.app.help.readaloud.playback
 
 import android.media.MediaMetadataRetriever
 import io.legado.app.R
+import io.legado.app.constant.AppLog
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.ReadAloudAudioDownload
 import io.legado.app.utils.MD5Utils
@@ -125,15 +126,19 @@ object ReadAloudAudioStore {
         val target = File(dir, "$fileName.mp3")
         val lock = fileLocks[(target.absolutePath.hashCode() and Int.MAX_VALUE) % fileLocks.size]
         return synchronized(lock) {
-            runCatching {
+            try {
                 if (target.isFile && target.length() > 0L && !isSilentPlaceholder(target)) {
-                    return@runCatching target
+                    return@synchronized target
                 }
                 val sourceSize = source.length()
                 if (!source.isFile || sourceSize <= 0L || isSilentPlaceholder(source)) {
-                    return@runCatching null
+                    // 源本身不可用（合成没产出），不是磁盘问题，重试也没用。
+                    return@synchronized null
                 }
-                if (!dir.isDirectory && !dir.mkdirs()) return@runCatching null
+                if (!dir.isDirectory && !dir.mkdirs()) {
+                    AppLog.put("听书下载区不可用，无法创建目录：${dir.absolutePath}")
+                    return@synchronized null
+                }
                 val part = File.createTempFile("audio-", ".part", dir)
                 try {
                     source.inputStream().use { input ->
@@ -142,14 +147,25 @@ object ReadAloudAudioStore {
                             output.fd.sync()
                         }
                     }
-                    if (part.length() != sourceSize || isSilentPlaceholder(part)) return@runCatching null
+                    if (part.length() != sourceSize || isSilentPlaceholder(part)) {
+                        // 复制结果与源不一致：可能是磁盘写满或写入被截断，重试一次有意义。
+                        AppLog.put(
+                            "听书音频写入不完整：期望 ${sourceSize}B 实得 ${part.length()}B（$fileName）"
+                        )
+                        return@synchronized null
+                    }
                     // 与图片文件提交保持一致：同目录原子替换，失败保留原文件，不暴露复制中的半文件。
                     Files.move(part.toPath(), target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
                     target
                 } finally {
                     part.delete()
                 }
-            }.getOrNull()
+            } catch (error: Exception) {
+                // 磁盘满、无权限这类错误原先与「校验不一致」一起被 getOrNull 吞掉，
+                // 上层只会继续重新合成同一句，越写越满却看不到原因。
+                AppLog.put("听书音频保存失败：${error.localizedMessage}", error)
+                null
+            }
         }
     }
 

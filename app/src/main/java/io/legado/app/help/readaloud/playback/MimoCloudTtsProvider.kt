@@ -83,15 +83,25 @@ internal class MimoCloudTtsProvider : CloudTtsProvider {
         cloudTtsHttpClient.newCall(httpRequest).execute().use { response ->
             response.requireCloudTtsSuccessful("MiMo TTS")
             response.body.source().use { source ->
+                var badChunks = 0
                 while (!source.exhausted()) {
                     val line = source.readUtf8Line()?.trim().orEmpty()
                     if (!line.startsWith("data:")) continue
                     val payload = line.removePrefix("data:").trim()
                     if (payload == "[DONE]") break
-                    val audio = runCatching {
+                    val audio = try {
                         JSONObject(payload).optJSONArray("choices")?.optJSONObject(0)
                             ?.optJSONObject("delta")?.optJSONObject("audio")?.optString("data")
-                    }.getOrNull()
+                    } catch (error: Exception) {
+                        // 坏块跳过会在这一句中间留一段空白，用户只听到句中忽然缺一截。
+                        // 少量坏块可以容忍（数据本身有缺口也没别的办法），连续坏块说明这条
+                        // 流已经不可信，交给上层按失败处理，别再拼出一个有洞的音频。
+                        badChunks++
+                        if (badChunks > MAX_BAD_CHUNKS) {
+                            throw TtsContentException("MiMo 流式返回 $badChunks 个坏块，音频不完整")
+                        }
+                        null
+                    }
                     if (!audio.isNullOrBlank()) {
                         onPcm(Base64.decode(audio, Base64.DEFAULT))
                     }
@@ -102,6 +112,8 @@ internal class MimoCloudTtsProvider : CloudTtsProvider {
 
     private companion object {
         const val DEFAULT_BASE_URL = "https://api.xiaomimimo.com/v1"
+        /** 单句允许跳过的坏块数，超过即判这一句失败。 */
+        const val MAX_BAD_CHUNKS = 3
         const val SAMPLE_RATE = 24_000
         val JSON_MEDIA_TYPE = "application/json".toMediaType()
         val STYLES = listOf("开心", "悲伤", "愤怒", "惊讶", "恐惧", "厌恶", "小声", "平静")

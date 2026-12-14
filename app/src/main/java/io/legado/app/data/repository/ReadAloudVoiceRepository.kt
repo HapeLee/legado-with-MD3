@@ -4,18 +4,24 @@ import androidx.room.withTransaction
 import io.legado.app.data.AppDatabase
 import io.legado.app.data.dao.ReadAloudVoiceDao
 import io.legado.app.data.entities.BookVoiceBindingEntity
+import io.legado.app.data.entities.CloudTtsEngineEntity
+import io.legado.app.data.entities.HttpTTS
 import io.legado.app.data.entities.ReadAloudVoiceEntity
 import io.legado.app.domain.gateway.ReadAloudVoiceGateway
 import io.legado.app.domain.model.readaloud.BookVoiceBinding
 import io.legado.app.domain.model.readaloud.ReadAloudVoice
+import io.legado.app.help.readaloud.playback.ReadAloudVoiceAvailability
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 class ReadAloudVoiceRepository(
     private val dao: ReadAloudVoiceDao,
     private val database: AppDatabase,
+    /** 系统 TTS 引擎包是否仍装在本机；默认视为可用，便于测试与无引擎场景。 */
+    private val systemEngineAvailable: (String) -> Boolean = { true },
 ) : ReadAloudVoiceGateway {
 
     override suspend fun <T> withTransaction(block: suspend () -> T): T = database.withTransaction(block)
@@ -23,15 +29,39 @@ class ReadAloudVoiceRepository(
     override suspend fun countExcludedVoices(): Int = dao.countExcludedVoices()
 
     override fun observeVoices(): Flow<List<ReadAloudVoice>> =
-        dao.observeVoices().map { voices -> voices.map(ReadAloudVoiceEntity::toDomain) }
+        combine(
+            dao.observeVoices(),
+            database.cloudTtsEngineDao.observeAll(),
+            database.httpTTSDao.flowAll(),
+        ) { voices, engines, sources ->
+            filterAvailable(voices, engines, sources)
+        }
 
     override suspend fun getVoices(): List<ReadAloudVoice> = withContext(Dispatchers.IO) {
-        dao.getVoices().map(ReadAloudVoiceEntity::toDomain)
+        filterAvailable(dao.getVoices(), database.cloudTtsEngineDao.getAll(), database.httpTTSDao.all)
     }
 
     override suspend fun getEnabledVoices(): List<ReadAloudVoice> = withContext(Dispatchers.IO) {
-        dao.getEnabledVoices().map(ReadAloudVoiceEntity::toDomain)
+        filterAvailable(
+            dao.getEnabledVoices(),
+            database.cloudTtsEngineDao.getAll(),
+            database.httpTTSDao.all,
+        )
     }
+
+    /**
+     * 剔除引擎已不可用的音色。只过滤展示与选用，不删库：引擎重装后音色应恢复可用。
+     */
+    private fun filterAvailable(
+        voices: List<ReadAloudVoiceEntity>,
+        cloudEngines: List<CloudTtsEngineEntity>,
+        httpSources: List<HttpTTS>,
+    ): List<ReadAloudVoice> = ReadAloudVoiceAvailability.filter(
+        voices = voices.map(ReadAloudVoiceEntity::toDomain),
+        cloudEngineIds = cloudEngines.filter { it.enabled }.map { it.id }.toSet(),
+        httpSourceIds = httpSources.map { it.id.toString() }.toSet(),
+        systemEngineAvailable = systemEngineAvailable,
+    )
 
     override suspend fun getVoice(id: String): ReadAloudVoice? = withContext(Dispatchers.IO) {
         dao.getVoice(id)?.toDomain()

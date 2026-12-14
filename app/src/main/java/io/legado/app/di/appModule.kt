@@ -321,6 +321,7 @@ import io.legado.app.ui.config.translation.TranslationConfigViewModel
 import io.legado.app.ui.dict.DictViewModel
 import io.legado.app.ui.dict.rule.DictRuleViewModel
 import io.legado.app.help.readaloud.cast.AiCastAssignUseCase
+import io.legado.app.help.readaloud.playback.SystemTtsVoiceCatalog
 import io.legado.app.help.readaloud.cast.AiSceneAssignUseCase
 import io.legado.app.ui.book.readaloud.cast.VoiceEffectViewModel
 import io.legado.app.ui.book.readaloud.cast.BgmPoolViewModel
@@ -555,7 +556,9 @@ val appModule = module {
     single<BookContentProcessGateway> { BookContentProcessRepository(get()) }
     single<BookMarkingGateway> { BookMarkingRepository(get()) }
     single<BookKnowledgeGateway> { BookKnowledgeRepository(get()) }
-    single<ReadAloudVoiceGateway> { ReadAloudVoiceRepository(get(), get()) }
+    single<ReadAloudVoiceGateway> {
+        ReadAloudVoiceRepository(get(), get(), SystemTtsVoiceCatalog::isEngineInstalled)
+    }
     singleOf(::CloudTtsCredentialCipher)
     single<CloudTtsEngineGateway> { CloudTtsEngineRepository(get(), get()) }
     single<ChapterSpeechGateway> { ChapterSpeechRepository(get()) }
