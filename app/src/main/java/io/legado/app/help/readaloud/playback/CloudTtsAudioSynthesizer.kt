@@ -52,7 +52,7 @@ class CloudTtsAudioSynthesizer(
         request: CloudTtsSynthesisRequest,
         output: File,
     ): Boolean = withContext(Dispatchers.IO) {
-        val audio = registry.get(engine.provider).synthesize(engine, request)
+        val audio = registry.get(engine.provider).synthesize(engine, request.normalizedFor(engine.provider))
         output.parentFile?.mkdirs()
         output.writeBytes(audio.bytes)
         output.length() > 0
@@ -106,7 +106,7 @@ class CloudTtsAudioSynthesizer(
                 volume = config.volume,
                 format = config.format,
                 sampleRate = config.sampleRate,
-            ),
+            ).normalizedFor(engine.provider),
         )
         output.parentFile?.mkdirs()
         output.writeBytes(audio.bytes)

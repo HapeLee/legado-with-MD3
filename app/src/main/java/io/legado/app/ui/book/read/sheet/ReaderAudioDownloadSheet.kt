@@ -92,7 +92,11 @@ fun ReaderAudioDownloadSheet(
     }
     LaunchedEffect(bookUrl, listVersion) {
         val url = bookUrl ?: return@LaunchedEffect
-        rows = withContext(Dispatchers.IO) { ReadAloudAudioStore.list(url) }
+        rows = withContext(Dispatchers.IO) {
+            // 下载进行中对账会跟刚落盘的文件打架，只在停下来的间隙对齐记录与磁盘
+            if (!running) ReadAloudAudioStore.reconcile(url)
+            ReadAloudAudioStore.list(url)
+        }
     }
 
     val downloaded = rows.orEmpty()

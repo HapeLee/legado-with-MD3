@@ -143,6 +143,9 @@ data class TtsVoicePresetEditorUi(
     val format: String = "mp3",
     val formatOptions: ImmutableList<String> = persistentListOf(),
     val supportsInstructions: Boolean = true,
+    val supportsSpeed: Boolean = true,
+    val supportsPitch: Boolean = true,
+    val supportsVolume: Boolean = true,
     val supportsMultiVoiceInput: Boolean = false,
 )
 

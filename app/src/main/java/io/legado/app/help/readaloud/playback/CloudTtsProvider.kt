@@ -5,6 +5,7 @@ import io.legado.app.domain.model.readaloud.CloudTtsEngine
 import io.legado.app.domain.model.readaloud.CloudTtsProviderType
 import io.legado.app.domain.model.readaloud.CloudTtsSynthesisRequest
 import io.legado.app.domain.model.readaloud.CloudTtsVoiceDescriptor
+import io.legado.app.domain.model.readaloud.profile
 import io.legado.app.help.http.okHttpClient
 import okhttp3.OkHttpClient
 import okhttp3.Response
@@ -54,6 +55,27 @@ internal val cloudTtsHttpClient: OkHttpClient by lazy {
     okHttpClient.newBuilder()
         .readTimeout(120, TimeUnit.SECONDS)
         .build()
+}
+
+/**
+ * 把旧配置里残留的、当前引擎吃不下的值归一到中性值。
+ * 界面已按能力位隐藏控件，但历史配置与导入数据仍可能带着这些值。
+ */
+internal fun CloudTtsSynthesisRequest.normalizedFor(
+    provider: CloudTtsProviderType,
+): CloudTtsSynthesisRequest {
+    val profile = provider.profile
+    val controls = profile.controls
+    val format = format.lowercase()
+        .takeIf { it.isNotBlank() && it in profile.audioFormats }
+        ?: profile.audioFormats.first()
+    return copy(
+        format = format,
+        speed = if (controls.speed) speed else 1f,
+        pitch = if (controls.pitch) pitch else 1f,
+        volume = if (controls.volume) volume else 1f,
+        instructions = if (controls.instructions) instructions else "",
+    )
 }
 
 internal fun Response.requireCloudTtsSuccessful(providerName: String): Response {

@@ -1063,7 +1063,7 @@ private fun CloudTtsEngineEditorContent(
                             modifier = Modifier.padding(horizontal = 12.dp),
                         )
                     }
-                } else {
+                } else if (profile.modelInputEnabled) {
                     Field(editor.model, { update(editor.copy(model = it)) }, profile.modelLabel)
                 }
                 if (provider == CloudTtsProviderType.BreezeTts) {
@@ -1383,9 +1383,15 @@ private fun TtsVoicePresetEditorContent(
                             checked = editor.thoughtPerformance,
                             onCheckedChange = { update(editor.copy(thoughtPerformance = it)) },
                         )
-                        Field(editor.speed, { update(editor.copy(speed = it)) }, stringResource(R.string.cloud_tts_speed))
-                        Field(editor.pitch, { update(editor.copy(pitch = it)) }, stringResource(R.string.cloud_tts_pitch))
-                        Field(editor.volume, { update(editor.copy(volume = it)) }, stringResource(R.string.cloud_tts_volume))
+                        if (editor.supportsSpeed) {
+                            Field(editor.speed, { update(editor.copy(speed = it)) }, stringResource(R.string.cloud_tts_speed))
+                        }
+                        if (editor.supportsPitch) {
+                            Field(editor.pitch, { update(editor.copy(pitch = it)) }, stringResource(R.string.cloud_tts_pitch))
+                        }
+                        if (editor.supportsVolume) {
+                            Field(editor.volume, { update(editor.copy(volume = it)) }, stringResource(R.string.cloud_tts_volume))
+                        }
                         val formatTitle = stringResource(R.string.cloud_tts_audio_format, editor.format)
                         val formatChoices = remember(editor.formatOptions) {
                             editor.formatOptions

@@ -1,5 +1,6 @@
 package io.legado.app.help.readaloud.playback
 
+import android.media.MediaMetadataRetriever
 import io.legado.app.R
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.ReadAloudAudioDownload
@@ -36,6 +37,24 @@ object ReadAloudAudioStore {
 
     /** 同一目标串行提交；固定数量的锁避免为每个句子永久保留一份锁对象。 */
     private val fileLocks = Array(32) { Any() }
+
+    /**
+     * 单文件时长探测（毫秒）。下载记录要写出「这一章一共几秒」，解码失败一律返回 0，
+     * 不让一个坏文件把整章记录写失败。测试可替换成确定性桩。
+     */
+    internal var durationProbe: (File) -> Long = ::probeDurationMs
+
+    private fun probeDurationMs(file: File): Long = runCatching {
+        if (!file.isFile || file.length() <= 0L) return@runCatching 0L
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }.getOrDefault(0L)
 
     /** 这份文件是不是无声占位（不是真音频）。 */
     fun isSilentPlaceholder(file: File?): Boolean {
@@ -150,6 +169,8 @@ object ReadAloudAudioStore {
     suspend fun record(
         bookUrl: String, chapterIndex: Int, title: String, files: List<String>, totalSentences: Int,
     ) {
+        val dir = dirOf(bookUrl)
+        val audioFiles = files.map { File(dir, "$it.mp3") }
         appDb.readAloudAudioDownloadDao.upsert(
             ReadAloudAudioDownload(
                 bookUrl = bookUrl,
@@ -158,6 +179,8 @@ object ReadAloudAudioStore {
                 files = files.joinToString(","),
                 createTime = System.currentTimeMillis(),
                 expectedSentenceCount = totalSentences,
+                totalBytes = audioBytesOf(audioFiles),
+                totalDurationMs = audioFiles.sumOf { durationProbe(it) },
             )
         )
     }
@@ -183,4 +206,111 @@ object ReadAloudAudioStore {
         appDb.readAloudAudioDownloadDao.deleteForBook(bookUrl)
         return rows.sumOf { it.sentenceCount }
     }
+
+    /** 一次对账的结果，用于日志与界面提示。 */
+    data class ReconcileResult(
+        /** 记录点名但盘上已经不在的句子数。 */
+        val missingFiles: Int = 0,
+        /** 盘上有、但没有任何记录认领的音频文件数。 */
+        val orphanFiles: Int = 0,
+        /** 半截文件数（一律删）。 */
+        val partFiles: Int = 0,
+        /** 一共释放的字节。 */
+        val removedBytes: Long = 0,
+        /** 修正过 files/字节/时长的记录数。 */
+        val repairedRecords: Int = 0,
+        /** 因为一句都不剩而整行删掉的记录数。 */
+        val droppedRecords: Int = 0,
+    ) {
+        val changed: Boolean
+            get() = missingFiles > 0 || orphanFiles > 0 || partFiles > 0 ||
+                repairedRecords > 0 || droppedRecords > 0
+    }
+
+    /**
+     * 让记录与磁盘对齐。
+     *
+     * 记录说「这一章下好了」，文件却可能被系统清理、被用户删掉、被第三方清理软件删掉；
+     * 反过来，删除记录时漏删的文件会一直占盘。两条方向都在这一个函数里收口，并且判定
+     * 「这个文件还算不算下载好的音频」的口径与 [downloadedFile] 完全一致（存在、非空、不是无声占位）。
+     *
+     * [orphanGraceMs]：刚落盘、还没来得及写记录的文件不能被当成孤儿删掉，所以只清「安静超过这个时长」的。
+     */
+    suspend fun reconcile(bookUrl: String, orphanGraceMs: Long = 60_000L): ReconcileResult {
+        val dir = dirOf(bookUrl)
+        val rows = appDb.readAloudAudioDownloadDao.getForBook(bookUrl)
+        if (!dir.isDirectory) {
+            // 目录整个没了，记录全部失效
+            if (rows.isEmpty()) return ReconcileResult()
+            appDb.readAloudAudioDownloadDao.deleteForBook(bookUrl)
+            return ReconcileResult(droppedRecords = rows.size)
+        }
+
+        var missing = 0
+        var repaired = 0
+        var dropped = 0
+        var removedBytes = 0L
+        val referenced = mutableSetOf<String>()
+
+        rows.forEach { row ->
+            val present = row.fileNames.filter { name ->
+                val file = File(dir, "$name.mp3")
+                val usable = file.isFile && file.length() > 0L && !isSilentPlaceholder(file)
+                if (!usable) missing++
+                usable
+            }
+            if (present.isEmpty()) {
+                removedBytes += row.totalBytes
+                appDb.readAloudAudioDownloadDao.delete(bookUrl, row.chapterIndex)
+                dropped++
+                return@forEach
+            }
+            referenced += present
+            if (present.size == row.fileNames.size) return@forEach
+            // 章节预期句数保持原值：它表示「这一章本该有几句」，缺了就应当显示未下完
+            val files = present.map { File(dir, "$it.mp3") }
+            appDb.readAloudAudioDownloadDao.upsert(
+                row.copy(
+                    files = present.joinToString(","),
+                    totalBytes = audioBytesOf(files),
+                    totalDurationMs = files.sumOf { durationProbe(it) },
+                )
+            )
+            repaired++
+        }
+
+        var orphan = 0
+        var parts = 0
+        val now = System.currentTimeMillis()
+        dir.listFiles()?.forEach { file ->
+            if (!file.isFile) return@forEach
+            when {
+                file.name.endsWith(".part") -> {
+                    if (file.delete()) parts++
+                }
+                file.name.endsWith(".mp3") && file.name.removeSuffix(".mp3") !in referenced -> {
+                    // 刚提交、记录还没写回的文件不能删，否则下载与对账打架
+                    if (now - file.lastModified() < orphanGraceMs) return@forEach
+                    val size = file.length()
+                    if (file.delete()) {
+                        orphan++
+                        removedBytes += size
+                    }
+                }
+            }
+        }
+
+        return ReconcileResult(
+            missingFiles = missing,
+            orphanFiles = orphan,
+            partFiles = parts,
+            removedBytes = removedBytes,
+            repairedRecords = repaired,
+            droppedRecords = dropped,
+        )
+    }
 }
+
+/** 这一批音频文件的总字节；缺失的文件按 0 计，不抛。 */
+internal fun audioBytesOf(files: List<File>): Long =
+    files.filter { it.isFile }.sumOf { it.length() }

@@ -1,5 +1,6 @@
 package io.legado.app.data.entities
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 
 /**
@@ -24,6 +25,10 @@ data class ReadAloudAudioDownload(
     var createTime: Long = 0,
     /** 旧版本未记录应下载的句数，保留文件供播放和续下。 */
     var expectedSentenceCount: Int? = null,
+    /** 这一章下载到的音频总字节；0 = 旧记录未统计。 */
+    @ColumnInfo(defaultValue = "0") var totalBytes: Long = 0,
+    /** 这一章下载到的音频总时长（毫秒）；0 = 未探测到或旧记录。 */
+    @ColumnInfo(defaultValue = "0") var totalDurationMs: Long = 0,
 ) {
     val sentenceCount: Int get() = if (files.isBlank()) 0 else files.split(',').size
     val isComplete: Boolean get() = sentenceCount > 0 && sentenceCount == expectedSentenceCount

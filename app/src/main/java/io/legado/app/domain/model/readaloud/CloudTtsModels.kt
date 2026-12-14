@@ -11,6 +11,8 @@ data class CloudTtsEngine(
     val appId: String = "",
     val model: String = "",
     val optionsJson: String = "{}",
+    /** 单引擎合成并发上限；0 = 不设上限。 */
+    val maxConcurrency: Int = 0,
     val enabled: Boolean = true,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
@@ -33,6 +35,28 @@ enum class CloudTtsProviderType(val storageValue: String) {
     }
 }
 
+/**
+ * 一家 provider 真正吃得下哪些控制参数。
+ *
+ * 判据是合成实现里有没有把这个值写进请求，不是厂商文档是否支持；声明为 false 的项
+ * 既不渲染输入框，也不会被送进请求。
+ */
+data class CloudTtsControlCapabilities(
+    val speed: Boolean = false,
+    val pitch: Boolean = false,
+    val volume: Boolean = false,
+    val instructions: Boolean = false,
+    val boundaries: Boolean = false,
+)
+
+/** 单句内的时间边界，用于按真实播放进度高亮而不是按字符比例反推。 */
+data class CloudTtsBoundary(
+    val offsetInText: Int,
+    val startMs: Long,
+    val endMs: Long,
+    val text: String = "",
+)
+
 data class CloudTtsProviderProfile(
     val displayName: String,
     val defaultModel: String = "",
@@ -42,6 +66,9 @@ data class CloudTtsProviderProfile(
     val regionOptions: List<String> = emptyList(),
     val audioFormats: List<String> = listOf("mp3"),
     val voiceCatalogType: CloudTtsVoiceCatalogType = CloudTtsVoiceCatalogType.BuiltIn,
+    val controls: CloudTtsControlCapabilities = CloudTtsControlCapabilities(),
+    /** provider 是否真的读取 engine.model；为 false 时不渲染模型输入框。 */
+    val modelInputEnabled: Boolean = true,
 )
 
 enum class CloudTtsVoiceCatalogType {
@@ -62,6 +89,7 @@ val CloudTtsProviderType.profile: CloudTtsProviderProfile
                 "tts-1-hd",
             ),
             audioFormats = listOf("mp3", "opus", "aac", "flac", "wav", "pcm"),
+            controls = CloudTtsControlCapabilities(speed = true, instructions = true),
         )
         CloudTtsProviderType.GeminiTts -> CloudTtsProviderProfile(
             displayName = "Google Gemini TTS",
@@ -72,11 +100,13 @@ val CloudTtsProviderType.profile: CloudTtsProviderProfile
                 "gemini-2.5-pro-preview-tts",
             ),
             audioFormats = listOf("wav"),
+            controls = CloudTtsControlCapabilities(instructions = true),
         )
         CloudTtsProviderType.Mimo -> CloudTtsProviderProfile(
             displayName = "Xiaomi MiMo",
             defaultModel = "mimo-v2.5-tts",
             audioFormats = listOf("wav"),
+            controls = CloudTtsControlCapabilities(instructions = true),
         )
         CloudTtsProviderType.BreezeTts -> CloudTtsProviderProfile(
             displayName = "Breeze TTS",
@@ -85,8 +115,9 @@ val CloudTtsProviderType.profile: CloudTtsProviderProfile
                 "breeze-tts-2",
                 "breeze-tts-2-multilingual",
             ),
-            audioFormats = listOf("mp3", "wav", "aac", "opus", "flac"),
+            audioFormats = listOf("mp3", "wav", "aac", "opus", "flac", "pcm"),
             voiceCatalogType = CloudTtsVoiceCatalogType.Remote,
+            controls = CloudTtsControlCapabilities(speed = true, volume = true, instructions = true),
         )
         CloudTtsProviderType.FishAudio -> CloudTtsProviderProfile(
             displayName = "Fish Audio",
@@ -100,6 +131,7 @@ val CloudTtsProviderType.profile: CloudTtsProviderProfile
             ),
             audioFormats = listOf("mp3", "wav", "opus", "pcm"),
             voiceCatalogType = CloudTtsVoiceCatalogType.Remote,
+            controls = CloudTtsControlCapabilities(speed = true, volume = true, instructions = true),
         )
         CloudTtsProviderType.AzureSpeech -> CloudTtsProviderProfile(
             displayName = "Microsoft Azure Speech",
@@ -112,6 +144,8 @@ val CloudTtsProviderType.profile: CloudTtsProviderProfile
             ),
             audioFormats = listOf("mp3", "wav", "ogg"),
             voiceCatalogType = CloudTtsVoiceCatalogType.Remote,
+            controls = CloudTtsControlCapabilities(speed = true, pitch = true, volume = true),
+            modelInputEnabled = false,
         )
         CloudTtsProviderType.AlibabaCloud -> CloudTtsProviderProfile(
             displayName = "Alibaba Cloud Model Studio",
@@ -119,6 +153,7 @@ val CloudTtsProviderType.profile: CloudTtsProviderProfile
             modelOptions = listOf("qwen3-tts-flash", "qwen3-tts-instruct-flash"),
             audioFormats = listOf("wav"),
             voiceCatalogType = CloudTtsVoiceCatalogType.Partial,
+            controls = CloudTtsControlCapabilities(instructions = true),
         )
         CloudTtsProviderType.AwsPolly -> CloudTtsProviderProfile(
             displayName = "Amazon Polly",
@@ -141,6 +176,8 @@ val CloudTtsProviderType.profile: CloudTtsProviderProfile
             modelLabel = "模型（可选）",
             audioFormats = listOf("mp3", "ogg_opus", "wav", "pcm"),
             voiceCatalogType = CloudTtsVoiceCatalogType.Partial,
+            controls = CloudTtsControlCapabilities(speed = true, pitch = true, volume = true),
+            modelInputEnabled = false,
         )
     }
 
@@ -173,4 +210,5 @@ data class CloudTtsAudio(
     val bytes: ByteArray,
     val format: String,
     val sampleRate: Int? = null,
+    val boundaries: List<CloudTtsBoundary> = emptyList(),
 )

@@ -73,7 +73,9 @@ import io.legado.app.help.readaloud.playback.HttpTtsAudioSynthesizer
 import io.legado.app.help.readaloud.playback.HttpTtsEmotionMapper
 import io.legado.app.help.readaloud.playback.PlaybackSpeedLimits
 import io.legado.app.help.readaloud.playback.ReadAloudAudioStore
+import io.legado.app.help.readaloud.playback.SpeakFilePublisher
 import io.legado.app.help.readaloud.playback.SystemTtsFileSynthesizer
+import io.legado.app.help.readaloud.playback.TtsCacheTextIndex
 import io.legado.app.help.readaloud.playback.httpTtsAudioCacheSourceKey
 import io.legado.app.model.ReadAloud
 import io.legado.app.model.ReadBook
@@ -381,7 +383,11 @@ class HttpReadAloudService : BaseReadAloudService(),
         exoPlayer.addListener(this)
         applyCueVoiceEffect(nowSpeak)
         // 上一次会话没走到 onDestroy 留下的缓存音频在这里清掉，理由见 [sweepBurnAfterReadLeftovers]。
-        Coroutine.async { sweepBurnAfterReadLeftovers() }
+        // 半截文件独立扫：保留期模式下整目录不能动，但 `.part` 在任何模式下都没有保留价值。
+        Coroutine.async {
+            sweepPartLeftovers()
+            sweepBurnAfterReadLeftovers()
+        }
         lifecycleScope.launch {
             readAloudSettingsGateway.settings.collectLatest {
                 readAloudSettings = it
@@ -789,15 +795,21 @@ class HttpReadAloudService : BaseReadAloudService(),
         val config = runCatching {
             GSON.fromJson(routedVoice.traitsJson, SystemTtsVoiceConfig::class.java)
         }.getOrNull() ?: SystemTtsVoiceConfig()
-        val synthesized = synthesizeSpeakFile(fileName) { output ->
-            systemTtsFileSynthesizer.synthesize(
-                routedVoice.engineId,
-                routedVoice.speakerId,
-                speakText,
-                output,
-                config.speechRate ?: 1f,
-                config.pitch ?: 1f,
-            )
+        // 与实时播放那条路共用一把句级锁：听书下载和播放可能同时要这一句，
+        // 锁内先看缓存，已经合好就直接复用，不再向引擎发第二次请求。
+        val synthesized = withSpeakFileLock(fileName) {
+            if (hasSpeakFile(fileName)) {
+                true
+            } else synthesizeSpeakFile(fileName) { output ->
+                systemTtsFileSynthesizer.synthesize(
+                    routedVoice.engineId,
+                    routedVoice.speakerId,
+                    speakText,
+                    output,
+                    config.speechRate ?: 1f,
+                    config.pitch ?: 1f,
+                )
+            }
         }
         if (synthesized) writeTextIndexEntry(fileName, speakText)
         return synthesized
@@ -879,25 +891,21 @@ class HttpReadAloudService : BaseReadAloudService(),
     }
 
     /**
-     * 同一句的合成互斥：按目标文件名上锁。
+     * 同一句的合成互斥与落盘。
      *
      * 实时播放、后续章节预合成、听书下载三条路径都是「先查缓存，没有就向 TTS 发请求」，
      * 而一次合成要几秒、期间 `.part` 和正式文件都还没落盘，另一条路径查缓存必然查不到、
      * 跟着重复请求。上锁排队 + 拿到锁后再查一次缓存，把重复请求压成一次。
+     *
+     * 锁与临时文件都交给 [SpeakFilePublisher]：那里的分片锁不会因为某一句释放而失效，
+     * 临时文件也是一句一个独立路径。
      */
-    private val speakFileLocks = ConcurrentHashMap<String, Mutex>()
+    private val speakFiles by lazy { SpeakFilePublisher { File(ttsFolderPath) } }
 
-    private suspend inline fun <T> withSpeakFileLock(
+    private suspend fun <T> withSpeakFileLock(
         fileName: String,
         block: suspend () -> T,
-    ): T {
-        val mutex = speakFileLocks.getOrPut(fileName) { Mutex() }
-        return try {
-            mutex.withLock { block() }
-        } finally {
-            speakFileLocks.remove(fileName, mutex)
-        }
-    }
+    ): T = speakFiles.withLock(fileName) { block() }
 
     private fun downloadAndPlayAudios() {
         exoPlayer.clearMediaItems()
@@ -928,10 +936,11 @@ class HttpReadAloudService : BaseReadAloudService(),
                         AppLog.put("阅读段落内容为空，使用无声音频代替。\n朗读文本：${synthesis.text}")
                         createSilentSound(fileName)
                     } else if (downloaded == null && !hasSpeakFile(fileName)) {
-                        withSpeakFileLock(fileName) {
                         // 等锁期间另一条路径可能已经把这句合成好了
-                        if (!hasSpeakFile(fileName)) {
-                        runCatching {
+                        val failure = withSpeakFileLock(fileName) {
+                            if (hasSpeakFile(fileName)) {
+                                null
+                            } else runCatching {
                             when (routedVoice.engineType) {
                                 ReadAloudVoice.ENGINE_SYSTEM -> {
                                     val config = runCatching {
@@ -981,12 +990,12 @@ class HttpReadAloudService : BaseReadAloudService(),
                                     )
                                 }
                             }
-                        }.onFailure {
-                            if (it is CancellationException) throw it
-                            withContext(Main) { failSynthesis(generation, it) }
+                            }.exceptionOrNull()
+                        }
+                        if (failure != null) {
+                            if (failure is CancellationException) throw failure
+                            withContext(Main) { failSynthesis(generation, failure) }
                             return@execute
-                        }
-                        }
                         }
                     }
                     if (downloaded == null && speakText.isNotEmpty() && hasSpeakFile(fileName)) {
@@ -1268,48 +1277,15 @@ class HttpReadAloudService : BaseReadAloudService(),
 
     /**
      * 将合成的文件名和对应文字写入索引，供缓存管理界面显示。
+     *
+     * 追加一条就够了：早期实现是每句把整份 JSON 读出来再整份写回，索引一过 2000 条
+     * 每次写盘几百 KB，还按先来后到丢掉窗口外的文字；细节与压缩策略见 [TtsCacheTextIndex]。
      */
     private fun writeTextIndexEntry(fileName: String, text: String) {
-        try {
-            val baseDir = externalCacheDir ?: cacheDir
-            val indexFile = File(baseDir, "httpTTS/tts_cache_index.json")
-            val index = mutableMapOf<String, String>()
-            if (indexFile.exists()) {
-                val json = indexFile.readText()
-                val regex = Regex("\"([^\"]+)\":\"([^\"]*)\"")
-                regex.findAll(json).forEach { match ->
-                    index[match.groupValues[1]] = match.groupValues[2]
-                        .replace("\\n", "\n")
-                        .replace("\\\"", "\"")
-                        .replace("\\\\", "\\")
-                }
-            }
-            val shortText = if (text.length > 200) text.substring(0, 200) + "…" else text
-            index[fileName] = shortText
-            // 限制索引大小，最多保留 2000 条
-            if (index.size > 2000) {
-                val keys = index.keys.toList().takeLast(2000)
-                val trimmed = linkedMapOf<String, String>()
-                keys.forEach { trimmed[it] = index[it]!! }
-                indexFile.writeText(buildIndexJson(trimmed))
-            } else {
-                indexFile.writeText(buildIndexJson(index))
-            }
-        } catch (_: Exception) {
+        val dir = File(externalCacheDir ?: cacheDir, "httpTTS")
+        if (!TtsCacheTextIndex.append(dir, fileName, text)) {
+            AppLog.put("TTS 缓存索引写入失败：$fileName")
         }
-    }
-
-    private fun buildIndexJson(index: Map<String, String>): String = buildString {
-        append("{")
-        index.entries.forEachIndexed { i, (key, value) ->
-            if (i > 0) append(",")
-            val escaped = value
-                .replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("\n", "\\n")
-            append("\"$key\":\"$escaped\"")
-        }
-        append("}")
     }
 
     private fun downloadAndPlayAudiosStream() {
@@ -1825,10 +1801,21 @@ class HttpReadAloudService : BaseReadAloudService(),
         ).voice ?: fallback
     }
 
-    private fun createSilentSound(fileName: String) {
-        val part = createSpeakPartFile(fileName)
-        part.outputStream().use { resources.openRawResource(R.raw.silent_sound).copyTo(it) }
-        commitSpeakPart(fileName, part)
+    /**
+     * 无声占位：这一句读不出来，用一段静音顶过去，保证时间轴不断。
+     *
+     * 锁内先看有没有真人音频：两条路径都失败时会各写一次占位，
+     * 但只要有任意一条已经合成成功，这里就不能把结果覆盖成静音——
+     * 覆盖之后 [hasSpeakFile] 认下的是占位，这一句此后永久无声。
+     */
+    private suspend fun createSilentSound(fileName: String) {
+        withSpeakFileLock(fileName) {
+            if (!hasSpeakFile(fileName)) {
+                val part = createSpeakPartFile()
+                part.outputStream().use { resources.openRawResource(R.raw.silent_sound).copyTo(it) }
+                commitSpeakPart(fileName, part)
+            }
+        }
     }
 
     /**
@@ -1853,33 +1840,20 @@ class HttpReadAloudService : BaseReadAloudService(),
             ?: getSpeakFileAsMd5(name)
     }
 
-    private fun getSpeakFileAsMd5(name: String): File {
-        return File("${ttsFolderPath}$name.mp3")
-    }
+    private fun getSpeakFileAsMd5(name: String): File = speakFiles.target(name)
 
-    /** 合成中间名：写完改名成正式缓存，播放侧永远只会看到完整文件。 */
-    private fun createSpeakPartFile(name: String): File {
-        return FileUtils.createFileIfNotExist("${ttsFolderPath}$name.mp3.part")
-    }
+    /** 合成中间文件：每路一个独立路径，写完原子替换成正式名。 */
+    private fun createSpeakPartFile(): File = speakFiles.createPart()
 
     /**
      * 把合成好的临时文件转成正式缓存。
      *
      * 长句合成得久，正好撞上「文件已存在但只写了一半」时 ExoPlayer 认不出容器，
      * 直接报 Source error 把整句跳过（错误类型 UnrecognizedInputFormatException）。
+     * 原子替换保证正式名只可能指向一份写完的文件，不暴露复制中的中间态。
      */
-    private fun commitSpeakPart(name: String, part: File): Boolean {
-        if (part.length() <= 0L) {
-            FileUtils.delete(part.absolutePath)
-            return false
-        }
-        val target = getSpeakFileAsMd5(name)
-        target.parentFile?.mkdirs()
-        val committed = part.renameTo(target) ||
-                runCatching { part.copyTo(target, overwrite = true) }.isSuccess
-        FileUtils.delete(part.absolutePath)
-        return committed && target.length() > 0L
-    }
+    private fun commitSpeakPart(name: String, part: File): Boolean =
+        speakFiles.commit(name, part)
 
     /**
      * 引擎直接写文件的合成（系统 TTS 文件合成、云端）走同一个临时名。
@@ -1888,7 +1862,7 @@ class HttpReadAloudService : BaseReadAloudService(),
         fileName: String,
         synthesize: suspend (File) -> Boolean,
     ): Boolean {
-        val part = createSpeakPartFile(fileName)
+        val part = createSpeakPartFile()
         return try {
             val synthesized = runCatching { synthesize(part) }.getOrElse {
                 if (it is CancellationException) throw it
@@ -1903,7 +1877,7 @@ class HttpReadAloudService : BaseReadAloudService(),
 
     private suspend fun createSpeakFile(name: String, inputStream: InputStream) {
         inputStream.use { input ->
-            val part = createSpeakPartFile(name)
+            val part = createSpeakPartFile()
             try {
                 part.outputStream().use { out ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -1937,6 +1911,20 @@ class HttpReadAloudService : BaseReadAloudService(),
         if (!cacheBurnAfterRead) return
         FileUtils.listDirsAndFiles(ttsFolderPath)?.forEach {
             FileUtils.delete(it.absolutePath)
+        }
+    }
+
+    /**
+     * 半截文件清扫，与保留时间无关。
+     *
+     * `.part` 是合成或复制中途被打断留下的，既不会被播放器认领，也不会被保留期回收逻辑
+     * 当成「过期缓存」删掉（它刚写出来，时间戳是新的），不单独扫就会一直占盘。
+     */
+    private fun sweepPartLeftovers() {
+        FileUtils.listDirsAndFiles(ttsFolderPath)?.forEach { file ->
+            if (file.isFile && file.name.endsWith(".part")) {
+                FileUtils.delete(file.absolutePath)
+            }
         }
     }
 

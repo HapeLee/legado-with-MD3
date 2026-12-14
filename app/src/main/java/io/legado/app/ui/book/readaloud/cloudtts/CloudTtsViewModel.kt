@@ -16,6 +16,7 @@ import io.legado.app.domain.gateway.CloudTtsEngineGateway
 import io.legado.app.domain.gateway.HttpTtsEngineGateway
 import io.legado.app.domain.gateway.ReadAloudSettingsGateway
 import io.legado.app.domain.gateway.ReadAloudVoiceGateway
+import io.legado.app.domain.model.readaloud.CloudTtsControlCapabilities
 import io.legado.app.domain.model.readaloud.CloudTtsEngine
 import io.legado.app.domain.model.readaloud.CloudTtsProviderType
 import io.legado.app.domain.model.readaloud.CloudTtsSynthesisRequest
@@ -351,6 +352,7 @@ class CloudTtsViewModel(
             it.engineType == engineType && it.engineId == engineId
         }
         val provider = engine?.let { cloudProviderOf(it.engineType, it.engineId) }
+        val controls = controlsOf(provider)
         _uiState.update { state -> state.copy(
             voiceEditor = TtsVoicePresetEditorUi(
                 engineType = engine?.engineType.orEmpty(),
@@ -361,7 +363,10 @@ class CloudTtsViewModel(
                 format = engine?.let { defaultFormat(it.engineType, it.engineId) }.orEmpty(),
                 formatOptions = engine?.let { formatOptions(it.engineType, it.engineId) }
                     ?: persistentListOf(),
-                supportsInstructions = supportsNaturalLanguageInstructions(provider),
+                supportsInstructions = controls.instructions,
+                supportsSpeed = controls.speed,
+                supportsPitch = controls.pitch,
+                supportsVolume = controls.volume,
                 supportsMultiVoiceInput = supportsCustomVoiceParsing(provider),
             ),
             discoveredVoices = persistentListOf(),
@@ -401,6 +406,8 @@ class CloudTtsViewModel(
             }.getOrNull()
         } else null
         val provider = cloudProviderOf(voice.engineType, voice.engineId)
+        val controls = controlsOf(provider)
+        val editorFormats = formatOptions(voice.engineType, voice.engineId)
         return TtsVoicePresetEditorUi(
             editingVoiceId = voice.id,
             engineType = voice.engineType,
@@ -428,9 +435,16 @@ class CloudTtsViewModel(
                 else -> ""
             },
             volume = cloudConfig?.volume?.toString() ?: "1.0",
-            format = cloudConfig?.format ?: defaultFormat(voice.engineType, voice.engineId),
-            formatOptions = formatOptions(voice.engineType, voice.engineId),
-            supportsInstructions = supportsNaturalLanguageInstructions(provider),
+            // 历史配置可能留着 provider 已经不认的格式，界面上不显示这个非法值
+            format = cloudConfig?.format?.takeIf { it.lowercase() in editorFormats }
+                ?: editorFormats.firstOrNull().orEmpty().ifBlank {
+                    defaultFormat(voice.engineType, voice.engineId)
+                },
+            formatOptions = editorFormats,
+            supportsInstructions = controls.instructions,
+            supportsSpeed = controls.speed,
+            supportsPitch = controls.pitch,
+            supportsVolume = controls.volume,
             supportsMultiVoiceInput = supportsCustomVoiceParsing(provider),
         )
     }
@@ -444,6 +458,7 @@ class CloudTtsViewModel(
             it.engineType == engineType && it.engineId == engineId
         } ?: return
         val provider = cloudProviderOf(engine.engineType, engine.engineId)
+        val controls = controlsOf(provider)
         _uiState.update { state -> state.copy(
             voiceEditor = state.voiceEditor?.copy(
                 engineType = engine.engineType,
@@ -460,7 +475,10 @@ class CloudTtsViewModel(
                 pitch = if (engine.engineType == ReadAloudVoice.ENGINE_SYSTEM) "" else "1.0",
                 format = defaultFormat(engine.engineType, engine.engineId),
                 formatOptions = formatOptions(engine.engineType, engine.engineId),
-                supportsInstructions = supportsNaturalLanguageInstructions(provider),
+                supportsInstructions = controls.instructions,
+                supportsSpeed = controls.speed,
+                supportsPitch = controls.pitch,
+                supportsVolume = controls.volume,
                 supportsMultiVoiceInput = supportsCustomVoiceParsing(provider),
             ),
             discoveredVoices = persistentListOf(),
@@ -899,6 +917,8 @@ class CloudTtsViewModel(
             appId = editor.appId.trim(),
             model = editor.model.trim(),
             optionsJson = resolvedOptionsJson,
+            // 编辑页还没有并发表单，沿用旧值，避免每次保存把已配置的上限抹成 0
+            maxConcurrency = old?.maxConcurrency ?: 0,
             createdAt = old?.createdAt ?: now,
             updatedAt = now,
         )
@@ -1682,8 +1702,18 @@ internal data class CustomEngineVoiceSyncResult(
 internal fun supportsCustomVoiceParsing(provider: CloudTtsProviderType?): Boolean =
     provider in CUSTOM_VOICE_SYNC_PROVIDERS
 
-internal fun supportsNaturalLanguageInstructions(provider: CloudTtsProviderType?): Boolean =
-    provider != CloudTtsProviderType.FishAudio
+/**
+ * 能力位唯一出口：provider 声明什么，界面就渲染什么。
+ * 供给端（CloudTtsAudioSynthesizer）用的是同一份声明，两边不会漂。
+ * provider 为空（系统引擎、HTTP 引擎）时沿用全开放，保持原有界面。
+ */
+internal fun controlsOf(provider: CloudTtsProviderType?): CloudTtsControlCapabilities =
+    provider?.profile?.controls ?: CloudTtsControlCapabilities(
+        speed = true,
+        pitch = true,
+        volume = true,
+        instructions = true,
+    )
 
 internal fun normalizeVoiceIdForProvider(
     rawVoiceId: String,
