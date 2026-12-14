@@ -92,7 +92,7 @@ class TtsCacheTextIndexTest {
         // 直接铺到阈值以上（中文按 UTF-8 三字节，每行约 180 字节）
         file.writeText(
             buildString {
-                repeat(TtsCacheTextIndex.MAX_ENTRIES * 3) { i ->
+                repeat(TtsCacheTextIndex.DEFAULT_MAX_ENTRIES * 3) { i ->
                     append(
                         TtsCacheTextIndex.buildLine(
                             "k$i",
@@ -107,7 +107,7 @@ class TtsCacheTextIndexTest {
         TtsCacheTextIndex.append(dir, "last", "最后一句")
 
         val index = TtsCacheTextIndex.read(dir)
-        assertTrue(index.size <= TtsCacheTextIndex.MAX_ENTRIES)
+        assertTrue(index.size <= TtsCacheTextIndex.DEFAULT_MAX_ENTRIES)
         assertEquals("最后一句", index["last"])
         // 最早的那批已经被压缩掉
         assertFalse(index.containsKey("k0"))
@@ -116,5 +116,36 @@ class TtsCacheTextIndexTest {
     @Test
     fun `还没有文件时读出空索引`() {
         assertEquals(emptyMap<String, String>(), TtsCacheTextIndex.read(folder.root))
+    }
+
+    /** 缓存-5：上限可配，压缩时按调用方给的值截断而不是写死常量。 */
+    @Test
+    fun `压缩按调用方给的上限截断`() {
+        val dir = folder.root
+        val file = File(dir, TtsCacheTextIndex.FILE_NAME_JSONL)
+        file.writeText(
+            buildString {
+                repeat(500) { i ->
+                    append(TtsCacheTextIndex.buildLine("k$i", "第${i}句" + "字".repeat(120)))
+                }
+            }
+        )
+
+        TtsCacheTextIndex.compact(file, maxEntries = 300)
+
+        val index = TtsCacheTextIndex.read(dir)
+        assertEquals(300, index.size)
+        assertEquals("第499句" + "字".repeat(120), index["k499"])
+        assertFalse(index.containsKey("k0"))
+    }
+
+    /** 非法上限落到默认，下端夹到 200，上端夹到 40000。 */
+    @Test
+    fun `非法上限被夹进可用区间`() {
+        assertEquals(10_000, TtsCacheTextIndex.normalizeMaxEntries(0))
+        assertEquals(10_000, TtsCacheTextIndex.normalizeMaxEntries(-5))
+        assertEquals(200, TtsCacheTextIndex.normalizeMaxEntries(1))
+        assertEquals(40_000, TtsCacheTextIndex.normalizeMaxEntries(99_999))
+        assertEquals(5_000, TtsCacheTextIndex.normalizeMaxEntries(5_000))
     }
 }

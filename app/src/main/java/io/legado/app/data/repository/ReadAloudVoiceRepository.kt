@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
 class ReadAloudVoiceRepository(
     private val dao: ReadAloudVoiceDao,
     private val database: AppDatabase,
-    /** 系统 TTS 引擎包是否仍装在本机；默认视为可用，便于测试与无引擎场景。 */
+    /** 系统 TTS 引擎包是否仍可用（装着且未停用）；默认视为可用，便于测试与无引擎场景。 */
     private val systemEngineAvailable: (String) -> Boolean = { true },
 ) : ReadAloudVoiceGateway {
 
@@ -68,6 +68,12 @@ class ReadAloudVoiceRepository(
         systemEngineAvailable = systemEngineAvailable,
     )
 
+    /**
+     * 按 id 取单条音色，**不做可用性过滤**：列表/选用入口（[getVoices]/[getEnabledVoices]）
+     * 已把不可用引擎的音色剔除，走到这里的都是显式指名——试听取需要拿到音色才能把
+     * 「引擎不可用」作为可见错误报出来，绑定恢复需要保留选择等引擎重装后自动恢复。
+     * 真到合成时引擎仍不可用，由重试/回落链承接，不在这里静默吞成 null。
+     */
     override suspend fun getVoice(id: String): ReadAloudVoice? = withContext(Dispatchers.IO) {
         dao.getVoice(id)?.toDomain()
     }

@@ -276,12 +276,10 @@ class ReadAloudPlayerCoordinator(
             pageStarts = if (ReadAloud.bookSession.owns(input.book.bookUrl)) {
                 ReadAloud.bookSession.pagination?.pageStarts.orEmpty()
             } else ReadBook.readerPagination(input.chapter.index)?.pageStarts.orEmpty(),
-            // 与朗读服务同口径：「默认」在多角色关闭时落到整段，否则听书页展示的
-            // 文本行会与服务实际播放的单元粒度不一致。划分只认「多角色朗读」这一个开关，
-            // 「多角色分配」是正文胶囊的显示开关，不改朗读单元粒度。
+            // 与朗读服务同口径：「默认」解析成整段，且与多角色开关无关；
+            // 两侧必须用同一个解析结果，否则听书页展示的文本行会与服务实际播放的单元粒度不一致。
             contentSplitMode = ContentSplitPolicies.resolve(
-                mode = ReadAloudContentSplitMode.fromStorage(settings.contentSplitMode),
-                useMultiSpeaker = settings.useMultiSpeaker,
+                ReadAloudContentSplitMode.fromStorage(settings.contentSplitMode),
             ),
         )
         val cached = chapterSnapshotCache

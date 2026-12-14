@@ -1,6 +1,5 @@
 package io.legado.app.domain.model.readaloud
 
-import io.legado.app.domain.model.readaloud.ContentSplitPolicies.resolve
 import io.legado.app.domain.model.settings.ReadAloudContentSplitMode
 
 /**
@@ -66,11 +65,9 @@ object ContentSplitPolicies {
      *
      * 建章节（`ReaderReadAloudChapter.create`）与取播放单元（`paragraphs(policy)`）必须用
      * 同一个结果：只在一侧解析会让章节切分与播放单元粒度不一致。
+     * 划分方式与多角色朗读相互独立，这里不看多角色开关。
      */
-    fun resolve(
-        mode: ReadAloudContentSplitMode,
-        useMultiSpeaker: Boolean,
-    ): ReadAloudContentSplitMode =
+    fun resolve(mode: ReadAloudContentSplitMode): ReadAloudContentSplitMode =
         if (mode == ReadAloudContentSplitMode.Default) {
             ReadAloudContentSplitMode.Paragraph
         } else {

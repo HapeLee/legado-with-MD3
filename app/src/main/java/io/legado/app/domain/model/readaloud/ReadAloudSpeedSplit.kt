@@ -40,4 +40,17 @@ object ReadAloudSpeedSplit {
      */
     fun playerPart(globalRate: Float, synthesisPart: Float): Float =
         if (synthesisPart <= 0f) globalRate else globalRate / synthesisPart
+
+    /**
+     * 合成倍率在缓存键里的那一截（缓存-1）。
+     *
+     * 只有合成端真的变了速，产出的音频字节才不同，键才需要跟着变。合成端不承担倍速时
+     * 返回空串——这样用户改一次语速不会把整章缓存全废掉；需要重新合成时也能自洽。
+     */
+    fun cacheKeySuffix(synthesisPart: Float): String {
+        val rounded = Math.round(synthesisPart * 1000f)
+        if (rounded == 1000) return ""
+        val text = String.format(java.util.Locale.US, "%.3f", synthesisPart)
+        return ":x$text"
+    }
 }

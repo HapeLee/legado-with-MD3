@@ -66,4 +66,39 @@ class TtsFailureTest {
         assertEquals(null, parseRetryAfterSeconds("Wed, 21 Oct 2015 07:28:00 GMT"))
         assertEquals(null, parseRetryAfterSeconds("-3"))
     }
+
+    @Test
+    fun `用户可见原因按分类区分而不是一律合成失败`() {
+        assertEquals(
+            "请求过于频繁（429）",
+            TtsFailure.of(TtsHttpStatusException(429, null, "too many")).userReason,
+        )
+        assertEquals(
+            "内容未通过审核",
+            TtsFailure.of(TtsHttpStatusException(400, null, "内容审核未通过")).userReason,
+        )
+        assertEquals(
+            "服务器错误（503）",
+            TtsFailure.of(TtsHttpStatusException(503, null, "")).userReason,
+        )
+        assertEquals(
+            "访问被拒绝（403）",
+            TtsFailure.of(TtsHttpStatusException(403, null, "forbidden")).userReason,
+        )
+        assertEquals(
+            "请求超时（408）",
+            TtsFailure.of(TtsHttpStatusException(408, null, "")).userReason,
+        )
+        assertEquals(
+            "服务器返回 HTTP 404",
+            TtsFailure.of(TtsHttpStatusException(404, null, "not found")).userReason,
+        )
+        assertEquals("连接超时", TtsFailure.of(SocketTimeoutException("timeout")).userReason)
+        assertEquals("网络连接失败", TtsFailure.of(ConnectException("refused")).userReason)
+        assertEquals("返回内容不是音频", TtsFailure.of(TtsContentException("text/html")).userReason)
+        assertEquals(
+            "引擎或音色配置问题",
+            TtsFailure.of(NoStackTraceException("HTTP TTS 引擎不存在：3")).userReason,
+        )
+    }
 }

@@ -76,7 +76,7 @@ import io.legado.app.help.readaloud.playback.HttpTtsAudioSynthesizer
 import io.legado.app.help.readaloud.playback.HttpTtsEmotionMapper
 import io.legado.app.help.readaloud.playback.PlaybackSpeedLimits
 import io.legado.app.help.readaloud.playback.ReadAloudAudioStore
-import io.legado.app.help.readaloud.playback.ReadAloudBackpressure
+import io.legado.app.help.readaloud.playback.ReadAloudDownloadQueue
 import io.legado.app.help.readaloud.playback.SpeechFallbackChain
 import io.legado.app.help.readaloud.playback.SpeakFilePublisher
 import io.legado.app.help.readaloud.playback.SynthesisFailureNotice
@@ -1235,13 +1235,13 @@ class HttpReadAloudService : BaseReadAloudService(),
                     )
                     if (hasSpeakFile(fileName)) return@async
 
-                    val success = synthesizeSingleCueWithRetry(
+                    val failureReason = synthesizeSingleCueWithRetry(
                         routedVoice, cue, content, prepared.chapterTitle, httpTts,
                     )
-                    if (!success) {
+                    if (failureReason != null) {
                         createSilentSound(fileName)
                         failedCount++
-                        synthesisFailures.onSentenceFailure(index + 1, "合成失败")
+                        synthesisFailures.onSentenceFailure(index + 1, failureReason)
                     }
                 } finally {
                     semaphore.release()
@@ -1254,10 +1254,11 @@ class HttpReadAloudService : BaseReadAloudService(),
     }
 
     /**
-     * 单个 cue 合成 + 重试。
+     * 单个 cue 合成 + 重试。返回 null 表示成功，否则返回给用户看的失败原因。
      *
      * 重试间隔与次数由 [TtsRetryPolicy] 决定：429 读 `Retry-After`、5xx 指数退避、
      * 审核类与配置类当场放弃，不再用固定的 500ms 把各种失败一视同仁地重试一次。
+     * 失败原因透传给逐句提示（[SynthesisFailureNotice]），用户能区分网络/限流/审核/配置。
      */
     private suspend fun synthesizeSingleCueWithRetry(
         routedVoice: ReadAloudVoice,
@@ -1265,7 +1266,7 @@ class HttpReadAloudService : BaseReadAloudService(),
         content: String,
         chapterTitle: String,
         httpTts: HttpTTS,
-    ): Boolean {
+    ): String? {
         var attempt = 0
         while (true) {
             attempt++
@@ -1274,7 +1275,7 @@ class HttpReadAloudService : BaseReadAloudService(),
                 routedVoice, cue, content, chapterTitle, httpTts,
                 onFailure = { lastError = it },
             )
-            if (success) return true
+            if (success) return null
             val failure = TtsFailure.of(lastError ?: TtsContentException("未返回音频"))
             when (val decision = retryPolicy.decide(failure, attempt)) {
                 is TtsRetryPolicy.Decision.Retry -> {
@@ -1285,7 +1286,7 @@ class HttpReadAloudService : BaseReadAloudService(),
                 is TtsRetryPolicy.Decision.Fallback -> {
                     AppLog.put("本句合成失败：${decision.reason}，尝试改用其他引擎")
                     val fallback = fallbackVoiceFor(SpeechFallbackChain.engineKey(routedVoice))
-                        ?: return false
+                        ?: return failure.userReason
                     val speakText = content.readAloudSpeechText()
                     val fileName = md5SpeakFileName(
                         content, chapterTitle, sourceKey = sourceKeyForCue(routedVoice, cue, httpTts),
@@ -1297,8 +1298,9 @@ class HttpReadAloudService : BaseReadAloudService(),
                         AppLog.put(
                             "本句已改用「${fallback.displayName.ifBlank { fallback.engineType }}」合成"
                         )
+                        return null
                     }
-                    return fallbackSuccess
+                    return failure.userReason
                 }
             }
         }
@@ -1428,7 +1430,8 @@ class HttpReadAloudService : BaseReadAloudService(),
      */
     private fun writeTextIndexEntry(fileName: String, text: String) {
         val dir = File(externalCacheDir ?: cacheDir, "httpTTS")
-        if (!TtsCacheTextIndex.append(dir, fileName, text)) {
+        val maxEntries = TtsCacheTextIndex.normalizeMaxEntries(readAloudSettings.cacheTextIndexEntries)
+        if (!TtsCacheTextIndex.append(dir, fileName, text, maxEntries)) {
             AppLog.put("TTS 缓存索引写入失败：$fileName")
         }
     }
@@ -1444,22 +1447,11 @@ class HttpReadAloudService : BaseReadAloudService(),
                 ensureActive()
                 val httpTts = ReadAloud.httpTTS ?: throw NoStackTraceException("tts is null")
                 val concurrency = synthesisConcurrency()
-                val downloaderChannel = Channel<Downloader>(
-                    capacity = ReadAloudBackpressure.queueCapacity(concurrency)
-                )
-                repeat(ReadAloudBackpressure.consumerCount(concurrency)) {
-                    launch {
-                        for (downloader in downloaderChannel) {
-                            try {
-                                downloader.download(null)
-                            } catch (error: CancellationException) {
-                                throw error
-                            } catch (error: Exception) {
-                                AppLog.put("流式朗读音频下载失败", error)
-                            }
-                        }
-                    }
-                }
+                val downloaderChannel = ReadAloudDownloadQueue.open<Downloader>(
+                    scope = this,
+                    concurrency = concurrency,
+                    onError = { AppLog.put("流式朗读音频下载失败", it) },
+                ) { downloader -> downloader.download(null) }
                 contentList.forEachIndexed { index, _ ->
                     ensureActive()
                     if (index < nowSpeak) return@forEachIndexed
@@ -1581,13 +1573,13 @@ class HttpReadAloudService : BaseReadAloudService(),
                             content, prepared.chapterTitle, sourceKey = sourceKey,
                         )
                         if (hasSpeakFile(fileName)) return@async
-                        val success = synthesizeSingleCueWithRetry(
+                        val failureReason = synthesizeSingleCueWithRetry(
                             routedVoice, cue, content, prepared.chapterTitle, httpTts,
                         )
-                        if (!success) {
+                        if (failureReason != null) {
                             createSilentSound(fileName)
                             failedCount++
-                            synthesisFailures.onSentenceFailure(index + 1, "合成失败")
+                            synthesisFailures.onSentenceFailure(index + 1, failureReason)
                         }
                     } else {
                         val speakText = content.readAloudSpeechText()
@@ -1738,6 +1730,13 @@ class HttpReadAloudService : BaseReadAloudService(),
 
     /**
      * 生成音频文件名
+     *
+     * 键里**不放全局语速**（缓存-1）：全局倍率默认全部由播放端施加，合成请求里没有它，
+     * 同一段文本在不同语速下拿到的音频字节完全一样；把它写进键只会让用户调一次语速
+     * 就丢掉整章缓存、重新合成一遍。
+     *
+     * 真正会进合成请求的倍率只有云引擎在播放-5 开启时那一份，已经由
+     * [sourceKeyForCue] 的云分支并进 `sourceKey`，所以这里按内容 + 源键做键即可。
      */
     private fun md5SpeakFileName(
         content: String,
@@ -1746,7 +1745,7 @@ class HttpReadAloudService : BaseReadAloudService(),
         sourceKey: String = httpTts?.url.orEmpty(),
     ): String {
         return MD5Utils.md5Encode16(chapterTitle) + "_" +
-                MD5Utils.md5Encode16("$sourceKey-|-$speechRate-|-$content")
+                MD5Utils.md5Encode16("$sourceKey-|-$content")
     }
 
     private fun Long?.orZero(): Long = this ?: 0L
@@ -1864,7 +1863,12 @@ class HttpReadAloudService : BaseReadAloudService(),
                         "${characterPerformance?.characterId.orEmpty()}:" +
                         "${characterPerformance?.updatedAt.orZero()}:" +
                         "${CloudTtsRoleInstructionMapper.VERSION}:" +
-                        cueRoleType.storageValue
+                        cueRoleType.storageValue +
+                        // 只有这一种引擎会让「全局倍率」改变音频字节（播放-5 开启时合成端也变速），
+                        // 所以倍率只进云这条键：HTTP 与系统引擎的音频只由音色自带参数决定，
+                        // 把全局倍率写进它们的键等于改一次语速就丢一次缓存（缓存-1）。
+                        // 合成端不分担倍速时 suffix 为空串，键与旧行为一致，缓存可继续复用。
+                        ReadAloudSpeedSplit.cacheKeySuffix(cloudSynthesisSpeedMultiplier(routedVoice))
 
             else -> httpSourceKey(routedVoice, cueEmotion, httpTts)
         }

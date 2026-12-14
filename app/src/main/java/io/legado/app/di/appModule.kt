@@ -561,7 +561,7 @@ val appModule = module {
     single<BookMarkingGateway> { BookMarkingRepository(get()) }
     single<BookKnowledgeGateway> { BookKnowledgeRepository(get()) }
     single<ReadAloudVoiceGateway> {
-        ReadAloudVoiceRepository(get(), get(), SystemTtsVoiceCatalog::isEngineInstalled)
+        ReadAloudVoiceRepository(get(), get(), SystemTtsVoiceCatalog::isEngineUsable)
     }
     singleOf(::CloudTtsCredentialCipher)
     single<CloudTtsEngineGateway> { CloudTtsEngineRepository(get(), get()) }

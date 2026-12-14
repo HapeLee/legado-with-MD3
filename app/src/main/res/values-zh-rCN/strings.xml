@@ -510,6 +510,8 @@
     <string name="read_aloud_effect_lead_summary">音高与混响在句末前 %1$d ms 切换；蓝牙耳机上音效换晚了就调大</string>
     <string name="read_aloud_synthesis_speed_split">高速时交给云端加速</string>
     <string name="read_aloud_synthesis_speed_split_summary">让云引擎自己念快一点（最多 2×），本地只补剩余倍数；改倍速会重新合成当前章</string>
+    <string name="read_aloud_cache_index_entries">缓存文字索引条数</string>
+    <string name="read_aloud_cache_index_entries_summary">保留最近 %1$d 条缓存音频的对应文字；调小省空间，调大能让更早的句子在缓存列表里也有文字</string>
     <string name="tts_source_speed_summary">音色合成语速，源接口支持语速参数时生效；与全局语速叠加</string>
     <string name="auto_next_page">自动翻页</string>
     <string name="auto_next_page_stop">停止自动翻页</string>

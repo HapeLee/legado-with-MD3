@@ -720,19 +720,13 @@ abstract class BaseReadAloudService : BaseService(),
      *
      * 章节划分与播放单元划分都必须经这里解析：`ReaderReadAloudChapter.create` 的切分在
      * 建章节时完成，若它拿到未解析的「默认」而 `paragraphs(policy)` 拿到解析后的整段，
-     * 两侧粒度就会不一致（多角色开关变化后尤其明显）。
+     * 两侧粒度就会不一致。划分方式与多角色朗读相互独立，这里不看多角色开关。
      */
     protected fun resolveContentSplitMode(
         mode: ReadAloudContentSplitMode = ReadAloudContentSplitMode.fromStorage(
             ReadConfig.contentSplitMode
         ),
-    ): ReadAloudContentSplitMode =
-        ContentSplitPolicies.resolve(
-            mode,
-            // 划分方式跟着「多角色朗读」走（与设置页那行文案同一口径）；
-            // 「多角色分配」只显示胶囊，不改变朗读单元的粒度。
-            ReadConfig.useMultiSpeaker,
-        )
+    ): ReadAloudContentSplitMode = ContentSplitPolicies.resolve(mode)
 
     /** 当前生效的内容划分策略，供朗读服务与预合成共用。 */
     protected fun contentSplitPolicy(

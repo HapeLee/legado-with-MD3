@@ -89,29 +89,21 @@ class ReadAloudContentSplitterTest {
     }
 
     @Test
-    fun `default resolves to paragraph whatever the multi-speaker switch says`() {
+    fun `default resolves to paragraph independent of multi-speaker`() {
         assertEquals(
             ReadAloudContentSplitMode.Paragraph,
-            ContentSplitPolicies.resolve(
-                ReadAloudContentSplitMode.Default,
-                useMultiSpeaker = false
-            ),
-        )
-        assertEquals(
-            ReadAloudContentSplitMode.Paragraph,
-            ContentSplitPolicies.resolve(ReadAloudContentSplitMode.Default, useMultiSpeaker = true),
+            ContentSplitPolicies.resolve(ReadAloudContentSplitMode.Default),
         )
     }
 
     @Test
-    fun `explicit modes ignore the multi-speaker switch`() {
+    fun `explicit modes pass through resolve unchanged`() {
         listOf(
             ReadAloudContentSplitMode.Paragraph,
             ReadAloudContentSplitMode.Page,
             ReadAloudContentSplitMode.Symbols,
         ).forEach { explicit ->
-            assertEquals(explicit, ContentSplitPolicies.resolve(explicit, useMultiSpeaker = false))
-            assertEquals(explicit, ContentSplitPolicies.resolve(explicit, useMultiSpeaker = true))
+            assertEquals(explicit, ContentSplitPolicies.resolve(explicit))
         }
     }
 
@@ -119,10 +111,7 @@ class ReadAloudContentSplitterTest {
     fun `multi-speaker off keeps a whole paragraph as one unit`() {
         val content = "张三停下脚步。“你终于来了！”他看向门口。\n第二段。\n"
         val policy = ContentSplitPolicies.forMode(
-            ContentSplitPolicies.resolve(
-                ReadAloudContentSplitMode.Default,
-                useMultiSpeaker = false,
-            )
+            ContentSplitPolicies.resolve(ReadAloudContentSplitMode.Default)
         )
 
         val units = ReadAloudContentSplitter.splitLines(content, policy)

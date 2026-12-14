@@ -541,6 +541,8 @@
     <string name="read_aloud_effect_lead_summary">Pitch and reverb switch %1$d ms before the sentence boundary; raise it if effects change late on Bluetooth</string>
     <string name="read_aloud_synthesis_speed_split">Synthesize at higher speeds</string>
     <string name="read_aloud_synthesis_speed_split_summary">Let the cloud engine speak up to 2× faster and keep only the rest for local playback; changing speed re-synthesizes the chapter</string>
+    <string name="read_aloud_cache_index_entries">Cache text index entries</string>
+    <string name="read_aloud_cache_index_entries_summary">Keep captions for the newest %1$d cached sentences; smaller saves disk, larger keeps older captions in the cache list</string>
     <string name="tts_source_speed_summary">Synthesis speed of this voice, effective when the source supports a speed parameter; combined with the global speed</string>
     <string name="auto_next_page">Auto scroll</string>
     <string name="auto_next_page_stop">Stop Auto Scroll</string>

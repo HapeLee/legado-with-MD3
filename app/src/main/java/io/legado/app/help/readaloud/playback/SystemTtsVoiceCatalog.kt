@@ -97,11 +97,13 @@ class SystemTtsVoiceCatalog(context: Context) {
         fun engineId(sourceId: String): String = "system:$sourceId"
 
         /**
-         * 引擎包是否仍装在本机。卸载后 `TextToSpeech.engines` 里就没有它了，但已保存的
-         * 音色还在 `read_aloud_voices` 里，需要用这个判断把它们从可选列表剔除。
+         * 引擎是否仍可用：装着且未被停用。卸载后 `TextToSpeech.engines` 里就没有它了，
+         * 但已保存的音色还在 `read_aloud_voices` 里；在设置里「停用」的引擎包仍在，
+         * 只查包存在会让停用引擎的音色继续可选、到合成才失败（N-16 覆盖「停用或卸载」）。
+         * 这里用 applicationInfo.enabled 判应用级停用；组件级停用极少见，由合成失败回落兜底。
          */
-        fun isEngineInstalled(enginePackage: String): Boolean = runCatching {
-            appCtx.packageManager.getPackageInfo(enginePackage, 0)
-        }.isSuccess
+        fun isEngineUsable(enginePackage: String): Boolean = runCatching {
+            appCtx.packageManager.getApplicationInfo(enginePackage, 0).enabled
+        }.getOrDefault(false)
     }
 }

@@ -3,6 +3,7 @@ package io.legado.app.ui.book.readaloud.cache
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.legado.app.constant.AppLog
+import io.legado.app.domain.gateway.ReadAloudSettingsGateway
 import io.legado.app.help.readaloud.playback.TtsCacheTextIndex
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.Dispatchers
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.koin.core.context.GlobalContext
 import splitties.init.appCtx
 import java.io.File
 import java.text.SimpleDateFormat
@@ -169,7 +171,12 @@ class TtsCacheViewModel : ViewModel() {
     }
 
     private fun removeFromTextIndex(filename: String) {
-        ttsCacheDir?.let { TtsCacheTextIndex.remove(it, filename) }
+        // 删一条会把索引整体重写一遍，重写时按设置里的上限截断，否则用户调小上限后
+        // 删一句反而把旧的长尾又写回去了。
+        val maxEntries = TtsCacheTextIndex.normalizeMaxEntries(
+            GlobalContext.get().get<ReadAloudSettingsGateway>().currentSettings.cacheTextIndexEntries
+        )
+        ttsCacheDir?.let { TtsCacheTextIndex.remove(it, filename, maxEntries) }
     }
 
     companion object {

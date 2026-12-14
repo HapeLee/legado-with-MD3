@@ -16,10 +16,11 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-class CloudTtsAudioSynthesizer(
+class CloudTtsAudioSynthesizer internal constructor(
     private val engineGateway: CloudTtsEngineGateway,
+    // 注入点只给测试用：流式/回落两条落盘分支要能用桩 provider 断言，生产走默认注册表
+    private val registry: CloudTtsProviderRegistry = CloudTtsProviderRegistry(),
 ) {
-    private val registry = CloudTtsProviderRegistry()
 
     suspend fun fetchVoices(engineId: String): List<CloudTtsVoiceDescriptor> =
         withContext(Dispatchers.IO) {

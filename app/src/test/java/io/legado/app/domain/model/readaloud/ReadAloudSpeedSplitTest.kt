@@ -1,6 +1,8 @@
 package io.legado.app.domain.model.readaloud
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -75,5 +77,30 @@ class ReadAloudSpeedSplitTest {
         assertEquals(0.6f, part, 0.001f)
         assertEquals(1f, ReadAloudSpeedSplit.playerPart(0.6f, part), 0.001f)
         assertRoundTrip(0.6f, part)
+    }
+
+    /** 缓存-1：合成端不承担倍速时，键里不该出现倍率，否则改语速就丢整章缓存。 */
+    @Test
+    fun `cacheKeySuffixIsEmptyWhenSynthesisStaysAtRealTime`() {
+        assertEquals("", ReadAloudSpeedSplit.cacheKeySuffix(1f))
+        // 关闭播放-5 或引擎不支持时 synthesisPart 恒为 1×
+        val off = ReadAloudSpeedSplit.synthesisPart(3.5f, enabled = false, supportsSynthesisSpeed = true)
+        assertEquals("", ReadAloudSpeedSplit.cacheKeySuffix(off))
+        val unsupported =
+            ReadAloudSpeedSplit.synthesisPart(3.5f, enabled = true, supportsSynthesisSpeed = false)
+        assertEquals("", ReadAloudSpeedSplit.cacheKeySuffix(unsupported))
+    }
+
+    /** 合成端真的变速时必须进键，且不同倍率互不冲突。 */
+    @Test
+    fun `cacheKeySuffixDistinguishesRealSynthesisSpeeds`() {
+        val slow = ReadAloudSpeedSplit.cacheKeySuffix(0.6f)
+        val fast = ReadAloudSpeedSplit.cacheKeySuffix(2f)
+
+        assertTrue(slow.startsWith(":"))
+        assertTrue(fast.startsWith(":"))
+        assertNotEquals(slow, fast)
+        assertEquals(":x0.600", slow)
+        assertEquals(":x2.000", fast)
     }
 }

@@ -500,6 +500,9 @@ object PreferKey {
 
     /** 是否让云引擎在合成端承担一部分倍速（播放-5）。默认关闭。 */
     const val readAloudSynthesisSpeedSplit = "readAloudSynthesisSpeedSplit"
+
+    /** 缓存文字索引保留条数（缓存-5）。默认 10000。 */
+    const val readAloudCacheTextIndexEntries = "readAloudCacheTextIndexEntries"
     const val customTagColors = "customTagColors"
     const val enableCustomTagColors = "enableCustomTagColors"
     const val navIconBookshelf = "navIconBookshelf"

@@ -106,6 +106,7 @@ internal fun Preferences.toReadAloudSettings(): ReadAloudSettings = ReadAloudSet
     playbackSpeedCap = compatDsValue(ReadAloudKeys.PlaybackSpeedCap, 0f),
     effectLeadMs = compatDsValue(ReadAloudKeys.EffectLeadMs, 900),
     synthesisSpeedSplit = compatDsValue(ReadAloudKeys.SynthesisSpeedSplit, false),
+    cacheTextIndexEntries = compatDsValue(ReadAloudKeys.CacheTextIndexEntries, 10_000),
     androidMediaControlEnabled = compatDsValue(ReadAloudKeys.AndroidMediaControlEnabled, false),
     systemMediaControlCompatibilityChange =
         compatDsValue(ReadAloudKeys.SystemMediaControlCompatibilityChange, true),
@@ -185,6 +186,7 @@ internal fun ReadAloudSettings.toPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.readAloudPlaybackSpeedCap to playbackSpeedCap,
     PreferKey.readAloudEffectLeadMs to effectLeadMs,
     PreferKey.readAloudSynthesisSpeedSplit to synthesisSpeedSplit,
+    PreferKey.readAloudCacheTextIndexEntries to cacheTextIndexEntries,
     PreferKey.readAloudAndroidMediaControl to androidMediaControlEnabled,
     PreferKey.systemMediaControlCompatibilityChange to systemMediaControlCompatibilityChange,
     PreferKey.streamReadAloudAudio to streamReadAloudAudio,
@@ -245,6 +247,7 @@ private object ReadAloudKeys {
     val PlaybackSpeedCap = floatPreferencesKey(PreferKey.readAloudPlaybackSpeedCap)
     val EffectLeadMs = intPreferencesKey(PreferKey.readAloudEffectLeadMs)
     val SynthesisSpeedSplit = booleanPreferencesKey(PreferKey.readAloudSynthesisSpeedSplit)
+    val CacheTextIndexEntries = intPreferencesKey(PreferKey.readAloudCacheTextIndexEntries)
     val SpeechAnalysisMode = stringPreferencesKey(PreferKey.speechAnalysisMode)
     val SpeechAnalysisReasoningLevel =
         stringPreferencesKey(PreferKey.speechAnalysisReasoningLevel)

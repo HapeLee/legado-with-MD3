@@ -147,6 +147,9 @@ fun ReadAloudConfigContent(
                     var synthesisSpeedSplit by remember {
                         mutableStateOf(settingsGateway.currentSettings.synthesisSpeedSplit)
                     }
+                    var cacheTextIndexEntries by remember {
+                        mutableStateOf(settingsGateway.currentSettings.cacheTextIndexEntries)
+                    }
                     TinyClickableSettingItem(
                         title = stringResource(R.string.read_aloud_pronunciations),
                         description = stringResource(
@@ -221,6 +224,24 @@ fun ReadAloudConfigContent(
                             scope.launch {
                                 settingsGateway.update {
                                     it.copy(synthesisSpeedSplit = checked)
+                                }
+                            }
+                        },
+                    )
+                    ReadAloudNumberSliderItem(
+                        title = stringResource(R.string.read_aloud_cache_index_entries),
+                        description = stringResource(
+                            R.string.read_aloud_cache_index_entries_summary,
+                            cacheTextIndexEntries,
+                        ),
+                        value = cacheTextIndexEntries,
+                        defaultValue = 10_000,
+                        valueRange = 200f..20_000f,
+                        onValueChange = { value ->
+                            cacheTextIndexEntries = value
+                            scope.launch {
+                                settingsGateway.update {
+                                    it.copy(cacheTextIndexEntries = value)
                                 }
                             }
                         },

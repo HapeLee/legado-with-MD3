@@ -81,6 +81,14 @@ data class ReadAloudSettings(
      * 默认关闭：开启后换倍率要重新合成，且音色自然度会变，得由用户听过再决定。
      */
     val synthesisSpeedSplit: Boolean = false,
+    /**
+     * 缓存文字索引保留多少条（缓存-5）。
+     *
+     * 索引只服务缓存管理界面显示「这段音频对应哪句话」，条数越多占盘越多
+     * （单条约 200 字上限，一万条约 2 MB 文本）。给用户一个旋钮，而不是写死常量：
+     * 空间紧的人调小，想回溯更早句子的调大。
+     */
+    val cacheTextIndexEntries: Int = 10_000,
     val androidMediaControlEnabled: Boolean = false,
     val systemMediaControlCompatibilityChange: Boolean = true,
     /** 渐进起播：整章 cue 全为流式 HTTP 源时边下载边播。默认开启。 */

@@ -18,6 +18,9 @@ sealed interface TtsFailure {
     /** 同一引擎上再试一次是否有意义。 */
     val retryable: Boolean
 
+    /** 给用户看的失败原因：逐句提示要能区分网络/限流/审核/配置，而不是一律「合成失败」。 */
+    val userReason: String
+
     /** 服务器返回了非 2xx，状态码与 `Retry-After` 都被保留下来。 */
     data class HttpStatus(
         val code: Int,
@@ -30,24 +33,38 @@ sealed interface TtsFailure {
 
         override val retryable: Boolean
             get() = !moderation && (code == 403 || code == 408 || code == 429 || code >= 500)
+
+        override val userReason: String
+            get() = when {
+                moderation -> "内容未通过审核"
+                code == 429 -> "请求过于频繁（429）"
+                code >= 500 -> "服务器错误（$code）"
+                code == 403 -> "访问被拒绝（403）"
+                code == 408 -> "请求超时（408）"
+                else -> "服务器返回 HTTP $code"
+            }
     }
 
     data class Timeout(val cause: Throwable) : TtsFailure {
         override val retryable: Boolean get() = true
+        override val userReason: String get() = "连接超时"
     }
 
     data class Network(val cause: Throwable) : TtsFailure {
         override val retryable: Boolean get() = true
+        override val userReason: String get() = "网络连接失败"
     }
 
     /** 拿到了 2xx，但内容不是音频（网关错误页、JSON 报错、空体）。 */
     data class Content(val reason: String) : TtsFailure {
         override val retryable: Boolean get() = true
+        override val userReason: String get() = "返回内容不是音频"
     }
 
     /** 配置问题：源不存在、音色不匹配、缺密钥。 */
     data class Config(val reason: String) : TtsFailure {
         override val retryable: Boolean get() = false
+        override val userReason: String get() = "引擎或音色配置问题"
     }
 
     companion object {
