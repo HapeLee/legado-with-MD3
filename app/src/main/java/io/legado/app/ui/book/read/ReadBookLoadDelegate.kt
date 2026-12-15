@@ -376,10 +376,11 @@ class ReadBookLoadDelegate(
     }
 
     suspend fun uploadBookProgress(book: Book) {
-        uploadReadingProgressUseCase.execute(book.toReadingProgress())?.let { uploadTime ->
-            book.syncTime = uploadTime
-            bookRepository.update(book)
-        }
+        val bookUrl = book.bookUrl
+        val progress = book.toReadingProgress()
+        val uploadTime = uploadReadingProgressUseCase.execute(progress) ?: return
+        coroutineContext.ensureActive()
+        ReadBook.onProgressUploaded(bookUrl, uploadTime)
     }
 
     private fun Book.toReadingProgress() = ReadingProgress(
