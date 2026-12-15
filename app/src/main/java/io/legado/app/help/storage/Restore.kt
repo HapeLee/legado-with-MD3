@@ -1613,9 +1613,9 @@ object Restore : KoinComponent {
                     }
                     val clearThenRestore = modeFor("readSettings") == RestoreMode.CLEAR_THEN_RESTORE
                     restoreReaderStyleFiles(
-                        stylesJson = payload.get("styles")?.toString()
+                        stylesJson = payload.get("styles")?.takeUnless { it.isJsonNull }?.toString()
                             ?: if (clearThenRestore) "[]" else null,
-                        shareStyleJson = payload.get("shareStyle")?.toString()
+                        shareStyleJson = payload.get("shareStyle")?.takeUnless { it.isJsonNull }?.toString()
                             ?: if (clearThenRestore) "{}" else null,
                         allowEmptyStyles = clearThenRestore,
                     ) {
@@ -1865,20 +1865,6 @@ object Restore : KoinComponent {
             FileUtils.delete(keepSnapshotDir)
         }
         emitRestoreProgress(BackupRestoreStage.REFRESH_RUNTIME)
-        val afterCounts = linkedMapOf<String, Int>()
-        val afterFingerprints = linkedMapOf<String, Map<String, String>>()
-        scannedCategories
-            .map { it.id }
-            .filter { categoryId ->
-                categoryId in selectedCategories &&
-                    !isRestoreCategoryIgnored(categoryId) &&
-                    categoryId !in categoryFailures
-            }
-            .forEach { categoryId ->
-                val snapshot = captureCategorySnapshot(categoryId)
-                afterCounts[categoryId] = snapshot.itemCount
-                afterFingerprints[categoryId] = snapshot.fingerprints
-            }
         val effectiveSelectedForResult = if (requestedSelectedCategories.isNotEmpty()) {
             selectedCategories
         } else {
@@ -1887,6 +1873,20 @@ object Restore : KoinComponent {
                 "configResources".takeIf { shouldRestoreConfigResources },
             )
         }
+        val afterCounts = linkedMapOf<String, Int>()
+        val afterFingerprints = linkedMapOf<String, Map<String, String>>()
+        scannedCategories
+            .map { it.id }
+            .filter { categoryId ->
+                categoryId in effectiveSelectedForResult &&
+                    !isRestoreCategoryIgnored(categoryId) &&
+                    categoryId !in categoryFailures
+            }
+            .forEach { categoryId ->
+                val snapshot = captureCategorySnapshot(categoryId)
+                afterCounts[categoryId] = snapshot.itemCount
+                afterFingerprints[categoryId] = snapshot.fingerprints
+            }
         val result = buildRestoreOperationResult(
             scannedCategories = scannedCategories,
             selectedCategories = effectiveSelectedForResult,

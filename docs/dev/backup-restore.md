@@ -46,7 +46,7 @@
 | `bookmark` | `bookmark.json` + `bookMarking.json` | 书签与划线笔记统一受 `bookmark` 开关控制，两文件均校验后事务写入 |
 | `readRecord` | `readRecord.json` + `readRecordDetail.json` + `readRecordSession.json` | 汇总、每日详情、会话三表一体；恢复统一到本地分区，会话按完整身份幂等去重避免时长翻倍，清空恢复时三表同步清空 |
 | `httpTTS` | `httpTTS.json` + `httpTtsVoices.json` | 朗读源与 `read_aloud_voices` 一并快照与恢复 |
-| `highlightRule` | `highlightRule.json` | 字体与背景图通过 `backup-resource:` 标记关联 `config-resources/` |
+| `highlightRule` | `highlightRule.json` | 字体与背景图通过 `backup-resource:` 标记关联 `resources/` |
 | `server` | `servers.json` | 沿用 `BackupAES`（密钥来自 `LocalConfig.password`）加密；清空恢复前先校验可解密且为合法数组；解密失败归入 `RestoreFailureReason.DECRYPTION` |
 | 其余单表数据 | `bookGroup.json`、`bookSeries.json`、`bookSource.json`、`rssSources.json`、`rssStar.json`、`replaceRule.json`、`searchHistory.json`、`sourceSub.json`、`txtTocRule.json`、`dictRule.json`、`keyboardAssists.json`、`homepageModules.json`、`homepageCustomSets.json`、`highlightTagRule.json`、`tagGroupRule.json` | 单文件 JSON 数组 |
 
@@ -56,7 +56,7 @@
 |---|---|---|---|
 | `bubblePackages` | `bubblePackages/`（兼容旧 `bubblePackages.zip`） | 显示在「独立资源」 | 可独立勾选恢复 |
 | `backgroundResources` | `background/` | 不单独展示（配置关联资源） | 随 `readSettings` 自动带入；受 `ignoreReadConfig` 与 `KEEP_APPLICATION` 约束 |
-| `configResources` | `config-resources/` | 不单独展示（配置关联资源） | 仅按已选配置/高亮规则中实际引用的 `backup-resource:` 相对路径恢复，避免恢复或误删无关文件 |
+| `configResources` | `resources/`（恢复到应用 `config-resources/`） | 不单独展示（配置关联资源） | 仅按已选配置/高亮规则中实际引用的 `backup-resource:` 相对路径恢复，避免恢复或误删无关文件 |
 
 ### 2.4 用户清单（`manifest.json`）
 
