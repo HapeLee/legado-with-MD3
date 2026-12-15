@@ -50,6 +50,18 @@ class BackupRestoreCategoryCatalogTest {
     }
 
     @Test
+    fun `resource directory names match backup directory constants`() {
+        assertEquals(
+            mapOf(
+                "bubblePackages" to Backup.bubblePackagesDirName,
+                "backgroundResources" to Backup.backgroundDirName,
+                "configResources" to Backup.configResourceDirName,
+            ),
+            BackupRestoreCategoryCatalog.resourceDirByCategoryId,
+        )
+    }
+
+    @Test
     fun `manifest codec round-trips every catalog category display name`() {
         BackupRestoreCategoryCatalog.allCategoryIds.forEach { id ->
             val displayName = BackupManifestCodec.displayNameForCategory(id)

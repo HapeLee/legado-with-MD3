@@ -210,4 +210,62 @@ class RestoreModeResolverTest {
             ),
         )
     }
+
+    @Test
+    fun `direct restore categories mirror default selection and fall back to missing only when all fail`() {
+        val categories = linkedMapOf(
+            "bookshelf" to 5,
+            "server" to 0,
+            "highlightRule" to 0,
+            "bookSource" to 1,
+            "themeConfig" to 2,
+            "configResources" to 3,
+        )
+        val deps = mapOf("themeConfig" to setOf("configResources"))
+        val associated = setOf("backgroundResources", "configResources")
+
+        val mergeResolved = RestoreModeResolver.resolveDirectRestoreCategories(
+            categories = categories,
+            emptyCategories = setOf("server"),
+            missingCategories = setOf("highlightRule"),
+            ignoredCategories = setOf("bookSource"),
+            associatedResourceCategoryIds = associated,
+            resourceDependencies = deps,
+            mode = RestoreMode.USE_BACKUP,
+        )
+        assertEquals(setOf("bookshelf", "themeConfig", "configResources"), mergeResolved)
+
+        val clearResolved = RestoreModeResolver.resolveDirectRestoreCategories(
+            categories = categories,
+            emptyCategories = setOf("server"),
+            missingCategories = setOf("highlightRule"),
+            ignoredCategories = setOf("bookSource"),
+            associatedResourceCategoryIds = associated,
+            resourceDependencies = deps,
+            mode = RestoreMode.CLEAR_THEN_RESTORE,
+        )
+        assertEquals(setOf("bookshelf", "server", "themeConfig", "configResources"), clearResolved)
+
+        val allMissingResolved = RestoreModeResolver.resolveDirectRestoreCategories(
+            categories = mapOf("bookshelf" to 0, "bookSource" to 0),
+            emptyCategories = emptySet(),
+            missingCategories = setOf("bookshelf", "bookSource"),
+            ignoredCategories = setOf("bookSource"),
+            associatedResourceCategoryIds = associated,
+            resourceDependencies = deps,
+            mode = RestoreMode.USE_BACKUP,
+        )
+        assertEquals(setOf("bookshelf"), allMissingResolved)
+
+        val allEmptyResolved = RestoreModeResolver.resolveDirectRestoreCategories(
+            categories = mapOf("server" to 0, "bookmark" to 0),
+            emptyCategories = setOf("server", "bookmark"),
+            missingCategories = emptySet(),
+            ignoredCategories = emptySet(),
+            associatedResourceCategoryIds = associated,
+            resourceDependencies = deps,
+            mode = RestoreMode.USE_BACKUP,
+        )
+        assertEquals(emptySet<String>(), allEmptyResolved)
+    }
 }

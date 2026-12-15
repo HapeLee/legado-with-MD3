@@ -74,6 +74,42 @@ internal object RestoreModeResolver {
     }
 
     /**
+     * 解析无预览快捷恢复（`selectedCategories` 为空，如引导页 / 启动自动检测弹窗）的有效恢复类别：
+     * - 与预览页默认勾选一致：跳过忽略项，非清空模式下跳过显式空类别（避免空加密载荷误报解密失败）；
+     * - 存在可用类别时跳过部分缺失类别，避免单个非关键缺失阻断其余正常数据恢复；
+     * - 仅当全部非忽略类别均缺失时保留缺失类别，确保彻底损坏的备份仍如实报告 `MISSING_PAYLOAD`。
+     */
+    fun resolveDirectRestoreCategories(
+        categories: Map<String, Int>,
+        emptyCategories: Set<String>,
+        missingCategories: Set<String>,
+        ignoredCategories: Set<String>,
+        associatedResourceCategoryIds: Set<String>,
+        resourceDependencies: Map<String, Set<String>>,
+        mode: RestoreMode,
+    ): Set<String> {
+        val defaultSelected = selectDefaultRestoreCategories(
+            categories = categories,
+            emptyCategories = emptyCategories,
+            missingCategories = missingCategories,
+            ignoredCategories = ignoredCategories,
+            associatedResourceCategoryIds = associatedResourceCategoryIds,
+            resourceDependencies = resourceDependencies,
+            mode = mode,
+        )
+        if (defaultSelected.isNotEmpty()) return defaultSelected
+        val nonIgnoredMissing = missingCategories - ignoredCategories
+        val hasNonMissingAvailable = categories.keys.any {
+            it !in missingCategories && it !in ignoredCategories
+        }
+        return if (!hasNonMissingAvailable && nonIgnoredMissing.isNotEmpty()) {
+            nonIgnoredMissing
+        } else {
+            emptySet()
+        }
+    }
+
+    /**
      * 计算「批量恢复方式」应作用的类别集合：
      * - 未勾选或已全选全部非空可用类别时，覆盖所有可见可用类别（含 0 项类别），避免全选状态下 0 项类别无法切换策略；
      * - 仅勾选部分子集时，只更新当前勾选类别，且排除隐藏关联资源/缺失/忽略类别。

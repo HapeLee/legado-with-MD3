@@ -84,10 +84,13 @@ import io.legado.app.domain.model.PlaybackCapsuleSource
 import io.legado.app.domain.model.PlaybackCapsuleState
 import io.legado.app.help.LocalNetworkAccess
 import io.legado.app.help.book.BookHelp
+import io.legado.app.help.classifyWebDavFailure
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.help.http.LocalNetworkBlockedNotifier
+import io.legado.app.help.messageRes
 import io.legado.app.help.storage.Backup
+import io.legado.app.help.storage.formatQuickRestoreToast
 import io.legado.app.help.update.AppUpdateGitHub
 import io.legado.app.lib.dialogs.alert
 import io.legado.app.model.AudioPlay
@@ -1251,12 +1254,13 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
                                         }
                                         toastOnUi(R.string.restore_success)
                                     } else {
-                                        toastOnUi(R.string.restore_fail)
+                                        toastOnUi(result.formatQuickRestoreToast(this@MainActivity))
                                     }
                                 }
                                 .onFailure { error ->
                                     AppLog.put("WebDav恢复出错\n${error.localizedMessage}", error)
-                                    toastOnUi(R.string.restore_fail)
+                                    val reason = getString(classifyWebDavFailure(error).kind.messageRes())
+                                    toastOnUi("${getString(R.string.restore_fail)}：$reason")
                                 }
                         }
                     }

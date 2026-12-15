@@ -129,19 +129,24 @@ internal object BackupRestoreCategoryCatalog {
             listOf("config.xml"),
             resourceDependencies = setOf("configResources"),
         ),
-        CategoryMeta("bubblePackages", CategoryGroup.RESOURCE, "段评气泡包", resourceDirName = "bubblePackages"),
+        CategoryMeta(
+            "bubblePackages",
+            CategoryGroup.RESOURCE,
+            "段评气泡包",
+            resourceDirName = Backup.bubblePackagesDirName,
+        ),
         CategoryMeta(
             "backgroundResources",
             CategoryGroup.RESOURCE,
             "阅读背景图",
-            resourceDirName = "background",
+            resourceDirName = Backup.backgroundDirName,
             isAssociatedResource = true,
         ),
         CategoryMeta(
             "configResources",
             CategoryGroup.RESOURCE,
             "主题与界面资源",
-            resourceDirName = "config-resources",
+            resourceDirName = Backup.configResourceDirName,
             isAssociatedResource = true,
         ),
     )

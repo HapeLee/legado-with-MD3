@@ -14,6 +14,7 @@ import io.legado.app.help.classifyWebDavFailure
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.messageRes
 import io.legado.app.help.storage.Restore
+import io.legado.app.help.storage.formatQuickRestoreToast
 import io.legado.app.utils.toastOnUi
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CancellationException
@@ -158,6 +159,14 @@ class OnboardingViewModel(
         val state = _uiState.value
         if (state.page == 0) {
             LocalConfig.privacyPolicyOk = true
+        } else if (state.page == 1) {
+            val saved = backupSettingsGateway.currentSettings
+            if (state.webDavUrl != saved.webDavUrl ||
+                state.webDavAccount != saved.webDavAccount ||
+                state.webDavPassword != saved.webDavPassword
+            ) {
+                viewModelScope.launch { saveWebDavConfig() }
+            }
         }
         if (state.page >= state.pageCount - 1) {
             _effects.tryEmit(OnboardingEffect.NavigateHome)
@@ -240,12 +249,7 @@ class OnboardingViewModel(
             }
             try {
                 val result = webDavBackupUseCase.restore(name)
-                appCtx.toastOnUi(
-                    appCtx.getString(
-                        if (result.success) R.string.restore_success
-                        else R.string.restore_fail
-                    )
-                )
+                appCtx.toastOnUi(result.formatQuickRestoreToast(appCtx))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -271,12 +275,7 @@ class OnboardingViewModel(
             }
             try {
                 val result = Restore.restore(appCtx, uriString.toUri())
-                appCtx.toastOnUi(
-                    appCtx.getString(
-                        if (result.success) R.string.restore_success
-                        else R.string.restore_fail
-                    )
-                )
+                appCtx.toastOnUi(result.formatQuickRestoreToast(appCtx))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

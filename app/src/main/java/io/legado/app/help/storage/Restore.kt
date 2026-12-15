@@ -937,7 +937,7 @@ object Restore : KoinComponent {
         val scannedCategories = BackupManifestScanner.scan(root).categories.associateBy { it.id }
 
         fun selected(category: String): Boolean {
-            if (!isSelected(category, selectedCategories)) return false
+            if (category !in selectedCategories) return false
             if (modeFor(category) != RestoreMode.CLEAR_THEN_RESTORE) return false
             if (isRestoreCategoryIgnored(category)) return false
             // 多文件类别只要有一个载荷缺失，就不能先删除本机数据；恢复阶段会报告失败。
@@ -1066,7 +1066,7 @@ object Restore : KoinComponent {
     private suspend fun restore(
         path: String,
         mode: RestoreMode,
-        selectedCategories: Set<String>,
+        requestedSelectedCategories: Set<String>,
         categoryModes: Map<String, RestoreMode>,
         operationId: String,
     ): RestoreOperationResult {
@@ -1082,11 +1082,36 @@ object Restore : KoinComponent {
         val savedKeepSnapshotKeys = linkedSetOf<String>()
         try {
         val scannedCategories = BackupManifestScanner.scan(backupRoot).categories
+        val selectedCategories = if (requestedSelectedCategories.isNotEmpty()) {
+            requestedSelectedCategories
+        } else {
+            val scannedCounts = scannedCategories.associate { category ->
+                category.id to (category.itemCount ?: category.files.size)
+            }
+            val scannedEmpty = scannedCategories
+                .filter { it.status == BACKUP_MANIFEST_STATUS_EMPTY }
+                .mapTo(linkedSetOf()) { it.id }
+            val scannedMissing = scannedCategories
+                .filter { it.status == BACKUP_MANIFEST_STATUS_MISSING }
+                .mapTo(linkedSetOf()) { it.id }
+            val scannedIgnored = scannedCategories
+                .filter { isRestoreCategoryIgnored(it.id) }
+                .mapTo(linkedSetOf()) { it.id }
+            RestoreModeResolver.resolveDirectRestoreCategories(
+                categories = scannedCounts,
+                emptyCategories = scannedEmpty,
+                missingCategories = scannedMissing,
+                ignoredCategories = scannedIgnored,
+                associatedResourceCategoryIds = BackupRestoreCategoryCatalog.associatedResourceCategoryIds,
+                resourceDependencies = BackupRestoreCategoryCatalog.resourceDependenciesByCategory,
+                mode = mode,
+            )
+        }
         val beforeCounts = linkedMapOf<String, Int>()
         val beforeFingerprints = linkedMapOf<String, Map<String, String>>()
         scannedCategories.forEach { scanned ->
             val category = scanned.id
-            if (isSelected(category, selectedCategories) && !isRestoreCategoryIgnored(category)) {
+            if (category in selectedCategories && !isRestoreCategoryIgnored(category)) {
                 val snapshot = captureCategorySnapshot(
                     category = category,
                     saveKeepSnapshotDir = keepSnapshotDir.takeIf {
@@ -1115,7 +1140,7 @@ object Restore : KoinComponent {
                 val category = BackupRestoreCategoryCatalog.categoryForFile(file.name)
                 val allowedForResources = category != null &&
                     category in resourceMarkerCategories &&
-                    isSelected(category, selectedCategories) &&
+                    category in selectedCategories &&
                     !isRestoreCategoryIgnored(category) &&
                     (category !in configOwningResourceCategories || shouldRestoreConfig(category))
                 if (allowedForResources &&
@@ -1126,8 +1151,8 @@ object Restore : KoinComponent {
                     }
                 }
             }
-        val restoreAllConfigResources = selectedCategories.isEmpty() ||
-            selectedCategories == setOf("configResources")
+        val restoreAllConfigResources = requestedSelectedCategories.isEmpty() ||
+            requestedSelectedCategories == setOf("configResources")
         val categoryFailures = linkedMapOf<String, RestoreFailureReason>()
         val categoryWarnings = linkedMapOf<String, MutableSet<RestoreWarningReason>>()
         fun recordCategoryFailure(
@@ -1166,7 +1191,7 @@ object Restore : KoinComponent {
         scannedCategories
             .filter {
                 it.status == BACKUP_MANIFEST_STATUS_MISSING &&
-                    isSelected(it.id, selectedCategories) &&
+                    it.id in selectedCategories &&
                     !isRestoreCategoryIgnored(it.id)
             }
             .forEach { category ->
@@ -1185,12 +1210,12 @@ object Restore : KoinComponent {
         val shouldRestoreConfigResources = !categoryBlocked("configResources") &&
             configResourcesMode != RestoreMode.KEEP_APPLICATION &&
             (restoreAllConfigResources || selectedResourcePaths.isNotEmpty())
-        val readSettingsBackgroundAllowed = isSelected("readSettings", selectedCategories) &&
+        val readSettingsBackgroundAllowed = "readSettings" in selectedCategories &&
             !BackupConfig.ignoreReadConfig &&
             shouldRestoreConfig("readSettings")
         val directBackgroundAllowed =
-            (selectedCategories.isEmpty() && !BackupConfig.ignoreReadConfig) ||
-                selectedCategories == setOf("backgroundResources")
+            (requestedSelectedCategories.isEmpty() && !BackupConfig.ignoreReadConfig) ||
+                requestedSelectedCategories == setOf("backgroundResources")
         val backgroundResourcesMode = RestoreModeResolver.resolveAssociatedResourceMode(
             globalMode = mode,
             resourceCategory = "backgroundResources",
@@ -1220,12 +1245,7 @@ object Restore : KoinComponent {
         }
         val aes = BackupAES()
         emitRestoreProgress(BackupRestoreStage.RESTORE_DATABASE)
-        val clearCandidates = if (selectedCategories.isEmpty()) {
-            scannedCategories.map { it.id }
-        } else {
-            selectedCategories
-        }
-        if (clearCandidates.any { modeFor(it) == RestoreMode.CLEAR_THEN_RESTORE }) {
+        if (selectedCategories.any { modeFor(it) == RestoreMode.CLEAR_THEN_RESTORE }) {
             clearSelectedCategories(rootPath, selectedCategories, ::modeFor, aes)
         }
         val deletedDuplicateBookUrls = mutableSetOf<String>()
@@ -1244,7 +1264,7 @@ object Restore : KoinComponent {
                 emitRestoreProgress(BackupRestoreStage.RESTORE_DATABASE, category)
             }
         }
-        if (isSelected("bookshelf", selectedCategories)) {
+        if ("bookshelf" in selectedCategories) {
             restoreCategory("bookshelf") {
                 readJsonListOrNull<Book>(rootPath, "bookshelf.json")?.let {
                     it.forEach { book ->
@@ -1276,7 +1296,7 @@ object Restore : KoinComponent {
         }
         // 书签与划线/想法笔记（book_marks）视为一体，统一受既有 bookmark 忽略项控制；
         // 任一文件解析失败时整类中止，避免提交半套数据。
-        if (isSelected("bookmark", selectedCategories) && BackupConfig.dbIsNotIgnored("bookmark")) {
+        if ("bookmark" in selectedCategories && BackupConfig.dbIsNotIgnored("bookmark")) {
             restoreCategory("bookmark") {
                 val bookmarks = readJsonListOrNull<Bookmark>(rootPath, "bookmark.json")
                 val markings = readJsonListOrNull<BookMarking>(rootPath, "bookMarking.json")
@@ -1288,7 +1308,7 @@ object Restore : KoinComponent {
                 }
             }
         }
-        if (isSelected("bookGroup", selectedCategories) && BackupConfig.dbIsNotIgnored("bookGroup")) {
+        if ("bookGroup" in selectedCategories && BackupConfig.dbIsNotIgnored("bookGroup")) {
             restoreCategory("bookGroup") {
                 readJsonListOrNull<BookGroup>(rootPath, "bookGroup.json")?.let {
                     appDb.bookGroupDao.insert(*it.toTypedArray())
@@ -1296,7 +1316,7 @@ object Restore : KoinComponent {
             }
         }
         // 系列独立封面：旧备份里没有这个文件，取不到时保持现有封面不动
-        if (isSelected("bookSeries", selectedCategories) && BackupConfig.dbIsNotIgnored("bookSeries")) {
+        if ("bookSeries" in selectedCategories && BackupConfig.dbIsNotIgnored("bookSeries")) {
             restoreCategory("bookSeries") {
                 readJsonListOrNull<BookSeries>(rootPath, "bookSeries.json")?.let { seriesList ->
                     // Gson 反序列化不走构造器，缺字段时 name 可能是 null，主键为空的行直接跳过
@@ -1305,28 +1325,28 @@ object Restore : KoinComponent {
                 }
             }
         }
-        if (isSelected("bookSource", selectedCategories) && BackupConfig.dbIsNotIgnored("bookSource")) {
+        if ("bookSource" in selectedCategories && BackupConfig.dbIsNotIgnored("bookSource")) {
             restoreCategory("bookSource") {
                 readJsonListOrNull<BookSource>(rootPath, "bookSource.json")?.let {
                     appDb.bookSourceDao.insert(*it.toTypedArray())
                 }
             }
         }
-        if (isSelected("rssSource", selectedCategories) && BackupConfig.dbIsNotIgnored("rssSource")) {
+        if ("rssSource" in selectedCategories && BackupConfig.dbIsNotIgnored("rssSource")) {
             restoreCategory("rssSource") {
                 readJsonListOrNull<RssSource>(rootPath, "rssSources.json")?.let {
                     appDb.rssSourceDao.insert(*it.toTypedArray())
                 }
             }
         }
-        if (isSelected("rssStar", selectedCategories) && BackupConfig.dbIsNotIgnored("rssStar")) {
+        if ("rssStar" in selectedCategories && BackupConfig.dbIsNotIgnored("rssStar")) {
             restoreCategory("rssStar") {
                 readJsonListOrNull<RssStar>(rootPath, "rssStar.json")?.let {
                     appDb.rssStarDao.insert(*it.toTypedArray())
                 }
             }
         }
-        if (isSelected("replaceRule", selectedCategories) && BackupConfig.dbIsNotIgnored("replaceRule")) {
+        if ("replaceRule" in selectedCategories && BackupConfig.dbIsNotIgnored("replaceRule")) {
             restoreCategory("replaceRule") {
                 readJsonListOrNull<ReplaceRule>(rootPath, "replaceRule.json")?.let {
                     appDb.replaceRuleDao.insert(*it.toTypedArray())
@@ -1335,63 +1355,63 @@ object Restore : KoinComponent {
                 }
             }
         }
-        if (isSelected("searchHistory", selectedCategories) && BackupConfig.dbIsNotIgnored("searchHistory")) {
+        if ("searchHistory" in selectedCategories && BackupConfig.dbIsNotIgnored("searchHistory")) {
             restoreCategory("searchHistory") {
                 readJsonListOrNull<SearchKeyword>(rootPath, "searchHistory.json")?.let {
                     appDb.searchKeywordDao.insert(*it.toTypedArray())
                 }
             }
         }
-        if (isSelected("sourceSub", selectedCategories) && BackupConfig.dbIsNotIgnored("sourceSub")) {
+        if ("sourceSub" in selectedCategories && BackupConfig.dbIsNotIgnored("sourceSub")) {
             restoreCategory("sourceSub") {
                 readJsonListOrNull<RuleSub>(rootPath, "sourceSub.json")?.let {
                     appDb.ruleSubDao.insert(*it.toTypedArray())
                 }
             }
         }
-        if (isSelected("txtTocRule", selectedCategories) && BackupConfig.dbIsNotIgnored("txtTocRule")) {
+        if ("txtTocRule" in selectedCategories && BackupConfig.dbIsNotIgnored("txtTocRule")) {
             restoreCategory("txtTocRule") {
                 readJsonListOrNull<TxtTocRule>(rootPath, "txtTocRule.json")?.let {
                     appDb.txtTocRuleDao.insert(*it.toTypedArray())
                 }
             }
         }
-        if (isSelected("httpTTS", selectedCategories) && BackupConfig.dbIsNotIgnored("httpTTS")) {
+        if ("httpTTS" in selectedCategories && BackupConfig.dbIsNotIgnored("httpTTS")) {
             restoreCategory("httpTTS") {
                 readJsonListOrNull<HttpTTS>(rootPath, "httpTTS.json")?.let {
                     restoreHttpTtsCatalogs(rootPath, "httpTTS.json", it)
                 }
             }
         }
-        if (isSelected("dictRule", selectedCategories) && BackupConfig.dbIsNotIgnored("dictRule")) {
+        if ("dictRule" in selectedCategories && BackupConfig.dbIsNotIgnored("dictRule")) {
             restoreCategory("dictRule") {
                 readJsonListOrNull<DictRule>(rootPath, "dictRule.json")?.let {
                     appDb.dictRuleDao.insert(*it.toTypedArray())
                 }
             }
         }
-        if (isSelected("keyboardAssists", selectedCategories) && BackupConfig.dbIsNotIgnored("keyboardAssists")) {
+        if ("keyboardAssists" in selectedCategories && BackupConfig.dbIsNotIgnored("keyboardAssists")) {
             restoreCategory("keyboardAssists") {
                 readJsonListOrNull<KeyboardAssist>(rootPath, "keyboardAssists.json")?.let {
                     appDb.keyboardAssistsDao.insert(*it.toTypedArray())
                 }
             }
         }
-        if (isSelected("homepageModules", selectedCategories) && BackupConfig.dbIsNotIgnored("homepageModules")) {
+        if ("homepageModules" in selectedCategories && BackupConfig.dbIsNotIgnored("homepageModules")) {
             restoreCategory("homepageModules") {
                 readJsonListOrNull<HomepageModule>(rootPath, "homepageModules.json")?.let {
                     appDb.homepageModuleDao.upsertAll(it)
                 }
             }
         }
-        if (isSelected("homepageCustomSets", selectedCategories) && BackupConfig.dbIsNotIgnored("homepageCustomSets")) {
+        if ("homepageCustomSets" in selectedCategories && BackupConfig.dbIsNotIgnored("homepageCustomSets")) {
             restoreCategory("homepageCustomSets") {
                 readJsonListOrNull<HomepageCustomSet>(rootPath, "homepageCustomSets.json")?.let {
                     appDb.homepageCustomSetDao.insertAll(it)
                 }
             }
         }
-        if (isSelected("highlightRule", selectedCategories) && BackupConfig.dbIsNotIgnored("highlightRule")) {
+        if ("highlightRule" in selectedCategories && BackupConfig.dbIsNotIgnored("highlightRule")) {
             restoreCategory("highlightRule") {
                 val source = File(rootPath, "highlightRule.json")
                 if (!source.isFile) return@restoreCategory
@@ -1410,21 +1430,21 @@ object Restore : KoinComponent {
                 appDb.highlightRuleDao.insertAll(rules)
             }
         }
-        if (isSelected("highlightTagRule", selectedCategories) && BackupConfig.dbIsNotIgnored("highlightTagRule")) {
+        if ("highlightTagRule" in selectedCategories && BackupConfig.dbIsNotIgnored("highlightTagRule")) {
             restoreCategory("highlightTagRule") {
                 readJsonListOrNull<HighlightTagRule>(rootPath, "highlightTagRule.json")?.let {
                     appDb.highlightTagRuleDao.insert(*it.toTypedArray())
                 }
             }
         }
-        if (isSelected("tagGroupRule", selectedCategories) && BackupConfig.dbIsNotIgnored("tagGroupRule")) {
+        if ("tagGroupRule" in selectedCategories && BackupConfig.dbIsNotIgnored("tagGroupRule")) {
             restoreCategory("tagGroupRule") {
                 readJsonListOrNull<TagGroupRule>(rootPath, "tagGroupRule.json")?.let {
                     appDb.tagGroupRuleDao.insert(*it.toTypedArray())
                 }
             }
         }
-        if (isSelected("readRecord", selectedCategories) && BackupConfig.dbIsNotIgnored("readRecord")) {
+        if ("readRecord" in selectedCategories && BackupConfig.dbIsNotIgnored("readRecord")) {
             restoreCategory("readRecord") {
                 val records = readJsonListOrNull<ReadRecord>(rootPath, "readRecord.json")
                 val details = readJsonListOrNull<ReadRecordDetail>(rootPath, "readRecordDetail.json")
@@ -1470,7 +1490,7 @@ object Restore : KoinComponent {
                 }
             }
         }
-        if (isSelected("server", selectedCategories) && BackupConfig.dbIsNotIgnored("server")) {
+        if ("server" in selectedCategories && BackupConfig.dbIsNotIgnored("server")) {
             restoreCategory("server") {
                 val file = File(rootPath, "servers.json")
                 if (!file.exists()) return@restoreCategory
@@ -1508,7 +1528,7 @@ object Restore : KoinComponent {
         File(rootPath, DirectLinkUpload.ruleFileName).takeIf {
             !categoryBlocked("directLinkUploadRule") &&
             shouldRestoreConfig("directLinkUploadRule") &&
-            isSelected("directLinkUploadRule", selectedCategories) &&
+            "directLinkUploadRule" in selectedCategories &&
             it.exists()
         }?.runCatching {
             val json = readText()
@@ -1523,7 +1543,7 @@ object Restore : KoinComponent {
         if (!categoryBlocked("readSettings") &&
             !BackupConfig.ignoreReadConfig &&
             shouldRestoreConfig("readSettings") &&
-            isSelected("readSettings", selectedCategories) &&
+            "readSettings" in selectedCategories &&
             (readerSettingsFile.isFile ||
                 legacyReadConfigFile.isFile ||
                 legacyShareReadConfigFile.isFile)
@@ -1619,7 +1639,7 @@ object Restore : KoinComponent {
         val legacyBubbleZip = File(rootPath, Backup.legacyBubblePackagesFileName)
         if (!categoryBlocked("bubblePackages") &&
             shouldRestoreConfig("bubblePackages") &&
-            isSelected("bubblePackages", selectedCategories) &&
+            "bubblePackages" in selectedCategories &&
             (bubbleDir.isDirectory || legacyBubbleZip.isFile)
         ) {
             emitResourcesStage()
@@ -1663,7 +1683,7 @@ object Restore : KoinComponent {
         }
         val selectedConfigCategories = (BackupConfig.configCategoryIds + "readSettings").filter { category ->
             shouldRestoreConfig(category) &&
-                isSelected(category, selectedCategories) &&
+                category in selectedCategories &&
                 !isRestoreCategoryIgnored(category)
         }.toSet()
         val legacyConfigResult: Result<Map<String, Any?>> = if (configFile.isFile) {
@@ -1827,7 +1847,7 @@ object Restore : KoinComponent {
         scannedCategories
             .map { it.id }
             .filter { categoryId ->
-                isSelected(categoryId, selectedCategories) &&
+                categoryId in selectedCategories &&
                     !isRestoreCategoryIgnored(categoryId) &&
                     categoryId !in categoryFailures
             }
@@ -1836,9 +1856,17 @@ object Restore : KoinComponent {
                 afterCounts[categoryId] = snapshot.itemCount
                 afterFingerprints[categoryId] = snapshot.fingerprints
             }
+        val effectiveSelectedForResult = if (requestedSelectedCategories.isNotEmpty()) {
+            selectedCategories
+        } else {
+            selectedCategories + listOfNotNull(
+                "backgroundResources".takeIf { shouldRestoreBackgroundResources },
+                "configResources".takeIf { shouldRestoreConfigResources },
+            )
+        }
         val result = buildRestoreOperationResult(
             scannedCategories = scannedCategories,
-            selectedCategories = selectedCategories,
+            selectedCategories = effectiveSelectedForResult,
             beforeCounts = beforeCounts,
             afterCounts = afterCounts,
             beforeFingerprints = beforeFingerprints,
@@ -1893,7 +1921,7 @@ object Restore : KoinComponent {
             val afterItems = afterFingerprints[categoryId]
             val unchanged = (beforeItems != null || afterItems != null) && beforeItems == afterItems
             val status = resolveRestoreCategoryStatus(
-                isSelected = categoryId in selectedCategories || selectedCategories.isEmpty(),
+                isSelected = categoryId in selectedCategories,
                 isIgnored = isRestoreCategoryIgnored(categoryId),
                 hasFailure = categoryId in categoryFailures,
                 manifestStatus = category.status,

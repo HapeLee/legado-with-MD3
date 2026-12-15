@@ -29,6 +29,7 @@ import io.legado.app.domain.model.RestoreOperationResult
 import io.legado.app.domain.model.RestoreCategoryStatus
 import io.legado.app.help.messageRes
 import io.legado.app.help.storage.BackupRestoreCategoryCatalog
+import io.legado.app.help.storage.messageRes
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.alert.AppAlertDialog
 import io.legado.app.ui.widget.components.card.GlassCard
@@ -164,27 +165,8 @@ internal fun stableRestoreErrorColor(): Color =
     if (LegadoTheme.isDark) Color(0xFFFFB4AB) else Color(0xFFBA1A1A)
 
 @Composable
-internal fun restoreFailureReasonTitle(reason: RestoreFailureReason?): String = stringResource(
-    when (reason) {
-        RestoreFailureReason.INVALID_BACKUP -> R.string.restore_failure_invalid_backup
-        RestoreFailureReason.INVALID_CATEGORY_DATA -> R.string.restore_failure_invalid_category_data
-        RestoreFailureReason.DECRYPTION -> R.string.restore_failure_decryption
-        RestoreFailureReason.MISSING_PAYLOAD -> R.string.restore_failure_missing_payload
-        RestoreFailureReason.FILE_ACCESS -> R.string.restore_failure_file_access
-        RestoreFailureReason.STORAGE -> R.string.restore_failure_storage
-        RestoreFailureReason.DATABASE -> R.string.restore_failure_database
-        RestoreFailureReason.CONFIG -> R.string.restore_failure_config
-        RestoreFailureReason.RESOURCE -> R.string.restore_failure_resource
-        RestoreFailureReason.WEBDAV_NOT_CONFIGURED -> R.string.webdav_restore_reason_not_configured
-        RestoreFailureReason.WEBDAV_INVALID_ADDRESS -> R.string.webdav_restore_reason_invalid_url
-        RestoreFailureReason.WEBDAV_AUTHENTICATION -> R.string.webdav_restore_reason_auth_failed
-        RestoreFailureReason.NETWORK -> R.string.webdav_restore_reason_network
-        RestoreFailureReason.REMOTE_SERVICE -> R.string.webdav_restore_reason_server
-        RestoreFailureReason.WEBDAV_UNKNOWN -> R.string.webdav_restore_reason_unknown
-        RestoreFailureReason.UNKNOWN,
-        null -> R.string.restore_failure_unknown
-    },
-)
+internal fun restoreFailureReasonTitle(reason: RestoreFailureReason?): String =
+    stringResource(reason.messageRes())
 
 @Composable
 internal fun restoreWarningTitle(reason: RestoreWarningReason): String = stringResource(
