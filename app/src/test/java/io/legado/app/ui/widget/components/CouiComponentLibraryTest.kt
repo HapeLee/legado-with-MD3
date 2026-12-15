@@ -28,7 +28,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
-import com.itos.coui.textfield.CouiTextFieldDefaults
 import com.itos.coui.textfield.TextField as CouiTextField
 import io.legado.app.R
 import io.legado.app.domain.model.settings.AppShellSettings
@@ -87,15 +86,14 @@ class CouiComponentLibraryTest {
     }
 
     @Test
-    fun denseCouiFieldMatchesNativeCardAndHonorsAnExplicitShape() {
+    fun denseCouiFieldKeepsTheCardSurfaceAndHonorsAnExplicitShape() {
         val container = Color.Magenta
         setCouiContent {
             Column(Modifier.width(200.dp).background(Color.Black)) {
+                // COUI 新版的输入行不再自己画卡片，这里只对比行高与宿主补的底色/轮廓。
                 CouiTextField(
                     state = TextFieldState(),
                     modifier = Modifier.fillMaxWidth().testTag("native"),
-                    singleLine = true,
-                    colors = CouiTextFieldDefaults.colors().copy(container = container),
                 )
                 AppDenseTextField(
                     state = TextFieldState(),
@@ -116,11 +114,13 @@ class CouiComponentLibraryTest {
         val native = compose.onNodeWithTag("native").captureToImage().toPixelMap()
         val dense = compose.onNodeWithTag("dense").captureToImage().toPixelMap()
         val rectangular = compose.onNodeWithTag("rectangular").captureToImage().toPixelMap()
+        // 行高与原生输入行一致（同为 COUI 的 52dp 最小高度）
         assertEquals(native.height, dense.height)
-        for (x in 0 until native.width / 2) {
-            assertEquals("Top edge at x=$x", native[x, 0], dense[x, 0])
-        }
+        // 圆角外沿漏出容器底色，说明轮廓与原生分组卡片同形
         assertEquals(Color.Black, dense[0, 0])
+        // 卡片中部是调用方给的底色
+        assertEquals(container, dense[dense.width / 2, dense.height / 2])
+        // 显式矩形轮廓连角也铺满
         assertEquals(container, rectangular[0, 0])
     }
 

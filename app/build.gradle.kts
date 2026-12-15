@@ -218,6 +218,7 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.androidx.runner)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     androidTestImplementation(libs.bundles.androidTest)
     implementation(libs.kotlin.stdlib)
@@ -376,7 +377,19 @@ dependencies {
 // shadow looper 判定长按阈值与预测式返回的时序：前一个类留下的调度队列会让后一个类推不到阈值；
 // 多个 fork 并发抢 CPU 时，动画协程赶不上断言（`progress` 停在起始值、`running=false`），
 // 同一套代码会在不同批次的类上随机报错。隔离与串行是这类用例成立的前提。
+//
+// Robolectric 不用 Gradle 的仓库配置：它自己的 MavenArtifactFetcher 直接去 repo1.maven.org 取
+// `android-all-instrumented`（每个 SDK 一份，几十 MB），也没有重试。GitHub runner 的出口 IP 被
+// Central 限流（HTTP 429）时，整套 Robolectric 用例会以 `Failed to fetch maven artifact` 失败，
+// 与编译无关（2026-12-08 的 Verify 就是这样红的）。默认改走 Google 的 Maven Central 镜像，
+// 产物坐标一致、本地 ~/.m2 已缓存时不触网；需要换源时用 -ProbolectricRepoUrl / -ProbolectricRepoId 覆盖。
+val robolectricRepoUrl = providers.gradleProperty("probolectricRepoUrl").orNull
+    ?: "https://maven-central.storage-download.googleapis.com/maven2"
+val robolectricRepoId = providers.gradleProperty("probolectricRepoId").orNull ?: "central"
+
 tasks.withType<Test>().configureEach {
     forkEvery = 1
     maxParallelForks = 1
+    systemProperty("robolectric.dependency.repo.url", robolectricRepoUrl)
+    systemProperty("robolectric.dependency.repo.id", robolectricRepoId)
 }

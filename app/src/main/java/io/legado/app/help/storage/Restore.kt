@@ -72,6 +72,9 @@ import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.help.config.SettingsWriter
 import io.legado.app.help.config.ThemeConfigStore
+import io.legado.app.help.config.parseReadStyleConfig
+import io.legado.app.help.config.parseReadStyleConfigList
+import io.legado.app.help.config.validateReadStyleConfigListForRestore
 import io.legado.app.model.BookCover
 import io.legado.app.model.localBook.LocalBook
 import io.legado.app.ui.book.read.ConfigUpdateAction
@@ -628,13 +631,24 @@ object Restore : KoinComponent {
                 relative to "${file.length()}:${file.lastModified()}"
             }
     }
-    /** 阅读排版样式两个运行时文件一起提交；任一写入失败时回滚，避免读取到半套样式。 */
+    /** 阅读排版样式两个运行时文件一起提交；写入前校验兼容格式，任一失败时回滚，避免读取到半套样式。 */
     private suspend fun <T> restoreReaderStyleFiles(
         stylesJson: String?,
         shareStyleJson: String?,
+        allowEmptyStyles: Boolean = false,
         commit: suspend () -> T,
     ): T {
         if (stylesJson == null && shareStyleJson == null) return commit()
+        stylesJson?.let {
+            if (allowEmptyStyles) {
+                parseReadStyleConfigList(GSON, it).getOrThrow()
+            } else {
+                validateReadStyleConfigListForRestore(GSON, it).getOrThrow()
+            }
+        }
+        shareStyleJson?.let {
+            parseReadStyleConfig(GSON, it).getOrThrow()
+        }
         val stylesFile = File(ReadBookConfig.configFilePath)
         val shareFile = File(ReadBookConfig.shareConfigFilePath)
         val originalStyles = stylesFile.takeIf(File::isFile)?.readText()
@@ -855,13 +869,11 @@ object Restore : KoinComponent {
                     GSON.fromJsonObject<ReadSettings>(settingsTree.toString()).getOrThrow()
                     val stylesElement = payload.get("styles")
                     if (stylesElement != null && !stylesElement.isJsonNull) {
-                        if (!stylesElement.isJsonArray) return@runCatching false
-                        GSON.fromJsonArray<ReadBookConfig.Config>(stylesElement.toString()).getOrThrow()
+                        parseReadStyleConfigList(GSON, stylesElement.toString()).getOrThrow()
                     }
                     val shareStyleElement = payload.get("shareStyle")
                     if (shareStyleElement != null && !shareStyleElement.isJsonNull) {
-                        if (!shareStyleElement.isJsonObject) return@runCatching false
-                        GSON.fromJsonObject<ReadBookConfig.Config>(shareStyleElement.toString()).getOrThrow()
+                        parseReadStyleConfig(GSON, shareStyleElement.toString()).getOrThrow()
                     }
                     true
                 }.getOrDefault(false)
@@ -870,10 +882,10 @@ object Restore : KoinComponent {
                 val legacyShareFile = File(root, BackupRestoreCategoryCatalog.legacyShareReadConfigFileName)
                 runCatching {
                     if (legacyReadFile.isFile) {
-                        GSON.fromJsonArray<ReadBookConfig.Config>(legacyReadFile.readText()).getOrThrow()
+                        validateReadStyleConfigListForRestore(GSON, legacyReadFile.readText()).getOrThrow()
                     }
                     if (legacyShareFile.isFile) {
-                        GSON.fromJsonObject<ReadBookConfig.Config>(legacyShareFile.readText()).getOrThrow()
+                        parseReadStyleConfig(GSON, legacyShareFile.readText()).getOrThrow()
                     }
                     true
                 }.getOrDefault(false)
@@ -1540,6 +1552,7 @@ object Restore : KoinComponent {
         val readerSettingsFile = File(rootPath, BackupRestoreCategoryCatalog.readSettingsFileName)
         val legacyReadConfigFile = File(rootPath, BackupRestoreCategoryCatalog.legacyReadConfigFileName)
         val legacyShareReadConfigFile = File(rootPath, BackupRestoreCategoryCatalog.legacyShareReadConfigFileName)
+        var shouldRefreshReadStyle = false
         if (!categoryBlocked("readSettings") &&
             !BackupConfig.ignoreReadConfig &&
             shouldRestoreConfig("readSettings") &&
@@ -1604,6 +1617,7 @@ object Restore : KoinComponent {
                             ?: if (clearThenRestore) "[]" else null,
                         shareStyleJson = payload.get("shareStyle")?.toString()
                             ?: if (clearThenRestore) "{}" else null,
+                        allowEmptyStyles = clearThenRestore,
                     ) {
                         gateway.update { restoredSettings }
                         SettingsWriter.awaitPendingWrites()
@@ -1615,18 +1629,7 @@ object Restore : KoinComponent {
                         shareStyleJson = legacyShareReadConfigFile.takeIf(File::isFile)?.readText(),
                     ) { }
                 }
-                get<ReadStyleGateway>().refresh()
-                // refresh 只重建 Compose 侧 state；阅读器开着时渲染层的两份快照与已排版内容
-                // 不会跟着刷新，得走配置总线让 controller 重建并重排。
-                ReadConfigUpdateBus.post(
-                    setOf(
-                        ConfigUpdateAction.UpdateBackground,
-                        ConfigUpdateAction.UpdateStyle,
-                        ConfigUpdateAction.ReloadContent,
-                        ConfigUpdateAction.RebuildWholeBookPageIndex,
-                    )
-                )
-                postEvent(EventBus.UPDATE_READ_ACTION_BAR, true)
+                shouldRefreshReadStyle = true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1785,6 +1788,9 @@ object Restore : KoinComponent {
                     BookCover.saveCoverRule(pendingCoverJson)
                 }
                 allWrittenConfigKeys += (supportedConfigKeys - ignoredConfigKeys)
+                if (category == "readSettings") {
+                    shouldRefreshReadStyle = true
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1820,6 +1826,23 @@ object Restore : KoinComponent {
                 allFailedConfigKeys += (supportedConfigKeys - ignoredConfigKeys)
                 recordCategoryFailure(category, e)
             }
+        }
+        if (shouldRefreshReadStyle && !BackupConfig.ignoreReadConfig) {
+            // 两个阅读配置文件与 config.xml（含 readStyleSelect / shareLayout）都落地后再整体重读，
+            // 既避免 shareConfig 兜底取到旧列表，也保证发布的样式状态与恢复后的选中样式、共享开关一致。
+            get<ReadStyleGateway>().refresh()
+            // refresh 只重建 Compose 侧 state；阅读器开着时渲染层的两份快照（RenderStyle/
+            // TipStyle）与已排版内容不会跟着刷新，得走配置总线让 controller 重建并重排。
+            // 阅读器没开时无人消费，重开后由 Compose 阅读路由的分页重建入口兜底。
+            ReadConfigUpdateBus.post(
+                setOf(
+                    ConfigUpdateAction.UpdateBackground,
+                    ConfigUpdateAction.UpdateStyle,
+                    ConfigUpdateAction.ReloadContent,
+                    ConfigUpdateAction.RebuildWholeBookPageIndex,
+                )
+            )
+            postEvent(EventBus.UPDATE_READ_ACTION_BAR, true)
         }
         val restoreConfigKeyReport = if (allSnapshotKeys.isNotEmpty()) {
             BackupConfigIntegrityChecker.check(
