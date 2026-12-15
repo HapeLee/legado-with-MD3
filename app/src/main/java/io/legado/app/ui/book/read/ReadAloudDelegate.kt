@@ -126,6 +126,7 @@ class ReadAloudDelegate(
                             prefs.systemMediaControlCompatibilityChange,
                         readAloudAndroidMediaControl = prefs.androidMediaControlEnabled,
                         readAloudStreamAudio = prefs.streamReadAloudAudio,
+                        readAloudLoudnessBalance = prefs.readAloudLoudnessBalance,
                         readAloudTtsFollowSys = prefs.ttsFollowSys,
                         readAloudTtsSpeechRate = prefs.ttsSpeechRate,
                         readAloudMaxPlaybackSpeed = ReadAloud.maxPlaybackSpeed,
@@ -456,6 +457,10 @@ class ReadAloudDelegate(
                 readAloudContentSplitSymbols = symbols.map(Char::toString).toImmutableSet(),
             )
         }
+    }
+
+    fun setLoudnessBalance(value: Boolean) {
+        updateSettings { it.copy(readAloudLoudnessBalance = value) }
     }
 
     fun setStreamAudio(value: Boolean) {
