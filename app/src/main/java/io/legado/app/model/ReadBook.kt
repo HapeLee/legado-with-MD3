@@ -931,10 +931,13 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
 
     /** 上传期间可能重入阅读器并替换 Book 实例，完成时只能保存上传实际修改的同步时间。 */
     internal fun onProgressUploaded(uploadedBook: Book) {
-        val syncTime = uploadedBook.syncTime
-        appDb.bookDao.upSyncTime(uploadedBook.bookUrl, syncTime)
+        onProgressUploaded(uploadedBook.bookUrl, uploadedBook.syncTime)
+    }
+
+    internal fun onProgressUploaded(bookUrl: String, syncTime: Long) {
+        appDb.bookDao.upSyncTime(bookUrl, syncTime)
         synchronized(this) {
-            book?.takeIf { it.bookUrl == uploadedBook.bookUrl }?.let { currentBook ->
+            book?.takeIf { it.bookUrl == bookUrl }?.let { currentBook ->
                 currentBook.syncTime = maxOf(currentBook.syncTime, syncTime)
             }
         }
