@@ -19,9 +19,8 @@ public class SpeechLevelerTest {
             input.putShort((short) amplitude).putShort((short) -amplitude);
         }
         input.flip();
-        ByteBuffer output = pcm(48000);
-        leveler.process(input, output);
-        return Math.abs((int) output.getShort(output.position() - 2));
+        leveler.process(input);
+        return Math.abs((int) input.getShort(input.limit() - 2));
     }
 
     @Test
@@ -46,10 +45,9 @@ public class SpeechLevelerTest {
         endLevel(leveler, 1200);
         ByteBuffer input = pcm(2);
         input.putShort(Short.MIN_VALUE).putShort((short) 16384).flip();
-        ByteBuffer output = pcm(2);
-        leveler.process(input, output);
-        assertEquals(-31000, output.getShort(0));
-        assertEquals(15500, output.getShort(2));
+        leveler.process(input);
+        assertEquals(-31000, input.getShort(0));
+        assertEquals(15500, input.getShort(2));
     }
 
     @Test
@@ -60,15 +58,15 @@ public class SpeechLevelerTest {
         }
         input.flip();
         ByteBuffer whole = pcm(44100);
-        ByteBuffer split = pcm(44100);
-        new SpeechLeveler(44100, 1).process(input, whole);
+        whole.put(input).flip();
+        new SpeechLeveler(44100, 1).process(whole);
         input.rewind();
         SpeechLeveler leveler = new SpeechLeveler(44100, 1);
         while (input.position() < input.capacity()) {
             input.limit(Math.min(input.capacity(), input.position() + 514));
-            leveler.process(input, split);
+            leveler.process(input);
+            input.position(input.limit());
         }
-        assertEquals(input.capacity(), split.position());
-        assertArrayEquals(whole.array(), split.array());
+        assertArrayEquals(whole.array(), input.array());
     }
 }

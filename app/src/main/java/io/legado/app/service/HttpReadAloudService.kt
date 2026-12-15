@@ -167,6 +167,7 @@ class HttpReadAloudService : BaseReadAloudService(),
 
     private val exoPlayer: ExoPlayer by lazy {
         val renderers = object : DefaultRenderersFactory(this) {
+            // Keep in sync with DefaultRenderersFactory.buildAudioSink when updating Media3.
             override fun buildAudioSink(
                 context: android.content.Context,
                 enableFloatOutput: Boolean,
