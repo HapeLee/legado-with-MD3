@@ -19,6 +19,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.compositionContext
 import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
@@ -40,8 +41,8 @@ import io.legado.app.domain.model.settings.diffFrom
 import io.legado.app.help.config.ThemeConfigStore
 import io.legado.app.ui.book.read.eyeProtectionColorFilter
 import io.legado.app.ui.book.read.rememberEyeProtectionActive
-import io.legado.app.ui.theme.ComposeEngine
 import io.legado.app.ui.theme.AppTheme
+import io.legado.app.ui.theme.ComposeEngine
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.rememberOpaqueColorScheme
 import io.legado.app.utils.LogUtils
@@ -184,18 +185,24 @@ abstract class BaseComposeActivity(
             LogUtils.e("UiConfiguration", "加载窗口背景图失败：${e.message}")
             null
         }
-        if (image === windowBgImage) return
+        // 从未设置背景图时保留原窗口背景；移除旧图或加载失败时仍需清除旧图。
+        if (image == null && windowBgImage == null) return
         windowBgImage = image
         applyWindowBackground()
     }
 
     private fun applyWindowBackground() {
         val image = windowBgImage
-        val color = windowBgColor ?: themeColor(com.google.android.material.R.attr.colorSurface)
-        val background = when {
-            image == null -> color.toDrawable()
-            transparent || !image.hasAlpha() -> image.toDrawable(resources)
-            else -> LayerDrawable(arrayOf(color.toDrawable(), image.toDrawable(resources)))
+        fun colorDrawable() =
+            (windowBgColor ?: themeColor(com.google.android.material.R.attr.colorSurface)).toDrawable()
+
+        val background = when (resolveWindowBackgroundMode(transparent, image?.hasAlpha())) {
+            WindowBackgroundMode.Transparent -> Color.Transparent.toArgb().toDrawable()
+            WindowBackgroundMode.Color -> colorDrawable()
+            WindowBackgroundMode.Image -> checkNotNull(image).toDrawable(resources)
+            WindowBackgroundMode.ImageOnColor -> LayerDrawable(
+                arrayOf(colorDrawable(), checkNotNull(image).toDrawable(resources))
+            )
         }
         window.setBackgroundDrawable(background)
     }
@@ -208,20 +215,7 @@ abstract class BaseComposeActivity(
     @Composable
     private fun SyncWindowBackground() {
         if (transparent) return
-        val backgroundColor = when (LegadoTheme.composeEngine) {
-            ComposeEngine.Miuix -> {
-                MiuixTheme.colorScheme.surface
-            }
-            ComposeEngine.Oxygen, ComposeEngine.Material, ComposeEngine.Mochi, ComposeEngine.Coui -> {
-                LegadoTheme.colorScheme.background
-            }
-        }
-        // 透明主题只让内容透出背景图。普通窗口必须有不透明底色，避免滚动时残留上一帧。
-        val color = if (backgroundColor.alpha < 1f) {
-            rememberOpaqueColorScheme().background.copy(alpha = 1f)
-        } else {
-            backgroundColor
-        }.toArgb()
+        val color = windowBackgroundColor().toArgb()
         SideEffect {
             if (windowBgColor != color) {
                 windowBgColor = color
@@ -317,4 +311,31 @@ abstract class BaseComposeActivity(
             }
     }
 
+}
+
+internal enum class WindowBackgroundMode { Transparent, Color, Image, ImageOnColor }
+
+/** [imageHasAlpha] 为 null 表示没有可用的背景图。 */
+internal fun resolveWindowBackgroundMode(
+    transparent: Boolean,
+    imageHasAlpha: Boolean?,
+): WindowBackgroundMode = when {
+    imageHasAlpha == null -> if (transparent) WindowBackgroundMode.Transparent else WindowBackgroundMode.Color
+    transparent || !imageHasAlpha -> WindowBackgroundMode.Image
+    else -> WindowBackgroundMode.ImageOnColor
+}
+
+@Composable
+internal fun windowBackgroundColor(): Color {
+    val background = when (LegadoTheme.composeEngine) {
+        ComposeEngine.Miuix -> MiuixTheme.colorScheme.surface
+        ComposeEngine.Oxygen, ComposeEngine.Material, ComposeEngine.Mochi, ComposeEngine.Coui ->
+            LegadoTheme.colorScheme.background
+    }
+    // 透明主题只让内容透出背景图，普通窗口需有不透明底色，避免滚动时残留上一帧。
+    return if (background.alpha < 1f) {
+        rememberOpaqueColorScheme().background.copy(alpha = 1f)
+    } else {
+        background
+    }
 }
