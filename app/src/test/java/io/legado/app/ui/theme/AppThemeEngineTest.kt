@@ -59,6 +59,7 @@ import com.itos.coui.theme.CouiPresets
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.ProvideCouiTopAppBarBlur
 import io.legado.app.R
+import io.legado.app.base.windowBackgroundColor
 import io.legado.app.domain.model.settings.AppShellSettings
 import io.legado.app.domain.model.settings.AppUiConfiguration
 import io.legado.app.domain.model.settings.ThemeSettings
@@ -679,6 +680,78 @@ class AppThemeEngineTest {
             off.assertIsNotSelected()
         }
         compose.runOnIdle { assertEquals(2, clicks) }
+    }
+
+    @Test
+    fun transparentMaterialContentKeepsAnOpaqueWindow() {
+        RuntimeEnvironment.getApplication().injectAsAppCtx()
+        val dark = mutableStateOf(false)
+        var windowColor = Color.Unspecified
+        var contentColor = Color.Unspecified
+        compose.setContent {
+            AppTheme(
+                configuration = AppUiConfiguration(
+                    theme = ThemeSettings(appTheme = "13", isPureBlack = true),
+                    isSystemDarkTheme = dark.value,
+                ),
+                applyBackground = false,
+            ) {
+                val color = windowBackgroundColor()
+                val background = LegadoTheme.colorScheme.background
+                SideEffect {
+                    windowColor = color
+                    contentColor = background
+                }
+            }
+        }
+        compose.runOnIdle {
+            assertEquals(Color.Transparent, contentColor)
+            assertEquals(1f, windowColor.alpha, 0f)
+            assertTrue(windowColor != Color.Black)
+            dark.value = true
+        }
+        compose.runOnIdle {
+            assertEquals(Color.Transparent, contentColor)
+            assertEquals(Color.Black, windowColor)
+        }
+    }
+
+    @Test
+    fun transparentThemeUsesMiuixSurfaceForTheWindow() {
+        RuntimeEnvironment.getApplication().injectAsAppCtx()
+        val configuration = mutableStateOf(
+            AppUiConfiguration(
+                appShell = AppShellSettings(composeEngine = "miuix"),
+                theme = ThemeSettings(appTheme = "13"),
+            )
+        )
+        var windowColor = Color.Unspecified
+        var surface = Color.Unspecified
+        compose.setContent {
+            AppTheme(configuration.value, applyBackground = false) {
+                val color = windowBackgroundColor()
+                val miuixSurface = MiuixTheme.colorScheme.surface
+                SideEffect {
+                    windowColor = color
+                    surface = miuixSurface
+                }
+            }
+        }
+
+        for (monet in listOf(false, true)) {
+            for (dark in listOf(false, true)) {
+                compose.runOnIdle {
+                    configuration.value = configuration.value.copy(
+                        isSystemDarkTheme = dark,
+                        theme = ThemeSettings(appTheme = "13", useMiuixMonet = monet),
+                    )
+                }
+                compose.runOnIdle {
+                    assertEquals(1f, surface.alpha, 0f)
+                    assertEquals("monet=$monet dark=$dark", surface, windowColor)
+                }
+            }
+        }
     }
 
     @Test
