@@ -1,8 +1,12 @@
 package io.legado.app.ui.widget.components
 
 import android.app.Application
+import android.graphics.Shader
+import android.os.Build
 import androidx.compose.ui.graphics.RenderEffect
+import androidx.test.filters.SdkSuppress
 import com.kyant.backdrop.BackdropEffectScope
+import io.legado.app.ui.widget.components.mochi.MochiBackdropCompat
 import java.lang.reflect.Proxy
 import org.junit.Assert.assertNotNull
 import org.junit.Test
@@ -10,20 +14,25 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import ui.feice.mochi.theme.MochiGlass
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [31, 35])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class MochiGlassCompatibilityTest {
     /**
-     * 发布出来的 mochi AAR 里，玻璃仍然能把面色矩阵作为 RenderEffect 交给 Backdrop：
-     * 0.3.x 把这段搬进了 engine/GlassBodyKt 的 legacyGlass（Android 12 的模糊 + 面色矩阵），
-     * 这条调用同时也是 app/mochi-compat.gradle 重定向到 [io.legado.app.ui.widget.components.mochi.MochiBackdropCompat]
-     * 的那一处，所以这里能过就说明补丁在运行时也接上了。
+     * mochi 0.4.0 起玻璃引擎改用 Compose 的 `asComposeRenderEffect` + `BackdropEffectScope.setRenderEffect`，
+     * 不再调用 backdrop 1.x 的 `effects.RenderEffectKt.effect`（`mochi-compat.gradle` 的 Backdrop 重定向
+     * 因此是 0 命中），「发布出来的 AAR 内部走某条 legacyGlass」不再是一条可以断言的路径。
+     *
+     * 仍然跨版本的是垫片 [MochiBackdropCompat] 本身：mochi 按 backdrop 1.x 编译、宿主跑 2.x，
+     * 一旦未来的 pin 又把 `android.graphics.RenderEffect` 交给 1.x 的重载，就只剩它能把参数换回
+     * Compose 的 `RenderEffect`。所以这里验证垫片对当前解析到的 backdrop 版本可用：
+     * 把系统 `RenderEffect` 写回 scope，而不依赖 mochi 的内部类名与方法名。
      */
+    // Robolectric runs the SDKs in @Config. @SdkSuppress documents the API floor for lint.
     @Test
-    fun publishedGlassCanApplyItsColorFilterToBackdrop() {
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.S)
+    fun backdropShimAppliesAndroidRenderEffectToTheBackdropScope() {
         var result: RenderEffect? = null
         val scope = Proxy.newProxyInstance(
             BackdropEffectScope::class.java.classLoader,
@@ -39,14 +48,10 @@ class MochiGlassCompatibilityTest {
                 else -> error("Unexpected effect-scope access: ${method.name}")
             }
         } as BackdropEffectScope
-        val glassBody = Class.forName("ui.feice.mochi.effect.glass.engine.GlassBodyKt")
-        val legacyGlass = glassBody.getDeclaredMethod(
-            "legacyGlass",
-            BackdropEffectScope::class.java,
-            MochiGlass::class.java,
-            Boolean::class.javaPrimitiveType,
+        MochiBackdropCompat.effect(
+            scope,
+            android.graphics.RenderEffect.createBlurEffect(1f, 1f, Shader.TileMode.CLAMP),
         )
-        legacyGlass.invoke(null, scope, MochiGlass(), false)
         assertNotNull(result)
     }
 }

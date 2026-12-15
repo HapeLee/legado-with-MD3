@@ -72,7 +72,7 @@ class CloudTtsAudioSynthesizerTest {
         val first = ByteArray(44) { it.toByte() }
         val second = ByteArray(128) { (it + 1).toByte() }
         val provider = StubProvider(
-            type = CloudTtsProviderType.Mimo,
+            type = CloudTtsProviderType.AlibabaCloud,
             streamBehavior = { file ->
                 FileOutputStream(file).use { it.write(first) }
                 FileOutputStream(file, true).use { it.write(second) }
@@ -80,11 +80,11 @@ class CloudTtsAudioSynthesizerTest {
             },
         )
         val synthesizer = CloudTtsAudioSynthesizer(
-            FakeGateway(engine(CloudTtsProviderType.Mimo)),
+            FakeGateway(engine(CloudTtsProviderType.AlibabaCloud)),
             CloudTtsProviderRegistry(listOf(provider)),
         )
         withOutput { output ->
-            val ok = synthesizer.synthesize(engine(CloudTtsProviderType.Mimo), request("wav"), output)
+            val ok = synthesizer.synthesize(engine(CloudTtsProviderType.AlibabaCloud), request("wav"), output)
             assertTrue(ok)
             assertArrayEquals(first + second, output.readBytes())
             assertEquals(1, provider.streamCalls)
@@ -95,7 +95,7 @@ class CloudTtsAudioSynthesizerTest {
     @Test fun `provider不支持流式时回落整段合成并覆盖半截文件`() = runTest {
         val full = ByteArray(256) { it.toByte() }
         val provider = StubProvider(
-            type = CloudTtsProviderType.Mimo,
+            type = CloudTtsProviderType.AlibabaCloud,
             fullBytes = full,
             streamBehavior = { file ->
                 file.writeBytes(ByteArray(10))
@@ -103,11 +103,11 @@ class CloudTtsAudioSynthesizerTest {
             },
         )
         val synthesizer = CloudTtsAudioSynthesizer(
-            FakeGateway(engine(CloudTtsProviderType.Mimo)),
+            FakeGateway(engine(CloudTtsProviderType.AlibabaCloud)),
             CloudTtsProviderRegistry(listOf(provider)),
         )
         withOutput { output ->
-            val ok = synthesizer.synthesize(engine(CloudTtsProviderType.Mimo), request("wav"), output)
+            val ok = synthesizer.synthesize(engine(CloudTtsProviderType.AlibabaCloud), request("wav"), output)
             assertTrue(ok)
             assertArrayEquals("回落必须整段覆盖，不能留着流式的半截头", full, output.readBytes())
             assertEquals(1, provider.streamCalls)
@@ -117,19 +117,19 @@ class CloudTtsAudioSynthesizerTest {
 
     @Test fun `流式写入中途失败时清掉半截文件并抛出`() = runTest {
         val provider = StubProvider(
-            type = CloudTtsProviderType.Mimo,
+            type = CloudTtsProviderType.AlibabaCloud,
             streamBehavior = { file ->
                 file.writeBytes(ByteArray(10))
                 error("连接中断")
             },
         )
         val synthesizer = CloudTtsAudioSynthesizer(
-            FakeGateway(engine(CloudTtsProviderType.Mimo)),
+            FakeGateway(engine(CloudTtsProviderType.AlibabaCloud)),
             CloudTtsProviderRegistry(listOf(provider)),
         )
         withOutput { output ->
             val thrown = runCatching {
-                synthesizer.synthesize(engine(CloudTtsProviderType.Mimo), request("wav"), output)
+                synthesizer.synthesize(engine(CloudTtsProviderType.AlibabaCloud), request("wav"), output)
             }.exceptionOrNull()
             assertEquals("连接中断", thrown?.message)
             assertFalse("半截文件必须被清掉，不能留下长度为 0 头的残留", output.exists())
@@ -157,13 +157,13 @@ class CloudTtsAudioSynthesizerTest {
     }
 
     @Test fun `整段合成返回空音频时判失败`() = runTest {
-        val provider = StubProvider(type = CloudTtsProviderType.Mimo, fullBytes = ByteArray(0))
+        val provider = StubProvider(type = CloudTtsProviderType.AlibabaCloud, fullBytes = ByteArray(0))
         val synthesizer = CloudTtsAudioSynthesizer(
-            FakeGateway(engine(CloudTtsProviderType.Mimo)),
+            FakeGateway(engine(CloudTtsProviderType.AlibabaCloud)),
             CloudTtsProviderRegistry(listOf(provider)),
         )
         withOutput { output ->
-            val ok = synthesizer.synthesize(engine(CloudTtsProviderType.Mimo), request("wav"), output)
+            val ok = synthesizer.synthesize(engine(CloudTtsProviderType.AlibabaCloud), request("wav"), output)
             assertFalse("0 字节不是可播音频", ok)
         }
     }

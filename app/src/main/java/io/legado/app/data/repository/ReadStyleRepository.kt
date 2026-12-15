@@ -8,14 +8,14 @@ import io.legado.app.constant.AppLog
 import io.legado.app.help.DefaultData
 import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.help.config.ReadStyleResolver
+import io.legado.app.help.config.parseReadStyleConfig
+import io.legado.app.help.config.parseReadStyleConfigList
 import io.legado.app.utils.FileUtils
 import io.legado.app.utils.GSON
 import io.legado.app.utils.compress.ZipUtils
 import io.legado.app.utils.createFolderReplace
 import io.legado.app.utils.externalCache
 import io.legado.app.utils.externalFiles
-import io.legado.app.utils.fromJsonArray
-import io.legado.app.utils.fromJsonObject
 import io.legado.app.utils.getFile
 import io.legado.app.utils.isContentScheme
 import io.legado.app.utils.printOnDebug
@@ -39,7 +39,11 @@ class ReadStyleRepository(
         val configFile = File(configFilePath)
         if (configFile.exists()) {
             try {
-                return GSON.fromJsonArray<ReadBookConfig.Config>(configFile.readText()).getOrThrow()
+                val parsed = parseReadStyleConfigList(GSON, configFile.readText()).getOrThrow()
+                if (parsed.isNotEmpty()) {
+                    return parsed
+                }
+                AppLog.put("读取排版配置文件为空列表，回退默认配置")
             } catch (e: Exception) {
                 AppLog.put("读取排版配置文件出错", e)
             }
@@ -51,7 +55,7 @@ class ReadStyleRepository(
         val configFile = File(shareConfigFilePath)
         if (configFile.exists()) {
             try {
-                return GSON.fromJsonObject<ReadBookConfig.Config>(configFile.readText()).getOrThrow()
+                return parseReadStyleConfig(GSON, configFile.readText()).getOrThrow()
             } catch (e: Exception) {
                 e.printOnDebug()
             }
@@ -226,7 +230,7 @@ class ReadStyleRepository(
         ZipUtils.unZipToPath(zipFile, configDir)
         val configFile = configDir.getFile(ReadBookConfig.configFileName)
         var config: ReadBookConfig.Config =
-            prepareConfig(GSON.fromJsonObject<ReadBookConfig.Config>(configFile.readText()).getOrThrow())
+            prepareConfig(parseReadStyleConfig(GSON, configFile.readText()).getOrThrow())
 
         config = config.copy(
             textFont = importFont(configDir, config.textFont),

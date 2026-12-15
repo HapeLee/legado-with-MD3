@@ -141,8 +141,8 @@ object AiProviderPresets {
             protocol = AiProtocol.OPENAI_CHAT_COMPLETIONS,
             baseUrl = "https://api.xiaomimimo.com/v1",
             modelsUrl = "https://api.xiaomimimo.com/v1/models",
-            modelName = "MiMo V2.5 Pro",
-            modelId = "mimo-v2.5-pro"
+            modelName = "MiMo V2.6 Flash",
+            modelId = "mimo-v2.6-flash"
         ),
         AiProviderPreset(
             id = "xiaomi_mimo_anthropic",
@@ -150,8 +150,8 @@ object AiProviderPresets {
             protocol = AiProtocol.ANTHROPIC_MESSAGES,
             baseUrl = "https://api.xiaomimimo.com/anthropic",
             modelsUrl = "https://api.xiaomimimo.com/v1/models",
-            modelName = "MiMo V2.5 Pro",
-            modelId = "mimo-v2.5-pro"
+            modelName = "MiMo V2.6 Pro",
+            modelId = "mimo-v2.6-pro"
         ),
         AiProviderPreset(
             id = "anthropic",

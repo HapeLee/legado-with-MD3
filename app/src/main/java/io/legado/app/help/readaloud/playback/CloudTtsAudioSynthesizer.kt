@@ -2,9 +2,10 @@ package io.legado.app.help.readaloud.playback
 
 import io.legado.app.constant.AppLog
 import io.legado.app.domain.gateway.CloudTtsEngineGateway
+import io.legado.app.domain.model.readaloud.CloudTtsAudio
 import io.legado.app.domain.model.readaloud.CloudTtsEngine
-import io.legado.app.domain.model.readaloud.CloudTtsProviderType
 import io.legado.app.domain.model.readaloud.CloudTtsSynthesisRequest
+import io.legado.app.domain.model.readaloud.CloudTtsProviderType
 import io.legado.app.domain.model.readaloud.CloudTtsVoiceConfig
 import io.legado.app.domain.model.readaloud.CloudTtsVoiceDescriptor
 import io.legado.app.domain.model.readaloud.CharacterPerformanceProfile
@@ -13,14 +14,20 @@ import io.legado.app.domain.model.readaloud.SpeechRoleType
 import io.legado.app.domain.model.readaloud.profile
 import io.legado.app.utils.GSON
 import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class CloudTtsAudioSynthesizer internal constructor(
     private val engineGateway: CloudTtsEngineGateway,
     // 注入点只给测试用：流式/回落两条落盘分支要能用桩 provider 断言，生产走默认注册表
-    private val registry: CloudTtsProviderRegistry = CloudTtsProviderRegistry(),
+    private val registry: CloudTtsProviderRegistry,
 ) {
+    constructor(engineGateway: CloudTtsEngineGateway) : this(
+        engineGateway = engineGateway,
+        registry = CloudTtsProviderRegistry(),
+    )
 
     suspend fun fetchVoices(engineId: String): List<CloudTtsVoiceDescriptor> =
         withContext(Dispatchers.IO) {
@@ -156,7 +163,7 @@ class CloudTtsAudioSynthesizer internal constructor(
      * 落盘统一入口：目标格式为 wav 时先试 provider 的流式写入，不支持再回落整段合成。
      * 失败时删掉半截文件，避免留下「头里长度为 0」的残留。
      */
-    private fun writeAudio(
+    private suspend fun writeAudio(
         engine: CloudTtsEngine,
         request: CloudTtsSynthesisRequest,
         output: File,
@@ -165,7 +172,7 @@ class CloudTtsAudioSynthesizer internal constructor(
         output.parentFile?.mkdirs()
         return try {
             val streamed = request.format == WAV_FORMAT && provider.streamTo(engine, request, output)
-            if (!streamed) output.writeBytes(provider.synthesize(engine, request).bytes)
+            if (!streamed) output.writeBytes(synthesizeWithProvider(engine, request).bytes)
             output.length() > 0
         } catch (error: Throwable) {
             output.delete()
@@ -175,5 +182,26 @@ class CloudTtsAudioSynthesizer internal constructor(
 
     private companion object {
         const val WAV_FORMAT = "wav"
+    }
+
+    private suspend fun synthesizeWithProvider(
+        engine: CloudTtsEngine,
+        request: CloudTtsSynthesisRequest,
+    ): CloudTtsAudio {
+        return try {
+            registry.get(engine.provider).synthesizeSuspend(engine, request)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalArgumentException) {
+            val raw = e.message ?: e.javaClass.simpleName
+            val sanitized = CloudTtsErrorSanitizer.sanitize(raw).ifBlank { e.javaClass.simpleName }
+            if (sanitized == e.message) throw e
+            throw IllegalArgumentException(sanitized, e)
+        } catch (t: Exception) {
+            val raw = t.message ?: t.javaClass.simpleName
+            val sanitized = CloudTtsErrorSanitizer.sanitize(raw).ifBlank { t.javaClass.simpleName }
+            if (t is IOException && sanitized == t.message) throw t
+            throw IOException(sanitized, t)
+        }
     }
 }

@@ -133,11 +133,8 @@ fun AppScaffold(
     val miuixGlassMenus = miuixEngine && themeSettings.useHyperOs4Components &&
         ThemeResolver.isBlurSupported()
     val miuixBackdrop = if (nativeSamplingSupported && (miuixBarBlur || miuixGlassMenus)) {
-        rememberMiuixLayerBackdrop {
-            // The scaffold surface sits outside this recording. Match its visible base color.
-            drawRect(miuixSurfaceColor)
-            drawContent()
-        }
+        // The scaffold surface sits outside this recording. Match its visible base color.
+        rememberMiuixLayerBackdrop(backgroundColor = miuixSurfaceColor)
     } else null
     val mochiTopBarGlassEnabled = composeEngine == ComposeEngine.Mochi &&
         nativeSamplingSupported && topBar != null && themeSettings.mochiTopBarLiquidGlass

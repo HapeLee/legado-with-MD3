@@ -111,8 +111,8 @@ class CloudTtsProviderCapabilityTest {
     @Test
     fun `越界的音频格式夹断到声明集合内`() {
         assertEquals(
-            "wav",
-            request(format = "mp3").normalizedFor(CloudTtsProviderType.Mimo).format,
+            "mp3",
+            request(format = "wav").normalizedFor(CloudTtsProviderType.Mimo).format,
         )
         assertEquals(
             "mp3",
