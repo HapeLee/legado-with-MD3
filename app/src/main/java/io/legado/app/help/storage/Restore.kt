@@ -43,6 +43,8 @@ import io.legado.app.domain.gateway.ReadStyleGateway
 import io.legado.app.data.repository.HttpTtsRepository
 import io.legado.app.data.repository.ReadAloudBackup
 import io.legado.app.data.repository.ReadAloudBackupRepository
+import io.legado.app.data.repository.BookAssetsCleaner
+import io.legado.app.help.readaloud.playback.ReadAloudAudioStore
 import io.legado.app.data.entities.ReadAloudVoiceEntity
 import io.legado.app.data.entities.CloudTtsEngineEntity
 import io.legado.app.data.entities.BookVoiceBindingEntity
@@ -163,9 +165,10 @@ object Restore : KoinComponent {
             restorePlan.booksToUpsert
                 .filter { book -> book.isLocal }
                 .forEach { book -> book.coverUrl = LocalBook.getCoverPath(book) }
+            val booksToDelete = restorePlan.booksToDelete
             appDb.runInTransaction {
-                if (restorePlan.booksToDelete.isNotEmpty()) {
-                    appDb.bookDao.delete(*restorePlan.booksToDelete.toTypedArray())
+                if (booksToDelete.isNotEmpty()) {
+                    appDb.bookDao.delete(*booksToDelete.toTypedArray())
                 }
                 if (restorePlan.booksToUpdate.isNotEmpty()) {
                     appDb.bookDao.update(*restorePlan.booksToUpdate.toTypedArray())
@@ -173,6 +176,12 @@ object Restore : KoinComponent {
                 if (restorePlan.booksToInsert.isNotEmpty()) {
                     appDb.bookDao.insert(*restorePlan.booksToInsert.toTypedArray())
                 }
+            }
+            if (booksToDelete.isNotEmpty()) {
+                val urls = booksToDelete.map { it.bookUrl }
+                // 恢复时被删掉的书同样要清派生表、章节与下载音频，否则同 URL 重新导入会命中旧数据
+                BookAssetsCleaner(appDb).deleteWithTransaction(urls)
+                urls.forEach { ReadAloudAudioStore.deleteAudioDir(it) }
             }
         }
         // 书签与划线/想法笔记（book_marks）视为一体，统一受既有 bookmark 忽略项控制

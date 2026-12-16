@@ -80,8 +80,18 @@ class ReadAloudBackupRepository(
     private val database: AppDatabase,
 ) {
 
+    /**
+     * 快照不携带云 TTS 凭据。
+     *
+     * `apiKey/secretKey` 在库里是 Android Keystore 加密的 `enc:v1:` 密文，密钥不可导出，
+     * 换机后按密文写入只会得到一列无法解密的数据（读出来是空串）。明文写进备份 zip
+     * 又会把密钥暴露给云端存储。所以导出时统一清空，恢复时保留本机已有凭据（同设备恢复
+     * 密钥不受影响），新设备导入后引擎条目在、密钥需要用户重新填写。
+     */
     suspend fun snapshot(): ReadAloudBackup = ReadAloudBackup(
-        engines = database.cloudTtsEngineDao.getAll(),
+        engines = database.cloudTtsEngineDao.getAll().map {
+            it.copy(apiKey = "", secretKey = "")
+        },
         voices = database.readAloudVoiceDao.getVoices(),
         bindings = database.readAloudVoiceDao.getAllBindings(),
         castCharacters = database.castCharacterDao.getAllGlobal(),
@@ -104,7 +114,17 @@ class ReadAloudBackupRepository(
      * 顺序有依赖：池与组先于成员，否则成员挂到不存在的池上。
      */
     suspend fun restore(bundle: ReadAloudBackup) = database.withTransaction {
-        bundle.engines.forEach { database.cloudTtsEngineDao.upsert(it) }
+        bundle.engines.forEach { engine ->
+            // 凭据永远以本机库为准：快照里不携带凭据，旧备份里的密文（换机后无法解密）
+            // 或旧版本遗留的明文都不能直接写进来。
+            val local = database.cloudTtsEngineDao.get(engine.id)
+            database.cloudTtsEngineDao.upsert(
+                engine.copy(
+                    apiKey = local?.apiKey.orEmpty(),
+                    secretKey = local?.secretKey.orEmpty(),
+                )
+            )
+        }
         if (bundle.voices.isNotEmpty()) {
             database.readAloudVoiceDao.upsertVoices(bundle.voices)
         }

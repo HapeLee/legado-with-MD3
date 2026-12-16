@@ -11,6 +11,8 @@ import java.io.File
  *
  * 现在改成**追加一行**：常态写入是 O(1)，不再随索引增长；文件超过 [COMPACT_BYTES] 时压一次，
  * 压成最新 [maxEntries] 条。旧版本的 `tts_cache_index.json` 仍然读得出来，不需要迁移。
+ *
+ * 并发：预合成会并发追加，缓存管理页也会同时 remove/clear/读，全部公开入口用同一把锁串行化。
  */
 object TtsCacheTextIndex {
 
@@ -38,7 +40,14 @@ object TtsCacheTextIndex {
 
     private const val ELLIPSIS = "…"
 
-    private val ENTRY_REGEX = Regex("\"([^\"]+)\":\"([^\"]*)\"")
+    /**
+     * JSONL 单行：`{"key":"value"}`；value 里的引号/反斜杠已转义，用 `\\.` 吃掉转义对，
+     * 不能用 `[^"]*`——那样遇到 `\"` 会在转义引号处截断。
+     */
+    private val LINE_REGEX = Regex("^\\{\"([^\"]+)\":\"((?:\\\\.|[^\"\\\\])*)\"\\}$")
+
+    /** 旧 JSON 对象里的每个 `"key":"value"` 片段，同样正确处理转义。 */
+    private val ENTRY_REGEX = Regex("\"([^\"]+)\":\"((?:\\\\.|[^\"\\\\])*)\"")
 
     /** 把设置里的条数夹进可用区间；非法值（越界、0、负数）落到默认。 */
     fun normalizeMaxEntries(value: Int): Int = when {
@@ -49,6 +58,7 @@ object TtsCacheTextIndex {
     }
 
     /** 追加一条；同一文件名重复写以最后一次为准（读取时后者覆盖前者）。 */
+    @Synchronized
     fun append(
         dir: File,
         fileName: String,
@@ -63,6 +73,7 @@ object TtsCacheTextIndex {
     }.getOrDefault(false)
 
     /** 读全部条目：先读追加文件，再叠旧 JSON，后者不覆盖前者（旧数据优先级低）。 */
+    @Synchronized
     fun read(dir: File): Map<String, String> {
         val result = LinkedHashMap<String, String>()
         val jsonl = File(dir, FILE_NAME_JSONL)
@@ -87,6 +98,7 @@ object TtsCacheTextIndex {
     }
 
     /** 删一条：追加式文件没法原地删，重写一次（低频操作）。 */
+    @Synchronized
     fun remove(
         dir: File,
         fileName: String,
@@ -98,6 +110,7 @@ object TtsCacheTextIndex {
         true
     }.getOrDefault(false)
 
+    @Synchronized
     fun clear(dir: File) {
         File(dir, FILE_NAME_JSONL).delete()
         File(dir, FILE_NAME_JSON).delete()
@@ -110,10 +123,11 @@ object TtsCacheTextIndex {
         "{\"$fileName\":\"${escape(text)}\"}\n"
 
     internal fun parseLine(line: String): Pair<String, String>? {
-        val match = ENTRY_REGEX.find(line) ?: return null
+        val match = LINE_REGEX.matchEntire(line.trimEnd('\r', '\n')) ?: return null
         return match.groupValues[1] to unescape(match.groupValues[2])
     }
 
+    @Synchronized
     internal fun compact(
         file: File,
         maxEntries: Int = DEFAULT_MAX_ENTRIES,
@@ -144,13 +158,54 @@ object TtsCacheTextIndex {
         if (dropLegacy) File(dir, FILE_NAME_JSON).delete()
     }
 
-    private fun escape(text: String): String = text
-        .replace("\\", "\\\\")
-        .replace("\"", "\\\"")
-        .replace("\n", "\\n")
+    private fun escape(text: String): String = buildString(text.length + 8) {
+        for (c in text) {
+            when (c) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> if (c < ' ') append("\\u%04x".format(c.code)) else append(c)
+            }
+        }
+    }
 
-    private fun unescape(text: String): String = text
-        .replace("\\n", "\n")
-        .replace("\\\"", "\"")
-        .replace("\\\\", "\\")
+    internal fun unescape(text: String): String {
+        if ('\\' !in text) return text
+        val out = StringBuilder(text.length)
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (c != '\\' || i == text.length - 1) {
+                out.append(c)
+                i++
+                continue
+            }
+            when (val next = text[i + 1]) {
+                'n' -> out.append('\n')
+                'r' -> out.append('\r')
+                't' -> out.append('\t')
+                'b' -> out.append('\b')
+                'f' -> out.append('\u000C')
+                '"' -> out.append('"')
+                '\\' -> out.append('\\')
+                '/' -> out.append('/')
+                'u' -> {
+                    val hex = if (i + 5 < text.length) {
+                        text.substring(i + 2, i + 6).toIntOrNull(16)
+                    } else null
+                    if (hex != null) {
+                        out.append(hex.toChar())
+                        i += 6
+                        continue
+                    }
+                    out.append(next)
+                }
+                else -> out.append(next)
+            }
+            i += 2
+        }
+        return out.toString()
+    }
 }

@@ -57,7 +57,16 @@ class SystemTtsFileSynthesizer(
         var voiceCatalog: Set<Voice>? = null
 
         val mutex = Mutex()
+
+        /** 正在使用这个槽的调用方数量；只有 0 的槽才允许被淘汰/关闭。 */
+        var users: Int = 0
+
+        /** 已被淘汰或关闭：等待锁的调用方抢到后必须重取，不能在孤儿槽上重建引擎。 */
+        var retired: Boolean = false
     }
+
+    @Volatile
+    private var closed = false
 
     suspend fun synthesize(
         engine: String,
@@ -67,9 +76,21 @@ class SystemTtsFileSynthesizer(
         speechRate: Float,
         pitch: Float = 1f,
     ): Boolean {
-        val slot = slotFor(engine)
-        return slot.mutex.withLock {
-            synthesizeInSlot(slot, voiceName, text, output, speechRate, pitch)
+        while (true) {
+            val acquired = acquireSlot(engine)
+                ?: return fail(engine, voiceName, "合成器已关闭")
+            val slot = acquired.first
+            // 被淘汰的旧槽可能正被别的调用方用着：先等它空出来再关，不拆正在用的实例。
+            acquired.second?.let { old -> old.mutex.withLock { closeSlot(old) } }
+            try {
+                val result = slot.mutex.withLock {
+                    // 等锁期间槽被淘汰/关闭：不要在已摘掉的槽上 ensureEngine 重建引擎
+                    if (slot.retired) null else synthesizeInSlot(slot, voiceName, text, output, speechRate, pitch)
+                }
+                if (result != null) return result
+            } finally {
+                releaseSlot(slot)
+            }
         }
     }
 
@@ -176,23 +197,45 @@ class SystemTtsFileSynthesizer(
     }
 
     suspend fun close() {
-        slotGuard.withLock { slots.clear() }.forEach { slot ->
+        val all = slotGuard.withLock {
+            closed = true
+            slots.clear().also { list -> list.forEach { it.retired = true } }
+        }
+        all.forEach { slot ->
             slot.mutex.withLock { closeSlot(slot) }
         }
     }
 
-    /** 取引擎对应的槽，必要时新建并淘汰最久未用的一槽。 */
-    private suspend fun slotFor(engine: String): EngineSlot {
-        slots.get(engine)?.let { return it }
+    /**
+     * 取一个已标为占用（`users++`）的槽；已关闭或槽全忙且已达上限时返回 null。
+     *
+     * 淘汰只挑 `users == 0` 的槽，全在用时宁可临时多开一槽也不摘别人手上的；
+     * 被淘汰的槽带 `retired` 标记，挂在它上面的调用方从锁里醒来后会看到标记并重取新槽。
+     */
+    private suspend fun acquireSlot(engine: String): Pair<EngineSlot, EngineSlot?>? {
         var evicted: EngineSlot? = null
         val slot = slotGuard.withLock {
-            slots.get(engine) ?: EngineSlot(engine).also { created ->
-                evicted = slots.put(engine, created)
+            if (closed) return@withLock null
+            val existing = slots.get(engine)
+            if (existing != null) {
+                existing.users++
+                return@withLock existing
+            }
+            if (slots.size() >= SystemTtsEngineSlots.DEFAULT_MAX_SLOTS) {
+                evicted = slots.evictFirst { it.users == 0 }?.also { it.retired = true }
+            }
+            EngineSlot(engine).also { created ->
+                created.users = 1
+                slots.putNoEvict(engine, created)
             }
         }
-        // 被淘汰的槽可能正在合成：先等它空出来再关，避免拆掉别人正在用的实例。
-        evicted?.let { old -> old.mutex.withLock { closeSlot(old) } }
-        return slot
+        return slot?.let { it to evicted }
+    }
+
+    private suspend fun releaseSlot(slot: EngineSlot) {
+        slotGuard.withLock {
+            if (slot.users > 0) slot.users--
+        }
     }
 
     private suspend fun closeSlot(slot: EngineSlot) = withContext(Dispatchers.Main.immediate) {

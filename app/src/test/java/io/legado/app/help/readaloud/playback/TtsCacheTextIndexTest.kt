@@ -139,6 +139,68 @@ class TtsCacheTextIndexTest {
         assertFalse(index.containsKey("k0"))
     }
 
+    @Test
+    fun `含引号反斜杠换行与制表符的文本能原样读回`() {
+        val dir = folder.root
+        val tricky = "他说\"你好\"\\路径\n第二行\t制表符\r结束"
+
+        assertTrue(TtsCacheTextIndex.append(dir, "tricky", tricky))
+
+        assertEquals(tricky, TtsCacheTextIndex.read(dir)["tricky"])
+    }
+
+    @Test
+    fun `转义与反转义互为逆运算并支持 Unicode 转义`() {
+        val raw = "a\"b\\c\nd\re\tf\u0001g"
+        val line = TtsCacheTextIndex.buildLine("k", raw).trimEnd('\n')
+        val (key, value) = TtsCacheTextIndex.parseLine(line)!!
+        assertEquals("k", key)
+        assertEquals(raw, value)
+        assertEquals("A", TtsCacheTextIndex.unescape("\\u0041"))
+        assertEquals("A引号\"", TtsCacheTextIndex.unescape("\\u0041引号\\\""))
+    }
+
+    @Test
+    fun `残缺行被跳过而不是截断已有条目`() {
+        val dir = folder.root
+        val file = File(dir, TtsCacheTextIndex.FILE_NAME_JSONL)
+        file.writeText(
+            TtsCacheTextIndex.buildLine("ok", "正常") +
+                "{\"broken\":\"没有收尾\n" +
+                TtsCacheTextIndex.buildLine("next", "后续"),
+        )
+
+        val index = TtsCacheTextIndex.read(dir)
+
+        assertEquals("正常", index["ok"])
+        assertEquals("后续", index["next"])
+        assertEquals(2, index.size)
+    }
+
+    @Test
+    fun `并发追加不丢条目也不产生半截行`() {
+        val dir = folder.root
+        val threads = 4
+        val perThread = 40
+        val errors = java.util.concurrent.atomic.AtomicInteger()
+        val workers = List(threads) { t ->
+            Thread {
+                repeat(perThread) { i ->
+                    if (!TtsCacheTextIndex.append(dir, "k-$t-$i", "第 $t 线程第 $i 句")) {
+                        errors.incrementAndGet()
+                    }
+                }
+            }
+        }
+        workers.forEach { it.start() }
+        workers.forEach { it.join() }
+
+        assertEquals(0, errors.get())
+        val index = TtsCacheTextIndex.read(dir)
+        assertEquals(threads * perThread, index.size)
+        assertEquals("第 3 线程第 39 句", index["k-3-39"])
+    }
+
     /** 非法上限落到默认，下端夹到 200，上端夹到 40000。 */
     @Test
     fun `非法上限被夹进可用区间`() {

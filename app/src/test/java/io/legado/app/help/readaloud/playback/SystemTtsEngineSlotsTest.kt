@@ -60,6 +60,32 @@ class SystemTtsEngineSlotsTest {
     }
 
     @Test
+    fun `putNoEvict 不触发淘汰且可临时超过上限`() {
+        val slots = SystemTtsEngineSlots<Slot>(1)
+        slots.putNoEvict("a", Slot("a"))
+        slots.putNoEvict("b", Slot("b"))
+        assertEquals(2, slots.size())
+        assertSame("a", slots.get("a")?.name)
+    }
+
+    @Test
+    fun `evictFirst 只淘汰第一个满足条件的槽`() {
+        val slots = SystemTtsEngineSlots<Pair<String, Boolean>>(3)
+        slots.put("busy", "busy" to true)
+        slots.put("idle1", "idle1" to false)
+        slots.put("idle2", "idle2" to false)
+        // 访问 busy 不改变成功淘汰的目标：LRU 顺序里第一个空闲的是 idle1
+        slots.get("busy")
+        val evicted = slots.evictFirst { !it.second }
+        assertEquals("idle1", evicted?.first)
+        assertEquals(null, slots.get("idle1"))
+        assertSame("busy", slots.get("busy")?.first)
+        assertSame("idle2", slots.get("idle2")?.first)
+        slots.put("idle2", "idle2" to true)
+        assertEquals(null, slots.evictFirst { !it.second })
+    }
+
+    @Test
     fun `上限为 1 时始终只留一个`() {
         val slots = SystemTtsEngineSlots<Slot>(1)
         slots.put("a", Slot("a"))

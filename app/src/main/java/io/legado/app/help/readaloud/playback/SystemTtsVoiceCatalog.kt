@@ -102,8 +102,12 @@ class SystemTtsVoiceCatalog(context: Context) {
          * 只查包存在会让停用引擎的音色继续可选、到合成才失败（N-16 覆盖「停用或卸载」）。
          * 这里用 applicationInfo.enabled 判应用级停用；组件级停用极少见，由合成失败回落兜底。
          */
-        fun isEngineUsable(enginePackage: String): Boolean = runCatching {
-            appCtx.packageManager.getApplicationInfo(enginePackage, 0).enabled
-        }.getOrDefault(false)
+        fun isEngineUsable(enginePackage: String): Boolean {
+            // 空包名 = 系统默认引擎，没有对应包可查；能不能出声由 TextToSpeech 初始化兜底。
+            if (enginePackage.isBlank()) return true
+            return runCatching {
+                appCtx.packageManager.getApplicationInfo(enginePackage, 0).enabled
+            }.getOrDefault(false)
+        }
     }
 }

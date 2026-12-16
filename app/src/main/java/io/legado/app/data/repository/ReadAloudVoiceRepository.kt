@@ -37,13 +37,16 @@ class ReadAloudVoiceRepository(
             filterAvailable(voices, engines, sources)
         }
 
+    /**
+     * 全部已保存的音色，**不做可用性过滤**。
+     *
+     * 这里是持久态的读取口：同步对账要拿它跟目录做 diff、初始化要判表里是否已有行、
+     * 统计排除数也要看到停用/卸载引擎的音色。若在这里过滤，不在列表里的既有行会被
+     * 同步当成新音色重新插入，把 `excluded/enabled/revision` 冲回默认值。
+     * 展示与选用请走 [observeVoices] / [getEnabledVoices]。
+     */
     override suspend fun getVoices(): List<ReadAloudVoice> = withContext(Dispatchers.IO) {
-        filterAvailable(
-            dao.getVoices(),
-            database.cloudTtsEngineDao.getAll(),
-            // 事务内必须用挂起查询，阻塞版会被 Room 的 assertNotSuspendingTransaction 拒绝。
-            database.httpTTSDao.getAllSourcesSuspend(),
-        )
+        dao.getVoices().map(ReadAloudVoiceEntity::toDomain)
     }
 
     override suspend fun getEnabledVoices(): List<ReadAloudVoice> = withContext(Dispatchers.IO) {

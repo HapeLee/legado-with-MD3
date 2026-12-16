@@ -15,6 +15,7 @@ internal class SynthesisFailureNotice(
     private var failures = 0
     private var notified = 0
 
+    @Synchronized
     fun onSentenceFailure(sentenceNumber: Int, reason: String) {
         failures++
         if (notified >= perSentenceLimit) return
@@ -22,6 +23,7 @@ internal class SynthesisFailureNotice(
         notify("第 $sentenceNumber 句朗读失败，已跳过：$reason")
     }
 
+    @Synchronized
     fun onChapterFinished(chapterTitle: String, totalCues: Int) {
         if (failures > notified) {
             notify("《$chapterTitle》共 ${failures} 句朗读失败（全章 $totalCues 句），已静音跳过")
@@ -30,6 +32,7 @@ internal class SynthesisFailureNotice(
         notified = 0
     }
 
+    @Synchronized
     fun reset() {
         failures = 0
         notified = 0

@@ -20,8 +20,12 @@ internal object ReadAloudVoiceAvailability {
     ): List<ReadAloudVoice> = voices.filter { voice ->
         when (voice.engineType) {
             ReadAloudVoice.ENGINE_CLOUD -> voice.engineId in cloudEngineIds
-            ReadAloudVoice.ENGINE_SYSTEM ->
-                systemEngineAvailable(voice.engineId.removePrefix(SYSTEM_ENGINE_PREFIX))
+            ReadAloudVoice.ENGINE_SYSTEM -> {
+                // 空包名代表系统默认引擎（ReadAloudDelegate/ReadAloudPlayerCoordinator 登记的
+                // 就是 engineId=""），不是真实包名，不能拿去做 getApplicationInfo 查询。
+                val pkg = voice.engineId.removePrefix(SYSTEM_ENGINE_PREFIX)
+                pkg.isBlank() || systemEngineAvailable(pkg)
+            }
             else -> voice.engineId in httpSourceIds
         }
     }

@@ -465,6 +465,13 @@ data class Book(
         }
     }
 
+    /**
+     * 只删章节与 books 行，**不清派生表与下载目录**。
+     *
+     * 适用场景仅限「同一个 bookUrl 的书被新行替换」（换源、本地同步），此时书级派生数据
+     * 要继续留给新行。真正的删书请调用
+     * [io.legado.app.data.repository.deleteBooksCompletely] 或 `DeleteBooksUseCase`。
+     */
     fun delete() {
         if (ReadBook.isCurrentBook(bookUrl)) {
             ReadBook.clearCurrentBook()

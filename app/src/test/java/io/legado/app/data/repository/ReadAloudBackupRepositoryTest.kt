@@ -32,9 +32,9 @@ import splitties.init.injectAsAppCtx
  * 备份快照往返：写出的每张表必须能被读回来，否则换机后就是"备份里有、恢复后没有"。
  *
  * 按 [ReadAloudBackupRepository.snapshot] 的表清单逐表种子、逐表断言（15 张全覆盖）。
- * 云引擎凭据按库内存储值原样往返（含 `enc:v1:` 密文形态）：备份不改造存储值。
- * 注意凭据由设备绑定的 Keystore 密钥加密，跨设备恢复后能否解密是另一层问题，
- * 见 backlog「云凭据跨设备备份」；本测试钉住的是「快照不丢列、不丢行、不改值」。
+ * 云引擎凭据不进入快照：写出时 `apiKey`/`secretKey` 置空，避免设备绑定的 `enc:v1:` 密文
+ * 随备份外泄或跨设备恢复后变成无法解密的死值。恢复时保留本机同 id 引擎已有的凭据，
+ * 本机没有该引擎则凭据为空、需要重新填写。
  * 下载记录只含元数据不含音频字节，换机后由下载区对账清除失效记录。
  * 恢复是混合语义：角色/声音池/音效预设等 IGNORE 表保留目标端已有行，
  * 引擎/音色/正则/BGM 主体等 REPLACE 表以备份为准——第三个用例把这个口径钉住。
@@ -174,9 +174,10 @@ class ReadAloudBackupRepositoryTest {
         assertEquals(1, snapshot.regexGroups.size)
         assertEquals(1, snapshot.voiceEffects.size)
         assertEquals(1, snapshot.downloads.size)
-        // 凭据按存储值原样带走，不在快照层解密或改写
-        assertEquals("enc:v1:opaque-cipher-text", snapshot.engines.single().apiKey)
-        assertEquals("enc:v1:opaque-secret", snapshot.engines.single().secretKey)
+        // 凭据不进入快照：非机密列原样带走，apiKey/secretKey 置空
+        assertEquals("", snapshot.engines.single().apiKey)
+        assertEquals("", snapshot.engines.single().secretKey)
+        assertEquals("enc:v1:opaque-cipher-text", db.cloudTtsEngineDao.get("eng-1")?.apiKey)
 
         // 换机：关掉当前库，在全新库里恢复这份快照。
         fixture.close()
@@ -197,6 +198,18 @@ class ReadAloudBackupRepositoryTest {
 
         val after = repository.snapshot()
         assertAllTables(snapshot, after)
+    }
+
+    @Test fun `恢复快照时保留本机同 id 引擎已有凭据`() = runBlocking {
+        val repository = ReadAloudBackupRepository(db)
+        seed(repository)
+        val snapshot = repository.snapshot()
+
+        repository.restore(snapshot)
+
+        val local = db.cloudTtsEngineDao.get("eng-1")!!
+        assertEquals("enc:v1:opaque-cipher-text", local.apiKey)
+        assertEquals("enc:v1:opaque-secret", local.secretKey)
     }
 
     @Test fun `恢复语义按表区分：音效预设保留目标端，引擎以备份为准`() = runBlocking {

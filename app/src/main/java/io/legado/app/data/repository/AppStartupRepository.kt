@@ -8,6 +8,7 @@ class AppStartupRepository(
 ) : AppStartupGateway {
 
     override suspend fun deleteNotShelfBooks() {
-        appDatabase.bookDao.deleteNotShelfBook()
+        // 临时书同样按书粒度清理：书架行、章节、派生表与下载目录一起删
+        deleteBooksCompletely(appDatabase.bookDao.getNotShelfBooks(), appDatabase)
     }
 }

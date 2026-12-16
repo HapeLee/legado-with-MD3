@@ -73,6 +73,7 @@ class BookAssetsCleanerTest {
         "chapter_speech_analysis",
         "read_aloud_audio_downloads",
         "book_voice_bindings",
+        "chapters",
     )
 
     @Before fun setUp() {
@@ -94,6 +95,14 @@ class BookAssetsCleanerTest {
 
     private suspend fun seed(url: String, tag: String) {
         db.bookDao.insert(Book(bookUrl = url, name = "书名$tag"))
+        db.bookChapterDao.insert(
+            io.legado.app.data.entities.BookChapter(
+                url = "$url/chapter-1",
+                title = "第1章",
+                bookUrl = url,
+                index = 0,
+            ),
+        )
         db.bookKnowledgeDao.upsertCharacterProfile(
             BookCharacterProfile(id = "p-$tag", bookUrl = url, name = "角色$tag"),
         )

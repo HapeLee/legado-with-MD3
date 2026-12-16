@@ -31,6 +31,21 @@ internal class SystemTtsEngineSlots<T : Any>(private val maxSlots: Int = DEFAULT
         return slots.remove(eldest)
     }
 
+    /**
+     * 登记一个槽但不做淘汰；容量由调用方按「只淘汰空闲槽」的口径自己控制。
+     */
+    @Synchronized
+    fun putNoEvict(key: String, value: T) {
+        slots[key] = value
+    }
+
+    /** 按 LRU 顺序淘汰第一个满足 [predicate] 的槽并返回，没有可淘汰的返回 null。 */
+    @Synchronized
+    fun evictFirst(predicate: (T) -> Boolean): T? {
+        val key = slots.entries.firstOrNull { predicate(it.value) }?.key ?: return null
+        return slots.remove(key)
+    }
+
     @Synchronized
     fun all(): List<T> = slots.values.toList()
 

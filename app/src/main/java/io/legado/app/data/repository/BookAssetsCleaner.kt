@@ -2,6 +2,10 @@ package io.legado.app.data.repository
 
 import androidx.room.withTransaction
 import io.legado.app.data.AppDatabase
+import io.legado.app.data.appDb
+import io.legado.app.data.entities.Book
+import io.legado.app.help.readaloud.playback.ReadAloudAudioStore
+import io.legado.app.model.ReadBook
 
 /**
  * 删书级联：把带 `bookUrl` 的书级派生表一次性清干净。
@@ -26,6 +30,7 @@ class BookAssetsCleaner(
     /** 调用方已持有事务时用这个。 */
     suspend fun deleteInTransaction(bookUrls: Collection<String>) {
         bookUrls.forEach { bookUrl ->
+            database.bookChapterDao.delByBook(bookUrl)
             database.aiArtifactDao.deleteForBook(bookUrl)
             database.bgmSceneDao.deleteForBook(bookUrl)
             database.bookCastMemoryDao.delete(bookUrl)
@@ -45,4 +50,29 @@ class BookAssetsCleaner(
             database.readAloudVoiceDao.deleteBindingsForBook(bookUrl)
         }
     }
+}
+
+/**
+ * 删除一本书的完整持久数据：章节、`books` 行、全部 `bookUrl` 派生表，以及下载区音频目录。
+ *
+ * 所有删书路径（书架多选、书籍详情、阅读页移除、Web API、漫画临时书、备份恢复清理等）
+ * 都应该走这里或 [DeleteBooksUseCase]；只有「同一 bookUrl 的书替换」（换源/同步）
+ * 才直接删行 [Book.delete]，因为派生数据要留给替换后的新行继续用。
+ */
+suspend fun deleteBooksCompletely(
+    books: Collection<Book>,
+    database: AppDatabase = appDb,
+) {
+    if (books.isEmpty()) return
+    books.forEach { book ->
+        if (ReadBook.isCurrentBook(book.bookUrl)) {
+            ReadBook.clearCurrentBook()
+        }
+    }
+    val urls = books.map { it.bookUrl }
+    database.withTransaction {
+        BookAssetsCleaner(database).deleteInTransaction(urls)
+        database.bookDao.delete(*books.toTypedArray())
+    }
+    urls.forEach { ReadAloudAudioStore.deleteAudioDir(it) }
 }

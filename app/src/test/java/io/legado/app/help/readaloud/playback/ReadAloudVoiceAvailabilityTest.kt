@@ -64,6 +64,27 @@ class ReadAloudVoiceAvailabilityTest {
     }
 
     @Test
+    fun `系统默认引擎的空包名不做包查询且保留`() {
+        val voices = listOf(
+            voice("sys-default", ReadAloudVoice.ENGINE_SYSTEM, ""),
+            voice("sys-prefix-only", ReadAloudVoice.ENGINE_SYSTEM, "system:"),
+            voice("sys-gone", ReadAloudVoice.ENGINE_SYSTEM, "system:com.xiaomi.tts"),
+        )
+        val checked = mutableListOf<String>()
+        val kept = ReadAloudVoiceAvailability.filter(
+            voices = voices,
+            cloudEngineIds = emptySet(),
+            httpSourceIds = emptySet(),
+            systemEngineAvailable = { pkg ->
+                checked += pkg
+                pkg == "com.google.android.tts"
+            },
+        )
+        assertEquals(listOf("sys-default", "sys-prefix-only"), kept.map { it.id })
+        assertEquals(listOf("com.xiaomi.tts"), checked)
+    }
+
+    @Test
     fun `引擎都在时原样返回并保持顺序`() {
         val voices = listOf(
             voice("h1", ReadAloudVoice.ENGINE_HTTP, "1"),
