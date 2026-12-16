@@ -909,7 +909,7 @@ fun MainActivity.mainEntryProvider(
     ) { route ->
         // A legacy reading intent can carry a book URL or request the last-read book.
         // Resolve it before composing the text reader so it never starts a manga as text.
-        var routeChecked by remember(route) { mutableStateOf(false) }
+        var routeChecked by rememberSaveable(route) { mutableStateOf(false) }
         val isTopRoute = backStack.lastOrNull() == route
         LaunchedEffect(route, isTopRoute) {
             if (!isTopRoute || routeChecked) return@LaunchedEffect
