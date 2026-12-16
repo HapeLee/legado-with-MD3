@@ -253,12 +253,16 @@ object BackupConfig {
         PreferKey.readMenuBorderColor,
         PreferKey.readMenuBorderColorNight,
         PreferKey.readMenuCustomIcons,
+        PreferKey.titleBarButtons,
+        PreferKey.bottomBarButtons,
+        PreferKey.titleBarActions,
         // 标题栏
         PreferKey.titleBarIconStyle,
         PreferKey.titleBarCustomIcons,
         PreferKey.titleBarIconPosition,
         PreferKey.showTitleBarIcons,
         PreferKey.showMenuIcon,
+        PreferKey.moreActionsConfig,
         PreferKey.titleBarMode,
         PreferKey.shouldShowExpandButton,
     )
