@@ -25,7 +25,6 @@ import io.legado.app.domain.model.AiReasoningLevel
 import io.legado.app.domain.model.readaloud.ReadAloudContentSplitSetting
 import io.legado.app.domain.model.readaloud.ReadAloudSplitSymbol
 import io.legado.app.domain.model.settings.ReadAloudContentSplitMode
-import io.legado.app.domain.gateway.ReadAloudSettingsGateway
 import io.legado.app.feature.readaloud.battery.ReadAloudBatteryOptimizationRoute
 import io.legado.app.feature.readaloud.overlay.ReadAloudOverlayPermissionRoute
 import io.legado.app.ui.book.read.ReadAloudSubPage
@@ -46,7 +45,6 @@ import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import org.koin.core.context.GlobalContext
 
 @Composable
 fun ReadAloudConfigContent(
@@ -131,25 +129,12 @@ fun ReadAloudConfigContent(
                     )
                     // 纠音表：写 prefs（随 config.xml 进备份），入口放在「常规」页靠前，
                     // 与「引擎与音色」里的音色选择分开——前者改词，后者改声音
-                    val settingsGateway = remember {
-                        GlobalContext.get().get<ReadAloudSettingsGateway>()
-                    }
+                    val pronunciationEntries = state.readAloudPronunciations
+                    val speedCapTick = (state.readAloudPlaybackSpeedCap * 10).toInt()
+                    val effectLeadMs = state.readAloudEffectLeadMs
+                    val synthesisSpeedSplit = state.readAloudSynthesisSpeedSplit
+                    val cacheTextIndexEntries = state.readAloudCacheTextIndexEntries
                     var showPronunciations by remember { mutableStateOf(false) }
-                    var pronunciationEntries by remember {
-                        mutableStateOf(settingsGateway.currentSettings.pronunciations)
-                    }
-                    var speedCapTick by remember {
-                        mutableStateOf((settingsGateway.currentSettings.playbackSpeedCap * 10).toInt())
-                    }
-                    var effectLeadMs by remember {
-                        mutableStateOf(settingsGateway.currentSettings.effectLeadMs)
-                    }
-                    var synthesisSpeedSplit by remember {
-                        mutableStateOf(settingsGateway.currentSettings.synthesisSpeedSplit)
-                    }
-                    var cacheTextIndexEntries by remember {
-                        mutableStateOf(settingsGateway.currentSettings.cacheTextIndexEntries)
-                    }
                     TinyClickableSettingItem(
                         title = stringResource(R.string.read_aloud_pronunciations),
                         description = stringResource(
@@ -163,11 +148,8 @@ fun ReadAloudConfigContent(
                         entries = pronunciationEntries,
                         onDismiss = { showPronunciations = false },
                         onCommit = { entries ->
-                            scope.launch {
-                                settingsGateway.update { it.copy(pronunciations = entries) }
-                                pronunciationEntries = entries
-                                showPronunciations = false
-                            }
+                            onIntent(ReadBookIntent.SetReadAloudPronunciations(entries))
+                            showPronunciations = false
                         },
                     )
                     // 倍速上限与音效提前量：两项都要「可配置」，只改常量不算落地。
@@ -189,12 +171,7 @@ fun ReadAloudConfigContent(
                         defaultValue = 0,
                         valueRange = 0f..85f,
                         onValueChange = { value ->
-                            speedCapTick = value
-                            scope.launch {
-                                settingsGateway.update {
-                                    it.copy(playbackSpeedCap = value / 10f)
-                                }
-                            }
+                            onIntent(ReadBookIntent.SetReadAloudPlaybackSpeedCap(value / 10f))
                         },
                     )
                     ReadAloudNumberSliderItem(
@@ -207,10 +184,7 @@ fun ReadAloudConfigContent(
                         defaultValue = 900,
                         valueRange = 0f..2000f,
                         onValueChange = { value ->
-                            effectLeadMs = value
-                            scope.launch {
-                                settingsGateway.update { it.copy(effectLeadMs = value) }
-                            }
+                            onIntent(ReadBookIntent.SetReadAloudEffectLeadMs(value))
                         },
                     )
                     TinySwitchSettingItem(
@@ -220,12 +194,7 @@ fun ReadAloudConfigContent(
                         ),
                         checked = synthesisSpeedSplit,
                         onCheckedChange = { checked ->
-                            synthesisSpeedSplit = checked
-                            scope.launch {
-                                settingsGateway.update {
-                                    it.copy(synthesisSpeedSplit = checked)
-                                }
-                            }
+                            onIntent(ReadBookIntent.SetReadAloudSynthesisSpeedSplit(checked))
                         },
                     )
                     ReadAloudNumberSliderItem(
@@ -238,12 +207,7 @@ fun ReadAloudConfigContent(
                         defaultValue = 10_000,
                         valueRange = 200f..20_000f,
                         onValueChange = { value ->
-                            cacheTextIndexEntries = value
-                            scope.launch {
-                                settingsGateway.update {
-                                    it.copy(cacheTextIndexEntries = value)
-                                }
-                            }
+                            onIntent(ReadBookIntent.SetReadAloudCacheTextIndexEntries(value))
                         },
                     )
                     TinyDropdownSettingItem(

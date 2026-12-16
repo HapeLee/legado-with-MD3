@@ -153,6 +153,11 @@ class ReadAloudDelegate(
                         preDownloadNum = host.preDownloadNum,
                         audioCacheCleanTime = prefs.audioCacheCleanTime,
                         readAloudParagraphInterval = prefs.ttsParagraphInterval,
+                        readAloudPronunciations = prefs.pronunciations.toImmutableSet(),
+                        readAloudPlaybackSpeedCap = prefs.playbackSpeedCap,
+                        readAloudEffectLeadMs = prefs.effectLeadMs,
+                        readAloudSynthesisSpeedSplit = prefs.synthesisSpeedSplit,
+                        readAloudCacheTextIndexEntries = prefs.cacheTextIndexEntries,
                     )
                 }
             }
@@ -566,6 +571,37 @@ class ReadAloudDelegate(
             ReadAloud.upTtsSpeechRate(context)
         }
         host.updateState { it.copy(readAloudTtsSpeechRate = value) }
+    }
+
+    fun setPronunciations(entries: Set<String>) {
+        val normalized = entries.toSet()
+        updateSettings { it.copy(pronunciations = normalized) }
+        host.updateState { it.copy(readAloudPronunciations = normalized.toImmutableSet()) }
+    }
+
+    fun setPlaybackSpeedCap(value: Float) {
+        val cap = value.coerceIn(0f, 8.5f)
+        updateSettings { it.copy(playbackSpeedCap = cap) }
+        ReadAloud.upTtsSpeechRate(context)
+        host.updateState { it.copy(readAloudPlaybackSpeedCap = cap) }
+    }
+
+    fun setEffectLeadMs(value: Int) {
+        val lead = value.coerceIn(0, 2000)
+        updateSettings { it.copy(effectLeadMs = lead) }
+        host.updateState { it.copy(readAloudEffectLeadMs = lead) }
+    }
+
+    fun setSynthesisSpeedSplit(value: Boolean) {
+        updateSettings { it.copy(synthesisSpeedSplit = value) }
+        host.updateState { it.copy(readAloudSynthesisSpeedSplit = value) }
+    }
+
+    fun setCacheTextIndexEntries(value: Int) {
+        val entries = io.legado.app.help.readaloud.playback.TtsCacheTextIndex
+            .normalizeMaxEntries(value)
+        updateSettings { it.copy(cacheTextIndexEntries = entries) }
+        host.updateState { it.copy(readAloudCacheTextIndexEntries = entries) }
     }
 
     fun setDefaultInterface(value: String) {
