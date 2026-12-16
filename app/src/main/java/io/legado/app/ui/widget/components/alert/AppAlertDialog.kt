@@ -62,6 +62,27 @@ import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 
+/**
+ * 通用弹窗容器，按当前 [composeEngine] 分发至对应主题/引擎实现。
+ *
+ * 跨引擎契约说明：
+ * - [contentMaxHeight]：为弹窗内容区设置最大高度上限。`Material` / `Oxygen` 引擎作用于
+ *   `text + content` 整体滚动区；`Miuix` / `Mochi` / `Coui` 的 `text` / `summary` / `message`
+ *   由引擎槽位各自渲染，因此 [contentMaxHeight] 仅作用于自定义 [content] 槽位（`Mochi` 会在
+ *   内容超限时由正文区域承载垂直滚动并保持底部操作行固定可见）。
+ * - [fixedContentHeight]：仅在 [contentMaxHeight] 非 `null` 时生效；启用后将原本的
+ *   `heightIn(max = contentMaxHeight)` + 外层 `verticalScroll` 切换为精确的 `height(contentMaxHeight)`，
+ *   此时不附加外层垂直滚动，由内部自滚动列表（如 `LazyColumn`）自行承接滚动。
+ *   当 [contentMaxHeight] 为 `null` 时忽略该开关并保留常规滚动语义。
+ * - [actionTopPadding]：操作按钮行顶部间距；仅对由本组件自绘操作行的引擎（`Miuix`、`Mochi`）生效，
+ *   其余引擎沿用平台原生动作区间距并忽略此参数。
+ * - [dismissible]：为 `false` 时禁止点击遮罩或按返回键触发 [onDismissRequest]，并隐藏 `Mochi`
+ *   浮层的无障碍关闭语义与 Escape 关闭动作。
+ *   **已知限制（`Miuix`）**：`modules/miuix` 为锁定版本的外部子模块，其 `DialogContentLayout`
+ *   仍会始终注册返回手势/遮罩 `Dismiss` 无障碍语义；本组件通过 `safeOnDismissRequest` 与
+ *   `WindowDialog(onDismissRequest = null)` 保证 `dismissible = false` 时不会触发关闭回调，
+ *   容器级交互与语义收敛需等待上游 `HapeLee/miuix` 修复。
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AppAlertDialog(
@@ -261,34 +282,41 @@ fun AppAlertDialog(
                 ) {
                     DisableEInkDialogWindowEffects()
                     ProvideAppDensity {
-                        val useScopedContentHeight = content != null && (contentMaxHeight != null || fixedContentHeight)
+                        val useScopedContentHeight = content != null && contentMaxHeight != null
                         Column(
-                            modifier = mochiOverlayContentModifier(safeOnDismissRequest, title)
-                                .then(
-                                    if (useScopedContentHeight) Modifier
-                                    else Modifier.verticalScroll(rememberScrollState())
-                                )
+                            modifier = mochiOverlayContentModifier(
+                                onDismiss = safeOnDismissRequest,
+                                title = title,
+                                dismissible = dismissible,
+                            )
                         ) {
-                            if (text != null) SelectionContainer {
-                                Text(text, Modifier.padding(bottom = if (content != null) 16.dp else 0.dp))
-                            }
-                            if (content != null) {
-                                if (useScopedContentHeight) {
-                                    // 定高/限高只作用在内容区容器，避免 fillMaxHeight 内容把底部操作按钮挤出弹窗可视区域。
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .then(
-                                                dialogContentModifier(
-                                                    contentMaxHeight = contentMaxHeight,
-                                                    fixedContentHeight = fixedContentHeight,
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                if (text != null) SelectionContainer {
+                                    Text(text, Modifier.padding(bottom = if (content != null) 16.dp else 0.dp))
+                                }
+                                if (content != null) {
+                                    if (useScopedContentHeight) {
+                                        // 定高/限高只作用在内容区容器，并将正文与操作行拆分，避免长 text 或
+                                        // fillMaxHeight 内容把底部操作按钮挤出弹窗可视区域。
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .then(
+                                                    dialogContentModifier(
+                                                        contentMaxHeight = contentMaxHeight,
+                                                        fixedContentHeight = fixedContentHeight,
+                                                    )
                                                 )
-                                            )
-                                    ) {
+                                        ) {
+                                            content()
+                                        }
+                                    } else {
                                         content()
                                     }
-                                } else {
-                                    content()
                                 }
                             }
                             if (onDismiss != null || onConfirm != null) {
@@ -421,8 +449,12 @@ fun AppAlertDialog(
                 DisableEInkDialogWindowEffects()
                 if (content != null) {
                     ProvideAppDensity {
-                        // CouiDialog 外层自带 verticalScroll（会传无限高度约束）；
-                        // 这里直接把定高/限高加在内容容器上，保证内部 LazyColumn/weight 能获得有限高度并正常显示。
+                        // CouiDialog 外层自带 verticalScroll（无高度上限时传入无限高度约束）：
+                        // - contentMaxHeight == null 时跳过内层 verticalScroll，避免嵌套无限约束崩溃；
+                        // - contentMaxHeight != null 且非固定高度时，heightIn(max = contentMaxHeight) 提供有限视口，
+                        //   内层 verticalScroll 可安全滚动长内容而不被裁切；
+                        // - fixedContentHeight == true 且 contentMaxHeight != null 时使用精确高度并省略外层滚动，
+                        //   交由内部 LazyColumn 等组件自行滚动。
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -444,7 +476,7 @@ fun AppAlertDialog(
                                     dialogContentModifier(
                                         contentMaxHeight = contentMaxHeight,
                                         fixedContentHeight = fixedContentHeight,
-                                        enableScrollWhenUnfixed = false,
+                                        enableScrollWhenUnfixed = contentMaxHeight != null,
                                     )
                                 )
                         ) {
@@ -458,8 +490,10 @@ fun AppAlertDialog(
 }
 
 /**
- * 专为 nullable 数据设计的 AppAlertDialog 重载。
- * 当 [data] 不为 null 时显示弹窗；当 [data] 变为 null 时，自动缓存最后一次数据并播放退出动画。
+ * 专为 nullable 数据设计的 [AppAlertDialog] 重载。
+ * 当 [data] 不为 `null` 时显示弹窗；当 [data] 变为 `null` 时，自动缓存最后一次数据并播放退出动画。
+ *
+ * @see AppAlertDialog 各跨引擎布局与关闭参数的详细语义约束请见主重载文档。
  */
 @Composable
 fun <T> AppAlertDialog(
@@ -521,13 +555,14 @@ private fun dialogContentModifier(
     fixedContentHeight: Boolean,
     enableScrollWhenUnfixed: Boolean = true,
 ): Modifier {
+    val effectiveFixedHeight = contentMaxHeight != null && fixedContentHeight
     val heightModifier = when {
         contentMaxHeight == null -> Modifier
-        fixedContentHeight -> Modifier.height(contentMaxHeight)
+        effectiveFixedHeight -> Modifier.height(contentMaxHeight)
         else -> Modifier.heightIn(max = contentMaxHeight)
     }
     return heightModifier.then(
-        if (!enableScrollWhenUnfixed || fixedContentHeight) {
+        if (!enableScrollWhenUnfixed || effectiveFixedHeight) {
             Modifier
         } else {
             Modifier.verticalScroll(rememberScrollState())
