@@ -7,7 +7,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 internal class AiChatRunExecutor(
-    private val generationUseCase: AiChatGenerationUseCase
+    private val generationUseCase: AiChatGenerationUseCase,
+    private val nowMillis: () -> Long = System::currentTimeMillis
 ) {
     private val confirmedToolMutex = Mutex()
 
@@ -18,6 +19,7 @@ internal class AiChatRunExecutor(
         val fullReasoning = StringBuilder()
         var toolTrace = ToolTraceBuilder()
         var thinkingStartedAt = 0L
+        var thinkingElapsedMs = 0L
         var thinkingDuration = 0
         var assistantTextStart = 0
         var round = 0
@@ -28,8 +30,7 @@ internal class AiChatRunExecutor(
     fun resumeProgress(
         conversationId: String,
         pending: PendingToolRun,
-        thinkingStartedAt: Long,
-        thinkingDuration: Int
+        thinkingElapsedMs: Long
     ): Progress = Progress(conversationId).apply {
         parentMessageId = pending.parentMessageId
         request = pending.request
@@ -38,8 +39,8 @@ internal class AiChatRunExecutor(
         toolTrace = pending.toolTrace
         assistantTextStart = pending.assistantTextStart
         round = pending.round
-        this.thinkingStartedAt = thinkingStartedAt
-        this.thinkingDuration = thinkingDuration
+        this.thinkingElapsedMs = thinkingElapsedMs
+        this.thinkingDuration = (thinkingElapsedMs / 1000L).toInt()
     }
 
     suspend fun runInitial(
@@ -113,26 +114,38 @@ internal class AiChatRunExecutor(
         progress: Progress,
         onProgress: suspend () -> Unit
     ) {
-        generationUseCase.collectStream(
-            request = request,
-            toolTrace = progress.toolTrace,
-            onContent = { delta ->
-                if (progress.fullText.isEmpty() && progress.thinkingStartedAt > 0) {
-                    progress.thinkingDuration =
-                        ((System.currentTimeMillis() - progress.thinkingStartedAt) / 1000).toInt()
+        try {
+            generationUseCase.collectStream(
+                request = request,
+                toolTrace = progress.toolTrace,
+                onContent = { delta ->
+                    finishThinkingSegment(progress)
+                    progress.fullText.append(delta)
+                    onProgress()
+                },
+                onReasoning = { delta ->
+                    if (progress.thinkingStartedAt == 0L) {
+                        progress.thinkingStartedAt = nowMillis()
+                    }
+                    progress.fullReasoning.append(delta)
+                    onProgress()
+                },
+                onToolTraceUpdate = {
+                    finishThinkingSegment(progress)
+                    onProgress()
                 }
-                progress.fullText.append(delta)
-                onProgress()
-            },
-            onReasoning = { delta ->
-                if (progress.fullReasoning.isEmpty()) {
-                    progress.thinkingStartedAt = System.currentTimeMillis()
-                }
-                progress.fullReasoning.append(delta)
-                onProgress()
-            },
-            onToolTraceUpdate = onProgress
-        )
+            )
+        } finally {
+            finishThinkingSegment(progress)
+        }
+    }
+
+    private fun finishThinkingSegment(progress: Progress) {
+        val startedAt = progress.thinkingStartedAt
+        if (startedAt <= 0L) return
+        progress.thinkingElapsedMs += (nowMillis() - startedAt).coerceAtLeast(0L)
+        progress.thinkingStartedAt = 0L
+        progress.thinkingDuration = (progress.thinkingElapsedMs / 1000L).toInt()
     }
 
     private suspend fun continueToolRounds(
