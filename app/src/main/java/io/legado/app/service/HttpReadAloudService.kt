@@ -306,7 +306,9 @@ class HttpReadAloudService : BaseReadAloudService(),
      * 没开拆分或引擎不接受语速参数时，剩余倍数等于全局倍率，与旧行为完全一致。
      */
     private fun playbackSpeedFor(index: Int): Float {
-        val voice = playbackQueue.cues.getOrNull(index)?.voice ?: defaultCloudRouteVoice()
+        val voice = playbackFallbackVoices[index]
+            ?: playbackQueue.cues.getOrNull(index)?.voice
+            ?: defaultCloudRouteVoice()
         if (voice == null) return globalPlaybackSpeed
         return ReadAloudSpeedSplit.playerPart(
             globalPlaybackSpeed,
@@ -476,6 +478,7 @@ class HttpReadAloudService : BaseReadAloudService(),
     private var synthesisNeedsRestart = false
     private var paragraphIntervalJob: Coroutine<*>? = null
     private var paragraphResumeJob: Coroutine<*>? = null
+    private val playbackFallbackVoices = ConcurrentHashMap<Int, ReadAloudVoice>()
     private val downloadErrorNo = AtomicInteger(0)
     private var playErrorNo = 0
     private val downloadTaskActiveLock = Mutex()
@@ -841,11 +844,11 @@ class HttpReadAloudService : BaseReadAloudService(),
         if (ReadAloudAudioStore.downloadedFile(bookUrl, fileName) != null) {
             return finishAudioDownloadSentence(bookUrl, fileName)
         }
-        if (synthesizeCueWithSystemFile(
+        val actualFileName = synthesizeCueWithSystemFile(
                 routedVoice, cue, content, prepared.chapterTitle, httpTts, fileName
             )
-        ) {
-            return finishAudioDownloadSentence(bookUrl, fileName)
+        if (actualFileName != null) {
+            return finishAudioDownloadSentence(bookUrl, actualFileName)
         }
         // 合成失败就什么都不写。落一份无声占位当「下载成功」，这一句以后永远
         // 播空白：朗读侧在缓存里认到同名文件就不再重新合成，下载区那份又优先
@@ -882,6 +885,8 @@ class HttpReadAloudService : BaseReadAloudService(),
 
     /**
      * 预合成那份分派不认系统引擎（系统音色是直读的），下载必须认，否则用系统音色的书一句都下不来。
+     *
+     * 返回实际落盘的文件名（回落成功时是回落音色的键），失败返回 null。
      */
     private suspend fun synthesizeCueWithSystemFile(
         routedVoice: ReadAloudVoice,
@@ -890,19 +895,27 @@ class HttpReadAloudService : BaseReadAloudService(),
         chapterTitle: String,
         httpTts: HttpTTS,
         fileName: String,
-    ): Boolean {
+    ): String? {
         if (routedVoice.engineType != ReadAloudVoice.ENGINE_SYSTEM) {
             val speakText = content.readAloudSpeechText()
             if (speakText.isEmpty()) {
                 createSilentSound(fileName)
-                return true
+                return fileName
             }
-            return synthesizeFileWithRetry(routedVoice, cue, speakText, fileName, httpTts) == null
+            val result = synthesizeFileWithRetry(
+                routedVoice, cue, speakText, fileName, httpTts,
+            ) { voice ->
+                md5SpeakFileName(
+                    content, chapterTitle,
+                    sourceKey = sourceKeyForCue(voice, cue, httpTts),
+                )
+            }
+            return (result as? CueSynthesisResult.Success)?.fileName
         }
         val speakText = content.readAloudSpeechText()
         if (speakText.isEmpty()) {
             createSilentSound(fileName)
-            return true
+            return fileName
         }
         val config = runCatching {
             GSON.fromJson(routedVoice.traitsJson, SystemTtsVoiceConfig::class.java)
@@ -929,8 +942,11 @@ class HttpReadAloudService : BaseReadAloudService(),
                 false
             }
         }
-        if (synthesized) writeTextIndexEntry(fileName, speakText)
-        return synthesized
+        if (synthesized) {
+            writeTextIndexEntry(fileName, speakText)
+            return fileName
+        }
+        return null
     }
 
     private fun cancelAudioDownload() {
@@ -1026,6 +1042,7 @@ class HttpReadAloudService : BaseReadAloudService(),
     ): T = speakFiles.withLock(fileName) { block() }
 
     private fun downloadAndPlayAudios() {
+        playbackFallbackVoices.clear()
         exoPlayer.clearMediaItems()
         downloadTask?.cancel()
         preDownloadJob?.cancel()
@@ -1045,37 +1062,50 @@ class HttpReadAloudService : BaseReadAloudService(),
                     val downloaded = downloadedSpeechItem(bookUrl, synthesis)
                     val routedVoice = synthesis.voice
                     val cue = synthesis.cue
-                    val cueEmotion = synthesis.emotion
-                    val characterPerformance = cue?.characterPerformance
-                    val cueRoleType = cue?.roleType ?: SpeechRoleType.Unknown
-                    val itemHttpTts = synthesis.httpTts
                     val fileName = synthesis.fileName
                     val speakText = synthesis.speakText
+                    var effectiveFileName = fileName
                     if (downloaded == null && speakText.isEmpty()) {
                         AppLog.put("阅读段落内容为空，使用无声音频代替。\n朗读文本：${synthesis.text}")
                         createSilentSound(fileName)
                     } else if (downloaded == null && !hasSpeakFile(fileName)) {
                         // 等锁、查缓存、合成、分类重试、跨引擎回落都收在同一个函数里，
                         // 实时路径与预合成/听书下载用的是同一套失败处理。
-                        val failureReason = synthesizeFileWithRetry(
+                        val result = synthesizeFileWithRetry(
                             routedVoice = routedVoice,
                             cue = cue,
                             speakText = speakText,
                             fileName = fileName,
                             httpTts = httpTts,
-                        )
-                        if (failureReason != null) {
-                            withContext(Main) {
-                                failSynthesis(generation, NoStackTraceException(failureReason))
+                        ) { voice ->
+                            // 回落音色可能换了引擎/音色，必须用它的源键另算缓存名
+                            md5SpeakFileName(
+                                synthesis.text,
+                                sourceKey = sourceKeyForCue(voice, cue, httpTts),
+                            )
+                        }
+                        when (result) {
+                            is CueSynthesisResult.Failure -> {
+                                withContext(Main) {
+                                    failSynthesis(generation, NoStackTraceException(result.userReason))
+                                }
+                                return@execute
                             }
-                            return@execute
+                            is CueSynthesisResult.Success -> {
+                                effectiveFileName = result.fileName
+                                if (result.voice != routedVoice) {
+                                    playbackFallbackVoices[index] = result.voice
+                                } else {
+                                    playbackFallbackVoices.remove(index)
+                                }
+                            }
                         }
                     }
-                    if (downloaded == null && speakText.isNotEmpty() && hasSpeakFile(fileName)) {
-                        writeTextIndexEntry(fileName, speakText)
+                    if (downloaded == null && speakText.isNotEmpty() && hasSpeakFile(effectiveFileName)) {
+                        writeTextIndexEntry(effectiveFileName, speakText)
                     }
                     val mediaItem = downloaded ?: MediaItem.Builder()
-                        .setUri(Uri.fromFile(speakFileForPlay(fileName))).setTag(synthesis.position).build()
+                        .setUri(Uri.fromFile(speakFileForPlay(effectiveFileName))).setTag(synthesis.position).build()
                     launch(Main) {
                         if (generation != playbackGeneration) return@launch
                         if (readAloudSettings.ttsParagraphInterval > 0) {
@@ -1293,7 +1323,15 @@ class HttpReadAloudService : BaseReadAloudService(),
             createSilentSound(fileName)
             return null
         }
-        return synthesizeFileWithRetry(routedVoice, cue, speakText, fileName, httpTts)
+        val result = synthesizeFileWithRetry(
+            routedVoice, cue, speakText, fileName, httpTts,
+        ) { voice ->
+            md5SpeakFileName(
+                content, chapterTitle,
+                sourceKey = sourceKeyForCue(voice, cue, httpTts),
+            )
+        }
+        return (result as? CueSynthesisResult.Failure)?.userReason
     }
 
     /** 回落候选：库里启用且可用的音色里，换一个引擎。 */
@@ -1307,12 +1345,21 @@ class HttpReadAloudService : BaseReadAloudService(),
         null
     }
 
+    /** 一次句子合成的结果：成功时记录实际落盘键与产出音频的音色，失败时携带用户可读原因。 */
+    private sealed interface CueSynthesisResult {
+        data class Success(val fileName: String, val voice: ReadAloudVoice) : CueSynthesisResult
+        data class Failure(val userReason: String) : CueSynthesisResult
+    }
+
     /**
      * 把一句合成到 [fileName]：同引擎按 [TtsRetryPolicy] 重试，仍失败按 [SpeechFallbackChain]
-     * 换引擎再试，写出的文件固定落在播放器要读的 [fileName] 上。
+     * 换引擎再试。首路结果写进 [fileName]；回落成功时用 [fallbackFileName] 按回落音色重算
+     * 缓存键再落盘，绝不把回落音色的音频写进原音色的缓存槽位，否则原引擎恢复后同一句会
+     * 命中错音色的音频，播放端还会按原音色的合成倍速补偿而把语速算歪。
      *
      * 实时播放、后续章节预合成、流式预合成与听书下载共用这一个入口。
-     * 返回 null 表示成功，否则返回给用户看的失败原因。
+     * 实时播放与听书下载必须使用返回的 [CueSynthesisResult.Success.fileName] 与
+     * [CueSynthesisResult.Success.voice]，而不是调用方预先算好的原始路由值。
      */
     private suspend fun synthesizeFileWithRetry(
         routedVoice: ReadAloudVoice,
@@ -1320,7 +1367,8 @@ class HttpReadAloudService : BaseReadAloudService(),
         speakText: String,
         fileName: String,
         httpTts: HttpTTS,
-    ): String? {
+        fallbackFileName: (ReadAloudVoice) -> String,
+    ): CueSynthesisResult {
         var attempt = 0
         while (true) {
             attempt++
@@ -1331,7 +1379,7 @@ class HttpReadAloudService : BaseReadAloudService(),
             )
             if (success) {
                 writeTextIndexEntry(fileName, speakText)
-                return null
+                return CueSynthesisResult.Success(fileName, routedVoice)
             }
             val failure = TtsFailure.of(lastError ?: TtsContentException("未返回音频"))
             when (val decision = retryPolicy.decide(failure, attempt)) {
@@ -1343,18 +1391,19 @@ class HttpReadAloudService : BaseReadAloudService(),
                 is TtsRetryPolicy.Decision.Fallback -> {
                     AppLog.put("本句合成失败：${decision.reason}，尝试改用其他引擎")
                     val fallback = fallbackVoiceFor(SpeechFallbackChain.engineKey(routedVoice))
-                        ?: return failure.userReason
+                        ?: return CueSynthesisResult.Failure(failure.userReason)
+                    val fallbackName = fallbackFileName(fallback)
                     val fallbackSuccess = synthesizeCueToFile(
-                        fallback, cue, speakText, fileName, httpTts,
+                        fallback, cue, speakText, fallbackName, httpTts,
                     )
                     if (fallbackSuccess) {
-                        writeTextIndexEntry(fileName, speakText)
+                        writeTextIndexEntry(fallbackName, speakText)
                         AppLog.put(
                             "本句已改用「${fallback.displayName.ifBlank { fallback.engineType }}」合成"
                         )
-                        return null
+                        return CueSynthesisResult.Success(fallbackName, fallback)
                     }
-                    return failure.userReason
+                    return CueSynthesisResult.Failure(failure.userReason)
                 }
             }
         }
@@ -1363,8 +1412,8 @@ class HttpReadAloudService : BaseReadAloudService(),
     /**
      * 把这一句合到**指定文件名**。
      *
-     * 文件名由调用方按原始路由算好传进来，是为了让跨引擎回落写出的音频落在播放器要读的
-     * 那个名字上：播放只认文件，换引擎合成却写去另一个键，回落就等于白做。
+     * 文件名由调用方按本次尝试的音色算好传进来；跨引擎回落时会按回落音色重算自己的键，
+     * 这样缓存槽位始终对应产出该音频的音色。
      */
     private suspend fun synthesizeCueToFile(
         routedVoice: ReadAloudVoice,
@@ -1453,6 +1502,7 @@ class HttpReadAloudService : BaseReadAloudService(),
     }
 
     private fun downloadAndPlayAudiosStream() {
+        playbackFallbackVoices.clear()
         exoPlayer.clearMediaItems()
         downloadTask?.cancel()
         preDownloadJob?.cancel()
