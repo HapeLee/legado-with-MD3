@@ -6,25 +6,23 @@ import io.legado.app.data.repository.ReadSettingsRepository
 import io.legado.app.domain.model.settings.ReadSettings
 import io.legado.app.help.coroutine.Coroutine
 import kotlinx.collections.immutable.toImmutableList
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChangedBy
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 /**
  * 阅读菜单按钮配置域（R2.2 续批）。
  *
  * 管顶栏/底栏按钮与「更多操作」菜单项的排序与开关，以及两处自定义图标的落盘。
- * 按钮列表本身仍住在 [ReadMenuConfig] 里（菜单栏各处直读，搬出去要改一大片 UI），
- * 故本 delegate **无自持状态**，和 [ReadConfigUpdateDelegate] 同形：一切读写经 [Host]。
+ * 按钮列表本身仍住在 [ReadMenuConfig] 里（菜单栏各处直读，搬出去要改一大片 UI）；
+ * 本 delegate 仅保留防重复订阅的 `startedCollecting` 标记，不持有业务状态，
+ * 一切读写经 [Host] 与 [ReadSettingsRepository]。
  *
- * 顶栏/底栏按钮与「更多操作」统一存 DataStore（ReadSettings），旧版存在 SharedPreferences
- * 中的配置在首次启动时在 IO 线程按字段判空迁移一次，避免覆盖已恢复或已设置的 DataStore 配置。
+ * 顶栏/底栏按钮与「更多操作」统一存 DataStore（ReadSettings）；旧版 SharedPreferences
+ * 中的按钮配置已在 DataStore 初始化阶段由 `LegacyReadButtonPrefsMigration` 迁入，
+ * 本类只负责同步读取当前快照、订阅变更与写入更新。
  */
 class ReadButtonConfigDelegate(
     private val context: Context,
@@ -34,7 +32,6 @@ class ReadButtonConfigDelegate(
 ) {
 
     private var startedCollecting = false
-    private val migrationMutex = Mutex()
 
     interface Host {
         fun updateMenuConfig(transform: (ReadMenuConfig) -> ReadMenuConfig)
@@ -43,7 +40,7 @@ class ReadButtonConfigDelegate(
         fun applyConfigUpdate(update: ConfigUpdate)
     }
 
-    /** 从 DataStore 读回按钮配置并订阅变更，同时在后台把旧 SP 数据按字段判空迁一次。 */
+    /** 同步应用当前 DataStore 按钮配置快照并确保只订阅一次后续变更。 */
     fun refresh() {
         applySettingsToMenuConfig(readSettingsRepository.currentSettings)
         if (!startedCollecting) {
@@ -56,9 +53,6 @@ class ReadButtonConfigDelegate(
                     .collect(::applySettingsToMenuConfig)
             }
         }
-        scope.launch(Dispatchers.IO) {
-            migrateLegacySharedPrefs()
-        }
     }
 
     private fun applySettingsToMenuConfig(settings: ReadSettings) {
@@ -66,11 +60,11 @@ class ReadButtonConfigDelegate(
             it.copy(
                 titleBarButtons = parseButtonConfig(
                     raw = settings.titleBarButtons,
-                    defaultEnabled = DEFAULT_ENABLED_BUTTON_IDS,
+                    defaultEnabled = DEFAULT_ENABLED_READ_BUTTON_IDS,
                 ).toImmutableList(),
                 bottomBarButtons = parseButtonConfig(
                     raw = settings.bottomBarButtons,
-                    defaultEnabled = DEFAULT_ENABLED_BUTTON_IDS,
+                    defaultEnabled = DEFAULT_ENABLED_READ_BUTTON_IDS,
                 ).toImmutableList(),
                 titleBarActions = parseButtonConfig(
                     raw = settings.titleBarActions,
@@ -185,7 +179,7 @@ class ReadButtonConfigDelegate(
     private fun parseButtonConfig(
         raw: String?,
         ids: List<String> = ReadMenuActionIds,
-        defaultEnabled: Set<String> = DEFAULT_ENABLED_BUTTON_IDS,
+        defaultEnabled: Set<String> = DEFAULT_ENABLED_READ_BUTTON_IDS,
     ): List<ReadBookButtonConfigItem> = parseReadButtonConfig(
         raw = raw,
         ids = ids,
@@ -195,61 +189,12 @@ class ReadButtonConfigDelegate(
     private fun encodeButtonConfig(items: List<ReadBookButtonConfigItem>): String =
         items.joinToString(";") { "${it.id},${it.enabled}" }
 
-    /**
-     * 旧版顶栏/底栏按钮配置存在 SharedPreferences 中，首次启动在 IO 线程迁到 DataStore。
-     * 迁入前等待 DataStore 真实快照，仅对 DataStore 仍为空白的字段写入旧值（防止覆盖已恢复配置），
-     * 并等待 DataStore 落盘完成后再写入迁移完成标记。
-     */
-    private suspend fun migrateLegacySharedPrefs() {
-        migrationMutex.withLock {
-            val migrationPrefs = context
-                .getSharedPreferences(MIGRATED_FLAG_PREFS, Context.MODE_PRIVATE)
-            migrateLegacyButtonPrefs(
-                isAlreadyMigrated = { migrationPrefs.getBoolean(MIGRATED_FLAG_KEY, false) },
-                readLegacy = {
-                    LegacyButtonPrefsSnapshot(
-                        titleBarButtons = context
-                            .getSharedPreferences(TITLE_BAR_ICON_PREFS, Context.MODE_PRIVATE)
-                            .getString(TITLE_BAR_ICON_KEY, null),
-                        bottomBarButtons = context
-                            .getSharedPreferences(TOOL_BUTTON_PREFS, Context.MODE_PRIVATE)
-                            .getString(TOOL_BUTTON_KEY, null),
-                        titleBarActions = context
-                            .getSharedPreferences(TITLE_BAR_ACTION_PREFS, Context.MODE_PRIVATE)
-                            .getString(TITLE_BAR_ACTION_KEY, null),
-                    )
-                },
-                awaitSettingsReady = { readSettingsRepository.settings.first() },
-                updateAndAwait = { transform -> readSettingsRepository.updateAndAwait(transform) },
-                markMigrated = {
-                    migrationPrefs.edit().putBoolean(MIGRATED_FLAG_KEY, true).apply()
-                },
-            )
-        }
-    }
-
     private fun normalizeButtonConfig(
         items: List<ReadBookButtonConfigItem>,
         ids: List<String> = ReadMenuActionIds,
     ): List<ReadBookButtonConfigItem> = normalizeReadButtonConfig(items, ids)
 
     private companion object {
-        const val TITLE_BAR_ICON_PREFS = "title_bar_icons"
-        const val TITLE_BAR_ICON_KEY = "icons"
-        const val TOOL_BUTTON_PREFS = "tool_button_config"
-        const val TOOL_BUTTON_KEY = "tool_buttons"
-        const val TITLE_BAR_ACTION_PREFS = "title_bar_actions"
-        const val TITLE_BAR_ACTION_KEY = "actions"
-        const val MIGRATED_FLAG_PREFS = "read_menu_button_migration"
-        const val MIGRATED_FLAG_KEY = "done"
-        val DEFAULT_ENABLED_BUTTON_IDS = setOf(
-            "search",
-            "auto_page",
-            "catalog",
-            "read_aloud",
-            "setting",
-        )
-
         /**
          * 顶栏默认：下载、刷新、换源、更多菜单；
          * 目录规则（仅 TXT）与字符编码只对本地书生效，所以本地书默认仍是旧版那套。
@@ -265,63 +210,18 @@ class ReadButtonConfigDelegate(
     }
 }
 
-internal data class LegacyButtonPrefsSnapshot(
-    val titleBarButtons: String?,
-    val bottomBarButtons: String?,
-    val titleBarActions: String?,
-) {
-    fun hasAnyValue(): Boolean =
-        !titleBarButtons.isNullOrBlank() ||
-            !bottomBarButtons.isNullOrBlank() ||
-            !titleBarActions.isNullOrBlank()
-}
-
-internal suspend fun migrateLegacyButtonPrefs(
-    isAlreadyMigrated: () -> Boolean,
-    readLegacy: () -> LegacyButtonPrefsSnapshot,
-    awaitSettingsReady: suspend () -> ReadSettings,
-    updateAndAwait: suspend ((ReadSettings) -> ReadSettings) -> Unit,
-    markMigrated: () -> Unit,
-): Boolean {
-    if (isAlreadyMigrated()) return false
-    val legacy = readLegacy()
-    if (!legacy.hasAnyValue()) {
-        markMigrated()
-        return true
-    }
-    try {
-        awaitSettingsReady()
-        updateAndAwait { current ->
-            mergeLegacyButtonPrefsIntoSettings(current, legacy)
-        }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Throwable) {
-        return false
-    }
-    markMigrated()
-    return true
-}
-
-internal fun mergeLegacyButtonPrefsIntoSettings(
-    current: ReadSettings,
-    legacy: LegacyButtonPrefsSnapshot,
-): ReadSettings = current.copy(
-    titleBarButtons = current.titleBarButtons.ifBlank {
-        legacy.titleBarButtons?.takeIf { it.isNotBlank() }.orEmpty()
-    },
-    bottomBarButtons = current.bottomBarButtons.ifBlank {
-        legacy.bottomBarButtons?.takeIf { it.isNotBlank() }.orEmpty()
-    },
-    titleBarActions = current.titleBarActions.ifBlank {
-        legacy.titleBarActions?.takeIf { it.isNotBlank() }.orEmpty()
-    },
+internal val DEFAULT_ENABLED_READ_BUTTON_IDS = setOf(
+    "search",
+    "auto_page",
+    "catalog",
+    "read_aloud",
+    "setting",
 )
 
 internal fun parseReadButtonConfig(
     raw: String?,
     ids: List<String> = ReadMenuActionIds,
-    defaultEnabled: Set<String> = setOf("search", "auto_page", "catalog", "read_aloud", "setting"),
+    defaultEnabled: Set<String> = DEFAULT_ENABLED_READ_BUTTON_IDS,
 ): List<ReadBookButtonConfigItem> {
     val items = raw?.split(";")?.mapNotNull { token ->
         val parts = token.split(",")

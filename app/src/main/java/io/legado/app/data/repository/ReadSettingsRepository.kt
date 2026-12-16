@@ -43,14 +43,6 @@ class ReadSettingsRepository(
         )
     }
 
-    internal suspend fun updateAndAwait(transform: (ReadSettings) -> ReadSettings) {
-        AppConfigStore.atomicUpdateAndAwait(
-            read = { it.toReadSettings() },
-            toPrefMap = ReadSettings::toGatewayPrefMap,
-            transform = transform,
-        )
-    }
-
     suspend fun setScreenOrientation(value: String) =
         settingsRepository.putString(PreferKey.screenOrientation, value)
 
