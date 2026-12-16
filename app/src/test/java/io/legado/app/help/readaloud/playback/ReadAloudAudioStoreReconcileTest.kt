@@ -29,12 +29,17 @@ class ReadAloudAudioStoreReconcileTest {
 
     private val bookUrl = "local:reconcile"
 
-    private fun dirOf(app: Application): File =
-        File(app.filesDir, "readAloudAudio" + File.separator + MD5Utils.md5Encode16(bookUrl))
+    private fun dirOf(app: Application, url: String = bookUrl): File =
+        File(app.filesDir, "readAloudAudio" + File.separator + MD5Utils.md5Encode16(url))
             .apply { mkdirs() }
 
-    private fun recordOf(chapterIndex: Int, files: String, expected: Int) = ReadAloudAudioDownload(
-        bookUrl = bookUrl,
+    private fun recordOf(
+        chapterIndex: Int,
+        files: String,
+        expected: Int,
+        url: String = bookUrl,
+    ) = ReadAloudAudioDownload(
+        bookUrl = url,
         chapterIndex = chapterIndex,
         title = "第${chapterIndex + 1}章",
         files = files,
@@ -119,6 +124,38 @@ class ReadAloudAudioStoreReconcileTest {
 
             assertEquals(1, result.droppedRecords)
             assertNull(runBlocking { fixture.database.readAloudAudioDownloadDao.getOne(bookUrl, 0) })
+        }
+    }
+
+    @Test
+    fun `全量对账逐个修正所有有记录的书，不只第一本`() {
+        val app = RuntimeEnvironment.getApplication().also { it.injectAsAppCtx() }
+        val otherUrl = "local:reconcile-other"
+        InMemoryAppDatabaseFixture(app).use { fixture ->
+            val dir = dirOf(app)
+            File(dir, "s1.mp3").writeBytes(ByteArray(500))
+            runBlocking {
+                fixture.database.readAloudAudioDownloadDao.upsert(recordOf(0, "s1", 1))
+                // 第二本书目录整个缺失，记录悬空
+                fixture.database.readAloudAudioDownloadDao.upsert(
+                    recordOf(0, "missing", 1, url = otherUrl)
+                )
+            }
+
+            val result = runBlocking { ReadAloudAudioStore.reconcileAll() }
+
+            assertEquals(1, result.droppedRecords)
+            assertTrue(File(dir, "s1.mp3").isFile)
+            assertTrue(
+                runBlocking {
+                    fixture.database.readAloudAudioDownloadDao.getForBook(bookUrl).size
+                } == 1
+            )
+            assertTrue(
+                runBlocking {
+                    fixture.database.readAloudAudioDownloadDao.getForBook(otherUrl).isEmpty()
+                }
+            )
         }
     }
 

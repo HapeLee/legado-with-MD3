@@ -6,11 +6,13 @@ import io.legado.app.constant.AppLog
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.ReadAloudAudioDownload
 import io.legado.app.utils.MD5Utils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import splitties.init.appCtx
 import java.io.File
 import java.io.FileOutputStream
@@ -336,6 +338,42 @@ object ReadAloudAudioStore {
             droppedRecords = dropped,
         )
     }
+
+    /**
+     * 对所有留有下载记录的书各做一次 [reconcile]，返回合计结果。
+     *
+     * 只在打开某本书的下载面板时对账，修不到用户没点开的书：磁盘文件被系统/清理软件删掉，
+     * 或换机恢复只带回记录没带回音频时，目录页和面板会一直显示「已下载」。启动与恢复完成后
+     * 各跑一次全量对账；播放进行中不调用（调用方自行判断）。
+     */
+    suspend fun reconcileAll(orphanGraceMs: Long = 60_000L): ReconcileResult =
+        withContext(Dispatchers.IO) {
+            val bookUrls = appDb.readAloudAudioDownloadDao.all().map { it.bookUrl }.distinct()
+            if (bookUrls.isEmpty()) return@withContext ReconcileResult()
+            var missing = 0
+            var orphan = 0
+            var parts = 0
+            var removedBytes = 0L
+            var repaired = 0
+            var dropped = 0
+            bookUrls.forEach { bookUrl ->
+                val result = reconcile(bookUrl, orphanGraceMs)
+                missing += result.missingFiles
+                orphan += result.orphanFiles
+                parts += result.partFiles
+                removedBytes += result.removedBytes
+                repaired += result.repairedRecords
+                dropped += result.droppedRecords
+            }
+            ReconcileResult(
+                missingFiles = missing,
+                orphanFiles = orphan,
+                partFiles = parts,
+                removedBytes = removedBytes,
+                repairedRecords = repaired,
+                droppedRecords = dropped,
+            )
+        }
 }
 
 /** 这一批音频文件的总字节；缺失的文件按 0 计，不抛。 */

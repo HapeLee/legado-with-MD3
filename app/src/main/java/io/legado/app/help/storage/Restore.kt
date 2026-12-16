@@ -166,8 +166,12 @@ object Restore : KoinComponent {
                 .filter { book -> book.isLocal }
                 .forEach { book -> book.coverUrl = LocalBook.getCoverPath(book) }
             val booksToDelete = restorePlan.booksToDelete
-            appDb.runInTransaction {
+            appDb.withTransaction {
                 if (booksToDelete.isNotEmpty()) {
+                    // 派生表清理与书籍行删除必须在同一个事务提交：先删书行再在事务外清理，
+                    // 两步之间崩溃会留下无书可依的孤儿，下次恢复 booksToDelete 已为空而无法补清。
+                    // 先清派生表再删书行；中途崩溃整体回滚，下次仍会进入本分支。
+                    BookAssetsCleaner(appDb).deleteInTransaction(booksToDelete.map { it.bookUrl })
                     appDb.bookDao.delete(*booksToDelete.toTypedArray())
                 }
                 if (restorePlan.booksToUpdate.isNotEmpty()) {
@@ -178,10 +182,11 @@ object Restore : KoinComponent {
                 }
             }
             if (booksToDelete.isNotEmpty()) {
-                val urls = booksToDelete.map { it.bookUrl }
-                // 恢复时被删掉的书同样要清派生表、章节与下载音频，否则同 URL 重新导入会命中旧数据
-                BookAssetsCleaner(appDb).deleteWithTransaction(urls)
-                urls.forEach { ReadAloudAudioStore.deleteAudioDir(it) }
+                // 音频目录在文件系统上，事务回滚不了它；放在数据库事务提交之后删，失败重试无副作用
+                booksToDelete.forEach {
+                    runCatching { ReadAloudAudioStore.deleteAudioDir(it.bookUrl) }
+                        .onFailure { e -> AppLog.put("删除朗读音频目录失败：${it.bookUrl}", e) }
+                }
             }
         }
         // 书签与划线/想法笔记（book_marks）视为一体，统一受既有 bookmark 忽略项控制
@@ -733,6 +738,12 @@ object Restore : KoinComponent {
             return
         }
         get<ReadAloudBackupRepository>().restore(bundle)
+        // 备份只带下载记录、不带音频文件；恢复后按磁盘核对一遍，避免面板与阅读页长期显示
+        // 不存在的“已下载”章节。播放进行中不打扰，交给下次启动或面板打开时对账。
+        if (!ReadAloudAudioStore.progress.value.running) {
+            runCatching { ReadAloudAudioStore.reconcileAll() }
+                .onFailure { e -> AppLog.put("恢复朗读配置后对账音频记录失败", e) }
+        }
     }
 
     private inline fun <reified T> fileToListT(path: String, fileName: String): List<T>? {

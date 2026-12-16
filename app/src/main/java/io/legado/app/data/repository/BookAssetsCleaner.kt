@@ -21,13 +21,7 @@ class BookAssetsCleaner(
     private val database: AppDatabase,
 ) {
 
-    /** 自带事务，给不在事务里的调用方用。 */
-    suspend fun deleteWithTransaction(bookUrls: Collection<String>) {
-        if (bookUrls.isEmpty()) return
-        database.withTransaction { deleteInTransaction(bookUrls) }
-    }
-
-    /** 调用方已持有事务时用这个。 */
+    /** 调用方必须与书籍行删除放在同一个事务里，避免中间崩溃留下派生孤儿。 */
     suspend fun deleteInTransaction(bookUrls: Collection<String>) {
         bookUrls.forEach { bookUrl ->
             database.bookChapterDao.delByBook(bookUrl)
