@@ -5,7 +5,9 @@ import androidx.compose.foundation.focusable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -46,20 +48,28 @@ internal fun MochiOverlayAccessibility(visible: Boolean) {
 }
 
 @Composable
-internal fun mochiOverlayContentModifier(onDismiss: () -> Unit, title: String? = null): Modifier {
+internal fun mochiOverlayContentModifier(
+    onDismiss: () -> Unit,
+    title: String? = null,
+    dismissible: Boolean = true,
+): Modifier {
     val close = stringResource(R.string.close)
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    val currentDismissible by rememberUpdatedState(dismissible)
     val focus = remember { FocusRequester() }
     LaunchedEffect(focus) { focus.requestFocus() }
     return Modifier
         .semantics {
             isTraversalGroup = true
             if (!title.isNullOrBlank()) paneTitle = title
-            dismiss(label = close) { onDismiss(); true }
+            if (currentDismissible) {
+                dismiss(label = close) { currentOnDismiss(); true }
+            }
         }
         .focusRequester(focus)
         .onPreviewKeyEvent {
             if (it.key == Key.Escape) {
-                if (it.type == KeyEventType.KeyUp) onDismiss()
+                if (currentDismissible && it.type == KeyEventType.KeyUp) currentOnDismiss()
                 true
             } else false
         }
