@@ -27,6 +27,11 @@ class AiChatRepository(
         aiChatDao.getConversation(id)
     }
 
+    override suspend fun getSelectedMessages(conversationId: String): List<AiChatMessage> =
+        withContext(Dispatchers.IO) {
+            aiChatDao.getSelectedMessages(conversationId)
+        }
+
     override suspend fun createConversation(title: String): AiChatConversation = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         AiChatConversation(
@@ -42,11 +47,12 @@ class AiChatRepository(
         role: String,
         parts: List<AiMessagePart>,
         parentMessageId: String?,
-        thinkingDuration: Int
+        thinkingDuration: Int,
+        messageId: String?
     ): AiChatMessage = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         AiChatMessage(
-            id = newId("message"),
+            id = messageId ?: newId("message"),
             conversationId = conversationId,
             role = role,
             partsJson = AiMessagePartJson.encode(parts),
@@ -66,7 +72,8 @@ class AiChatRepository(
         role: String,
         parts: List<AiMessagePart>,
         parentMessageId: String,
-        thinkingDuration: Int
+        thinkingDuration: Int,
+        messageId: String?
     ): AiChatMessage = withContext(Dispatchers.IO) {
         val branchCount = aiChatDao.countBranches(parentMessageId)
         val now = System.currentTimeMillis()
@@ -76,7 +83,7 @@ class AiChatRepository(
             aiChatDao.insertMessage(sibling.copy(isSelected = false))
         }
         AiChatMessage(
-            id = newId("message"),
+            id = messageId ?: newId("message"),
             conversationId = conversationId,
             role = role,
             partsJson = AiMessagePartJson.encode(parts),

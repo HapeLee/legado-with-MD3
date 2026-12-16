@@ -10,20 +10,23 @@ interface AiChatGateway {
     fun observeMessages(conversationId: String): Flow<List<AiChatMessage>>
     fun observeSelectedMessages(conversationId: String): Flow<List<AiChatMessage>>
     suspend fun getConversation(id: String): AiChatConversation?
+    suspend fun getSelectedMessages(conversationId: String): List<AiChatMessage>
     suspend fun createConversation(title: String = "New Chat"): AiChatConversation
     suspend fun saveMessage(
         conversationId: String,
         role: String,
         parts: List<AiMessagePart>,
         parentMessageId: String? = null,
-        thinkingDuration: Int = 0
+        thinkingDuration: Int = 0,
+        messageId: String? = null
     ): AiChatMessage
     suspend fun saveRegeneratedMessage(
         conversationId: String,
         role: String,
         parts: List<AiMessagePart>,
         parentMessageId: String,
-        thinkingDuration: Int = 0
+        thinkingDuration: Int = 0,
+        messageId: String? = null
     ): AiChatMessage
     suspend fun selectBranch(messageId: String)
     suspend fun getBranches(parentMessageId: String): List<AiChatMessage>

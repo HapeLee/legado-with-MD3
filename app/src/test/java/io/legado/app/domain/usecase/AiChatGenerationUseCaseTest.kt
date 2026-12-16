@@ -11,6 +11,7 @@ import io.legado.app.data.repository.AiMemoryRepository
 import io.legado.app.data.repository.AiProfileRepository
 import io.legado.app.domain.gateway.AiTextGateway
 import io.legado.app.domain.gateway.AiToolGateway
+import io.legado.app.domain.model.AiChatReadingContext
 import io.legado.app.domain.model.AiGenerateRequest
 import io.legado.app.domain.model.AiMessageRole
 import io.legado.app.domain.model.AiPromptTemplate
@@ -20,7 +21,6 @@ import io.legado.app.domain.model.AiReasoningLevel
 import io.legado.app.domain.model.AiTaskType
 import io.legado.app.domain.model.AiToolCall
 import io.legado.app.domain.model.AiToolDefinition
-import io.legado.app.ui.ai.chat.AiReadingContext
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -85,7 +85,7 @@ class AiChatGenerationUseCaseTest {
             history = emptyList(),
             reasoningLevel = AiReasoningLevel.AUTO,
             conversationId = "chat",
-            readingContext = AiReadingContext("https://example.com/book", "Test Book"),
+            readingContext = AiChatReadingContext("https://example.com/book", "Test Book"),
         )
 
         val systemPrompt = request.messages.single { it.role == AiMessageRole.SYSTEM }.content

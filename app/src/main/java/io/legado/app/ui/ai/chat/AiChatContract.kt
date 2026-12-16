@@ -1,6 +1,7 @@
 package io.legado.app.ui.ai.chat
 
 import androidx.compose.runtime.Stable
+import io.legado.app.domain.model.AiChatReadingContext
 import io.legado.app.domain.model.AiMessagePart
 import io.legado.app.domain.model.AiReasoningLevel
 import kotlinx.collections.immutable.ImmutableList
@@ -13,18 +14,11 @@ data class AiChatUiState(
     val currentConversationId: String? = null,
     val reasoningLevel: AiReasoningLevel = AiReasoningLevel.AUTO,
     val isSending: Boolean = false,
+    val isRunActive: Boolean = false,
+    val activeRunId: String? = null,
     val streamingMessage: AiChatMessageUi? = null,
     val pendingToolConfirmation: AiToolConfirmationUi? = null,
-    val readingContext: AiReadingContext? = null
-)
-
-@Stable
-data class AiReadingContext(
-    val bookUrl: String,
-    val bookName: String,
-    val bookAuthor: String = "",
-    val chapterIndex: Int? = null,
-    val chapterTitle: String = ""
+    val readingContext: AiChatReadingContext? = null
 )
 
 @Stable
@@ -67,6 +61,7 @@ data class AiChatBookResultUi(
 
 @Stable
 data class AiToolConfirmationUi(
+    val runId: String,
     val title: String,
     val description: String
 )
@@ -75,15 +70,15 @@ sealed interface AiChatIntent {
     data object NewConversation : AiChatIntent
     data class SelectConversation(val id: String) : AiChatIntent
     data class SendMessage(val content: String) : AiChatIntent
-    data object StopGenerating : AiChatIntent
-    data object ConfirmPendingTool : AiChatIntent
-    data object RejectPendingTool : AiChatIntent
+    data class StopGenerating(val runId: String) : AiChatIntent
+    data class ConfirmPendingTool(val runId: String) : AiChatIntent
+    data class RejectPendingTool(val runId: String) : AiChatIntent
     data class UpdateReasoningLevel(val level: AiReasoningLevel) : AiChatIntent
     data class RegenerateMessage(val messageId: String) : AiChatIntent
     data class SwitchBranch(val messageId: String) : AiChatIntent
     data class DeleteConversation(val id: String) : AiChatIntent
     data class RenameConversation(val id: String, val title: String) : AiChatIntent
-    data class SetReadingContext(val context: AiReadingContext?) : AiChatIntent
+    data class SetReadingContext(val context: AiChatReadingContext?) : AiChatIntent
 }
 
 sealed interface AiChatEffect {
