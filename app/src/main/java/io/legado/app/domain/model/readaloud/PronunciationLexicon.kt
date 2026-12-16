@@ -29,6 +29,19 @@ object PronunciationLexicon {
     @Volatile
     private var loaded: Boolean = false
 
+    /** 见 [update]：每次重编译刷新。 */
+    @Volatile
+    private var currentFingerprint: String = ""
+
+    /**
+     * 当前生效规则的指纹，空规则表返回空串。
+     *
+     * 纠音只改送读文本，音频字节随规则内容变化，所以缓存键必须包含它；
+     * 不能只带 [VERSION]——那条常量只在算法升级时手动改，用户改一条多音字规则不会动。
+     * 空表返回空串是为了保持未配置纠音时的旧缓存文件名不变。
+     */
+    val fingerprint: String get() = currentFingerprint
+
     /** 当前生效的规则条数，供设置页回显。 */
     val ruleCount: Int get() = compiled.size
 
@@ -42,8 +55,22 @@ object PronunciationLexicon {
         val signature = entries.hashCode()
         if (loaded && signature == loadedSignature) return
         compiled = compile(entries)
+        currentFingerprint = fingerprintOf(compiled)
         loadedSignature = signature
         loaded = true
+    }
+
+    private fun fingerprintOf(rules: List<Rule>): String {
+        if (rules.isEmpty()) return ""
+        val digest = java.security.MessageDigest.getInstance("MD5")
+        digest.update(VERSION.toByteArray(Charsets.UTF_8))
+        rules.forEach { rule ->
+            digest.update(0.toByte())
+            digest.update(rule.from.toByteArray(Charsets.UTF_8))
+            digest.update(1.toByte())
+            digest.update(rule.to.toByteArray(Charsets.UTF_8))
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     /** 纯函数版本，便于单测与「先编译后装载」的调用方。 */

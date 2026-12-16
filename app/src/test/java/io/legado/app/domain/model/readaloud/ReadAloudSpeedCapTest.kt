@@ -33,6 +33,19 @@ class ReadAloudSpeedCapTest {
     }
 
     @Test
+    fun `clampRateCapsActualRateAtUserCap`() {
+        assertEquals(2.0f, ReadAloudSpeedLimit.clampRate(8.5f, 2.0f), 0.001f)
+        assertEquals(3.0f, ReadAloudSpeedLimit.clampRate(3.0f, 8.0f), 0.001f)
+        assertEquals(8.5f, ReadAloudSpeedLimit.clampRate(8.5f, 0f), 0.001f)
+    }
+
+    @Test
+    fun `systemTtsMaxMatchesEngineCeiling`() {
+        assertEquals(4.0f, ReadAloudSpeedLimit.SYSTEM_TTS_MAX, 0.001f)
+        assertEquals(35, ReadAloudSpeedLimit.sliderMax(ReadAloudSpeedLimit.SYSTEM_TTS_MAX))
+    }
+
+    @Test
     fun `sliderMaxMatchesCapForWholeRange`() {
         // 上限滑块按 0.1× 刻度存，换算回滑杆档位必须能对齐（8.5× → 80）
         assertEquals(80, ReadAloudSpeedLimit.sliderMax(8.5f))

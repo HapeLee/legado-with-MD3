@@ -33,6 +33,9 @@ internal interface CloudTtsProvider {
     /**
      * 直接把 WAV 边收边写进 [output]；返回 false 表示不支持，调用方回落 [synthesize]。
      * 只有目标格式为 wav 时才会被调用。写入方负责在异常时清掉半截文件。
+     *
+     * 预留的扩展点：内置 provider 目前均未覆盖，统一返回 false，
+     * 合成仍走 [synthesize] 整段拿到音频后落盘，起播要等整段合成完成。
      */
     fun streamTo(
         engine: CloudTtsEngine,
@@ -89,7 +92,7 @@ internal fun CloudTtsSynthesisRequest.normalizedFor(
         ?: profile.audioFormats.first()
     return copy(
         format = format,
-        speed = if (controls.speed) speed else 1f,
+        speed = if (controls.speed) speed.coerceIn(profile.speedRange) else 1f,
         pitch = if (controls.pitch) pitch else 1f,
         volume = if (controls.volume) volume else 1f,
         instructions = if (controls.instructions) instructions else "",
@@ -130,8 +133,13 @@ internal fun Response.requireCloudTtsSuccessful(providerName: String): Response 
     if (isSuccessful) return this
     val rawBody = runCatching { body.string() }.getOrDefault("")
     val detail = CloudTtsErrorSanitizer.sanitize(rawBody)
-    val suffix = detail.takeIf(String::isNotBlank)?.let { "：$it" }.orEmpty()
-    error("$providerName 请求失败：HTTP $code$suffix")
+    // 保留状态码与 Retry-After，交给 TtsFailure / TtsRetryPolicy 分类：
+    // 压成一句普通字符串的话，429 退避、鉴权/参数错误不重试、审核拦截都会失效。
+    throw TtsHttpStatusException(
+        code = code,
+        retryAfterSeconds = parseRetryAfterSeconds(header("Retry-After")),
+        bodyHead = listOf(providerName, detail).filter { it.isNotBlank() }.joinToString("："),
+    )
 }
 
 internal fun String.escapeXml(): String = buildString(length) {

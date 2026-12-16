@@ -16,6 +16,7 @@ import io.legado.app.constant.IntentAction
 import io.legado.app.data.entities.VoiceEffectPreset
 import io.legado.app.domain.gateway.ReadAloudSettingsGateway
 import io.legado.app.domain.model.readaloud.ReadAloudPlaybackCursor
+import io.legado.app.domain.model.readaloud.ReadAloudSpeedLimit
 import io.legado.app.domain.model.readaloud.ReadAloudVoice
 import io.legado.app.domain.model.readaloud.SpeechEngineRoute
 import io.legado.app.domain.model.readaloud.SpeechVoiceRouter
@@ -61,11 +62,17 @@ class TTSReadAloudService : BaseReadAloudService(), KoinComponent {
         // 跟随系统时引擎按系统设置的 TTS 默认速率播，这里仍报 1f：
         // 没有公开 API 能读引擎默认速率，媒体通知的进度/时长估算按 1× 折算是已知偏差，
         // 偏差随系统语速线性放大（见 BaseReadAloudService 的 mediaProgressPositionMs / seekToMediaPosition）
-        get() = if (ReadConfig.ttsFollowSys) 1f else (speechRateSetting + 5) / 10f
+        get() = if (ReadConfig.ttsFollowSys) 1f else SystemTtsRateCeiling.clamp(requestedGlobalSpeechRate())
 
     private val readAloudSettingsGateway: ReadAloudSettingsGateway by inject()
     @Volatile
     private var speechRateSetting: Int = 5
+    @Volatile
+    private var playbackSpeedCap: Float = 0f
+
+    /** 滑块档位换算出的全局语速，先按用户设置的倍速上限夹取，再过系统 TTS 的 4× 上限。 */
+    private fun requestedGlobalSpeechRate(): Float =
+        ReadAloudSpeedLimit.clampRate((speechRateSetting + 5) / 10f, playbackSpeedCap)
 
     private var textToSpeech: TextToSpeech? = null
     private var ttsInitFinish = false
@@ -130,9 +137,15 @@ class TTSReadAloudService : BaseReadAloudService(), KoinComponent {
     override fun onCreate() {
         super.onCreate()
         speechRateSetting = readAloudSettingsGateway.currentSettings.ttsSpeechRate
+        playbackSpeedCap = readAloudSettingsGateway.currentSettings.playbackSpeedCap
         lifecycleScope.launch {
             readAloudSettingsGateway.settings.collect {
                 speechRateSetting = it.ttsSpeechRate
+                if (playbackSpeedCap != it.playbackSpeedCap) {
+                    playbackSpeedCap = it.playbackSpeedCap
+                    // 上限调低后当前会话也要立刻按新上限播，不能等用户再拖一次滑杆
+                    upSpeechRate(reset = false)
+                }
             }
         }
         initTts()
@@ -718,6 +731,7 @@ class TTSReadAloudService : BaseReadAloudService(), KoinComponent {
             characterRate = config.speechRate,
             characterPitch = config.pitch,
             speechRateSetting = speechRateSetting,
+            playbackSpeedCap = playbackSpeedCap,
             effect = effect,
         ).let { it.rate to it.pitch }
     }
@@ -802,7 +816,7 @@ class TTSReadAloudService : BaseReadAloudService(), KoinComponent {
         // 显式下发 1f 会把系统滑杆的设置覆盖掉。若之前下发过自定义语速，
         // 切换开关会经 upSpeechRate(reset=true) 重建引擎来恢复默认。
         if (!ReadConfig.ttsFollowSys) {
-            val requested = (speechRateSetting + 5) / 10f
+            val requested = requestedGlobalSpeechRate()
             val rate = SystemTtsRateCeiling.clamp(requested)
             if (SystemTtsRateCeiling.isClamped(requested)) notifyRateCeilingOnce(requested)
             if (rate != appliedSpeechRate) {
@@ -844,7 +858,7 @@ class TTSReadAloudService : BaseReadAloudService(), KoinComponent {
         } else {
             // 与 applyPreset/applyDefaultPreset 同一口径：滑块刻度换算出的倍率也过上限，
             // 否则以后把滑块上限调大，这一条会成为绕过 4× 夹断的第三条下发点
-            val requested = (speechRateSetting + 5) / 10f
+            val requested = requestedGlobalSpeechRate()
             val speechRate = SystemTtsRateCeiling.clamp(requested)
             if (SystemTtsRateCeiling.isClamped(requested)) notifyRateCeilingOnce(requested)
             appliedSpeechRate = speechRate
@@ -1140,6 +1154,7 @@ class TTSReadAloudService : BaseReadAloudService(), KoinComponent {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == IntentAction.play) {
             speechRateSetting = readAloudSettingsGateway.currentSettings.ttsSpeechRate
+            playbackSpeedCap = readAloudSettingsGateway.currentSettings.playbackSpeedCap
         }
         return super.onStartCommand(intent, flags, startId)
     }
@@ -1206,13 +1221,16 @@ internal fun cueSpeechPreset(
     characterPitch: Float?,
     speechRateSetting: Int,
     effect: VoiceEffectPreset?,
+    playbackSpeedCap: Float = 0f,
 ): CueSpeechPreset {
     // 跟随系统时全局语速为 null：引擎默认速率就是系统设置里的 TTS 语速，
     // 显式 setSpeechRate（哪怕 1f）会把它覆盖掉
     val globalRate = if (followSys) null else (speechRateSetting + 5) / 10f
     val baseRate = characterRate ?: globalRate
     return CueSpeechPreset(
-        rate = baseRate?.let { VoiceEffectAudio.speedOf(effect, it) },
+        // 用户倍速上限对「角色预设」与「全局语速」一视同仁；系统 4× 硬上限由下发点单独夹并提示
+        rate = baseRate?.let { VoiceEffectAudio.speedOf(effect, it) }
+            ?.let { ReadAloudSpeedLimit.clampRate(it, playbackSpeedCap) },
         pitch = VoiceEffectAudio.pitchOf(effect, characterPitch ?: 1f),
     )
 }

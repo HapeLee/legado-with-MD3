@@ -74,6 +74,23 @@ class PronunciationLexiconTest {
     }
 
     @Test
+    fun `fingerprintIsEmptyWithoutRulesAndChangesWithContent`() {
+        PronunciationLexicon.update(emptySet())
+        assertEquals("", PronunciationLexicon.fingerprint)
+        PronunciationLexicon.update(setOf(rule("重", "zhòng")))
+        val first = PronunciationLexicon.fingerprint
+        assertTrue(first.isNotEmpty())
+        // 同内容重复装载指纹不变
+        PronunciationLexicon.update(setOf(rule("重", "zhòng")))
+        assertEquals(first, PronunciationLexicon.fingerprint)
+        // 改读法必须换指纹，否则音频缓存会命中旧读音
+        PronunciationLexicon.update(setOf(rule("重", "chóng")))
+        assertTrue(first != PronunciationLexicon.fingerprint)
+        PronunciationLexicon.update(emptySet())
+        assertEquals("", PronunciationLexicon.fingerprint)
+    }
+
+    @Test
     fun `replaceKeepsTextUntouchedWhenNoRuleMatches`() {
         PronunciationLexicon.update(setOf(rule("乙", "yǐ")))
         val text = "甲说：今天不下雨。"

@@ -331,7 +331,17 @@ class ReadAloudPlayerCoordinator(
     }
 
     suspend fun setSpeed(value: Int) {
-        readAloudSettingsGateway.update { it.copy(ttsSpeechRate = coerceReadAloudSpeed(value)) }
+        // 除了界面滑杆，外部改设置、旧面板调用也会走这里：落到存储前按当前上限夹一次，
+        // 存进去的档位不能超过滑杆能显示的最大值。
+        val maxSlider = ReadAloudSpeedLimit.sliderMax(
+            ReadAloudSpeedLimit.cap(
+                ReadAloud.maxPlaybackSpeed,
+                readAloudSettingsGateway.currentSettings.playbackSpeedCap,
+            )
+        )
+        readAloudSettingsGateway.update {
+            it.copy(ttsSpeechRate = value.coerceIn(READ_ALOUD_SPEED_MIN, maxSlider))
+        }
         ReadAloud.upTtsSpeechRate(application)
     }
 

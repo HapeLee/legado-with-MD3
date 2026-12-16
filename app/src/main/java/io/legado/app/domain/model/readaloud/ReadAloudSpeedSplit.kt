@@ -26,10 +26,22 @@ object ReadAloudSpeedSplit {
         globalRate: Float,
         enabled: Boolean,
         supportsSynthesisSpeed: Boolean,
-    ): Float = when {
-        !enabled || !supportsSynthesisSpeed -> 1f
-        globalRate <= 1f -> globalRate.coerceAtLeast(0.1f)
-        else -> globalRate.coerceAtMost(SYNTHESIS_MAX)
+        voiceSpeed: Float = 1f,
+        speedRange: ClosedFloatingPointRange<Float> = 0.1f..8f,
+    ): Float {
+        val requested = when {
+            !enabled || !supportsSynthesisSpeed -> 1f
+            globalRate <= 1f -> globalRate.coerceAtLeast(0.1f)
+            else -> globalRate.coerceAtMost(SYNTHESIS_MAX)
+        }
+        if (!enabled || !supportsSynthesisSpeed) return 1f
+        // 合成请求下发的是 voiceSpeed * requested，provider 只接受 speedRange 内的值。
+        // 夹取之后真正生效的倍率是 applied / voiceSpeed；播放端必须除以这个值，
+        // 合成端 × 播放端才能严格还原 voiceSpeed * globalRate。
+        // 非法音色语速按 1× 处理，与 CloudTtsAudioSynthesizer 的请求侧口径一致。
+        val safeVoiceSpeed = voiceSpeed.takeIf { it.isFinite() && it > 0f } ?: 1f
+        val applied = (safeVoiceSpeed * requested).coerceIn(speedRange)
+        return applied / safeVoiceSpeed
     }
 
     /**

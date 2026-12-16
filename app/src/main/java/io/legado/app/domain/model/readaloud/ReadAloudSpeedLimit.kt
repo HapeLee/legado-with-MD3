@@ -11,13 +11,19 @@ import kotlin.math.roundToInt
  * 这样 Compose 界面不必引用 Media3 的播放实现类。
  */
 object ReadAloudSpeedLimit {
-    /** 系统 TTS 直读：沿用现有滑杆上限 8.5×。 */
-    const val SYSTEM_TTS_MAX = 8.5f
+    /**
+     * 系统 TTS 直读的滑杆上限。
+     *
+     * 与 `SystemTtsRateCeiling.MAX_RATE`（4.0×，TextToSpeech.setSpeechRate 的可用上限）
+     * 保持同一数值：滑杆放得比引擎上限高，界面显示的倍率、进度估算和实际出声就会对不上。
+     */
+    const val SYSTEM_TTS_MAX = 4.0f
 
     /**
      * 把倍率上限换算成 `ttsSpeechRate` 的滑杆档位。
      *
-     * 滑杆档位与倍率的换算是 `(v + 5) / 10`，所以 8.0× 对应 75、8.5× 对应 80。
+     * 滑杆档位与倍率的换算是 `(v + 5) / 10`，所以 8.0× 对应 75、8.5× 对应 80，
+     * 4.0× 对应 35。
      */
     fun sliderMax(maxSpeed: Float): Int =
         ((maxSpeed * 10f) - 5f).roundToInt().coerceIn(0, 80)
@@ -30,4 +36,13 @@ object ReadAloudSpeedLimit {
      */
     fun cap(linkMax: Float, userCap: Float): Float =
         if (userCap <= 0f) linkMax else minOf(linkMax, userCap)
+
+    /**
+     * 把服务端实际使用的倍率夹进用户上限（[userCap] <= 0 表示不限制）。
+     *
+     * 上限不能只约束界面滑杆：滑杆上限调低时已保存的 `ttsSpeechRate` 不会变，
+     * 播放服务若直接读原值，显示 2× 却仍按 8× 播。
+     */
+    fun clampRate(rate: Float, userCap: Float): Float =
+        if (userCap <= 0f) rate else minOf(rate, userCap)
 }

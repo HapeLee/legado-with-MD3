@@ -15,6 +15,7 @@ import io.legado.app.domain.model.readaloud.profile
 import io.legado.app.utils.GSON
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -62,6 +63,7 @@ class CloudTtsAudioSynthesizer internal constructor(
         request: CloudTtsSynthesisRequest,
         output: File,
     ): Boolean = withContext(Dispatchers.IO) {
+        providerByEngineId[engine.id] = engine.provider
         CloudTtsSynthesisQuota.with(engine) {
             writeAudio(
                 engine = engine,
@@ -86,9 +88,12 @@ class CloudTtsAudioSynthesizer internal constructor(
          */
         synthesisSpeedMultiplier: Float = 1f,
     ): Boolean = withContext(Dispatchers.IO) {
-        val engine = engineGateway.get(voice.engineId) ?: return@withContext false
-        if (!engine.enabled) return@withContext false
-        providerByEngineId = providerByEngineId + (engine.id to engine.provider)
+        // 引擎不存在/停用属于配置问题：抛出而不是返回 false，调度层才能按 Config（不重试）
+        // 当场回落到其它引擎，并给出真实原因。
+        val engine = engineGateway.get(voice.engineId)
+            ?: throw IllegalArgumentException("云 TTS 引擎不存在")
+        require(engine.enabled) { "云 TTS 引擎已停用" }
+        providerByEngineId[engine.id] = engine.provider
         val config = runCatching {
             GSON.fromJson(voice.traitsJson, CloudTtsVoiceConfig::class.java)
         }.onFailure {
@@ -131,8 +136,11 @@ class CloudTtsAudioSynthesizer internal constructor(
                     role = config.role,
                     instructions = instructions,
                     // 音色自己的 speed 与全局拆分倍数相乘：前者是「这条音色听起来多快」，
-                    // 后者是「全局倍速里交给合成端的那段」，两者语义独立
-                    speed = (config.speed * synthesisSpeedMultiplier).coerceIn(0.1f, 8f),
+                    // 后者是「全局倍速里交给合成端的那段」，两者语义独立。
+                    // 乘积按 provider 声明的取值区间夹取，不能等到 provider 的 require 抛异常；
+                    // 非法音色语速（<=0 / NaN）按 1× 处理，与 ReadAloudSpeedSplit 的口径一致。
+                    speed = ((config.speed.takeIf { it.isFinite() && it > 0f } ?: 1f) *
+                        synthesisSpeedMultiplier).coerceIn(engine.provider.profile.speedRange),
                     pitch = config.pitch,
                     volume = config.volume,
                     format = config.format,
@@ -144,20 +152,32 @@ class CloudTtsAudioSynthesizer internal constructor(
     }
 
     /**
-     * 该音色所在引擎是否接受语速参数。
+     * 该音色所在云引擎允许的合成端语速区间；不支持语速参数或 provider 未知时返回 null。
      *
-     * 播放端要靠它算「合成端承担了多少」，判断口径必须与 [normalizedFor] 完全一致，
-     * 否则会出现「合成端没变速、播放端却少变速」的整章慢放。
-     *
-     * 引擎查询是挂起函数，而播放参数是同步算的，所以这里只读合成时顺手记下的缓存；
-     * 缓存里没有（这一章还没合成过）就按不支持处理——保守方向是「播放端全量变速」，
-     * 也就是旧行为，不会出现语速翻倍。
+     * 能力来自 [preloadProviderTypes] 预加载的引擎表（以及每次 [synthesize] 的刷新），
+     * 播放端与缓存键都用它算「合成端承担了多少」，口径与 [normalizedFor] 完全一致。
      */
-    fun supportsSynthesisSpeed(voice: ReadAloudVoice): Boolean =
-        providerByEngineId[voice.engineId]?.profile?.controls?.speed == true
+    fun speedRangeFor(voice: ReadAloudVoice): ClosedFloatingPointRange<Float>? {
+        if (voice.engineType != ReadAloudVoice.ENGINE_CLOUD) return null
+        val profile = providerByEngineId[voice.engineId]?.profile ?: return null
+        return if (profile.controls.speed) profile.speedRange else null
+    }
 
-    @Volatile
-    private var providerByEngineId: Map<String, CloudTtsProviderType> = emptyMap()
+    /** 兼容旧调用：引擎是否接受语速参数。 */
+    fun supportsSynthesisSpeed(voice: ReadAloudVoice): Boolean = speedRangeFor(voice) != null
+
+    /**
+     * 预先加载 engineId → provider 映射。
+     *
+     * 不能等第一次合成时才顺手记录：播放端的倍速补偿、缓存键后缀在合成前就要算，
+     * 服务重启后第一节若查不到能力会按「不支持」处理，和合成完后的播放端口径打架。
+     */
+    suspend fun preloadProviderTypes() = withContext(Dispatchers.IO) {
+        val engines = runCatching { engineGateway.getAll() }.getOrNull() ?: return@withContext
+        engines.forEach { providerByEngineId[it.id] = it.provider }
+    }
+
+    private val providerByEngineId = ConcurrentHashMap<String, CloudTtsProviderType>()
 
     /**
      * 落盘统一入口：目标格式为 wav 时先试 provider 的流式写入，不支持再回落整段合成。
@@ -191,6 +211,9 @@ class CloudTtsAudioSynthesizer internal constructor(
         return try {
             registry.get(engine.provider).synthesizeSuspend(engine, request)
         } catch (e: CancellationException) {
+            throw e
+        } catch (e: TtsHttpStatusException) {
+            // 非 2xx 已带状态码与 Retry-After，原样抛出供 TtsFailure 分类
             throw e
         } catch (e: IllegalArgumentException) {
             val raw = e.message ?: e.javaClass.simpleName

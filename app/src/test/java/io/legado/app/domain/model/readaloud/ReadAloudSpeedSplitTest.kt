@@ -79,6 +79,36 @@ class ReadAloudSpeedSplitTest {
         assertRoundTrip(0.6f, part)
     }
 
+    @Test
+    fun `voiceSpeedTimesRequestedIsClampedByProviderRange`() {
+        // 音色自带 1.5×，全局 2×：乘积 3× 被 provider 上界 2× 夹住，实际只生效 2/1.5 倍
+        val part = ReadAloudSpeedSplit.synthesisPart(
+            globalRate = 2f,
+            enabled = true,
+            supportsSynthesisSpeed = true,
+            voiceSpeed = 1.5f,
+            speedRange = 0.5f..2f,
+        )
+        assertEquals(2f / 1.5f, part, 0.001f)
+        assertEquals(1.5f, ReadAloudSpeedSplit.playerPart(2f, part), 0.001f)
+        assertRoundTrip(2f, part)
+    }
+
+    @Test
+    fun `voiceSpeedBelowRangeLowerBoundClampsDown`() {
+        // 音色 0.25× 低于 provider 下界 0.5×：实际生效 0.5×，播放端要补偿回 0.5×
+        val part = ReadAloudSpeedSplit.synthesisPart(
+            globalRate = 1f,
+            enabled = true,
+            supportsSynthesisSpeed = true,
+            voiceSpeed = 0.25f,
+            speedRange = 0.5f..2f,
+        )
+        assertEquals(2f, part, 0.001f)
+        assertEquals(0.5f, ReadAloudSpeedSplit.playerPart(1f, part), 0.001f)
+        assertRoundTrip(1f, part)
+    }
+
     /** 缓存-1：合成端不承担倍速时，键里不该出现倍率，否则改语速就丢整章缓存。 */
     @Test
     fun `cacheKeySuffixIsEmptyWhenSynthesisStaysAtRealTime`() {

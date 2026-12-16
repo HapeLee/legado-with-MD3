@@ -6,6 +6,8 @@ import io.legado.app.domain.model.readaloud.CloudTtsEngine
 import io.legado.app.domain.model.readaloud.CloudTtsProviderType
 import io.legado.app.domain.model.readaloud.CloudTtsSynthesisRequest
 import io.legado.app.domain.model.readaloud.CloudTtsVoiceDescriptor
+import io.legado.app.domain.model.readaloud.ReadAloudVoice
+import io.legado.app.domain.model.readaloud.profile
 import java.io.File
 import java.io.FileOutputStream
 import kotlinx.coroutines.flow.Flow
@@ -154,6 +156,52 @@ class CloudTtsAudioSynthesizerTest {
             assertEquals(0, provider.streamCalls)
             assertEquals(1, provider.synthesizeCalls)
         }
+    }
+
+    @Test fun `停用引擎时抛出配置异常而不是返回false`() = runTest {
+        val disabled = engine(CloudTtsProviderType.AlibabaCloud).copy(enabled = false)
+        val provider = StubProvider(type = CloudTtsProviderType.AlibabaCloud)
+        val synthesizer = CloudTtsAudioSynthesizer(
+            FakeGateway(disabled),
+            CloudTtsProviderRegistry(listOf(provider)),
+        )
+        val voice = ReadAloudVoice(
+            id = "v1",
+            engineType = ReadAloudVoice.ENGINE_CLOUD,
+            engineId = disabled.id,
+            speakerId = "s1",
+            displayName = "音色",
+        )
+        withOutput { output ->
+            val thrown = runCatching {
+                synthesizer.synthesize(voice, "你好", output)
+            }.exceptionOrNull()
+            assertTrue(thrown is IllegalArgumentException)
+            assertEquals("云 TTS 引擎已停用", thrown?.message)
+            assertEquals("停用引擎不得发起合成", 0, provider.synthesizeCalls)
+        }
+    }
+
+    @Test fun `预加载后播放端能查到引擎的语速区间`() = runTest {
+        val synthesizer = CloudTtsAudioSynthesizer(
+            FakeGateway(engine(CloudTtsProviderType.Volcengine)),
+            CloudTtsProviderRegistry(listOf(StubProvider(CloudTtsProviderType.Volcengine))),
+        )
+        val voice = ReadAloudVoice(
+            id = "v1",
+            engineType = ReadAloudVoice.ENGINE_CLOUD,
+            engineId = "eng-1",
+            speakerId = "s1",
+            displayName = "音色",
+        )
+        assertEquals(null, synthesizer.speedRangeFor(voice))
+
+        synthesizer.preloadProviderTypes()
+
+        assertEquals(
+            CloudTtsProviderType.Volcengine.profile.speedRange,
+            synthesizer.speedRangeFor(voice),
+        )
     }
 
     @Test fun `整段合成返回空音频时判失败`() = runTest {

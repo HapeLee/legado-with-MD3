@@ -129,6 +129,30 @@ class CloudTtsProviderCapabilityTest {
     }
 
     @Test
+    fun `Polly 与火山引擎的格式白名单各自独立`() {
+        assertEquals(
+            listOf("mp3", "ogg_vorbis", "wav"),
+            CloudTtsProviderType.AwsPolly.profile.audioFormats,
+        )
+        assertEquals(
+            listOf("mp3", "ogg_opus", "wav", "pcm"),
+            CloudTtsProviderType.Volcengine.profile.audioFormats,
+        )
+        assertFalse("ogg_opus" in CloudTtsProviderType.AwsPolly.profile.audioFormats)
+        assertTrue("ogg_opus" in CloudTtsProviderType.Volcengine.profile.audioFormats)
+    }
+
+    @Test
+    fun `语速按 provider 区间夹断`() {
+        assertEquals(4f, request(speed = 99f).normalizedFor(CloudTtsProviderType.OpenAiSpeech).speed, 0.0001f)
+        assertEquals(0.25f, request(speed = 0.01f).normalizedFor(CloudTtsProviderType.OpenAiSpeech).speed, 0.0001f)
+        assertEquals(2f, request(speed = 5f).normalizedFor(CloudTtsProviderType.BreezeTts).speed, 0.0001f)
+        assertEquals(0.5f, request(speed = 0.01f).normalizedFor(CloudTtsProviderType.FishAudio).speed, 0.0001f)
+        assertEquals(3f, request(speed = 5f).normalizedFor(CloudTtsProviderType.Volcengine).speed, 0.0001f)
+        assertEquals(0.2f, request(speed = 0.01f).normalizedFor(CloudTtsProviderType.Volcengine).speed, 0.0001f)
+    }
+
+    @Test
     fun `不读取模型的 provider 不渲染模型输入`() {
         assertFalse(CloudTtsProviderType.AzureSpeech.profile.modelInputEnabled)
         assertFalse(CloudTtsProviderType.Volcengine.profile.modelInputEnabled)

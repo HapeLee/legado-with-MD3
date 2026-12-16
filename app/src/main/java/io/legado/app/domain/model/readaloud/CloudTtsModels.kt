@@ -46,10 +46,19 @@ data class CloudTtsControlCapabilities(
     val pitch: Boolean = false,
     val volume: Boolean = false,
     val instructions: Boolean = false,
+    /**
+     * 是否为时间锚点（字词边界）扩展点。
+     * 内置 provider 目前均未实现，声明为 true 前需要 provider 返回有效的 [CloudTtsAudio.boundaries]；
+     * 当前朗读时间轴只按字符比例估算，不读取该字段。
+     */
     val boundaries: Boolean = false,
 )
 
-/** 单句内的时间边界，用于按真实播放进度高亮而不是按字符比例反推。 */
+/**
+ * 单句内的时间边界，用于按真实播放进度高亮而不是按字符比例反推。
+ *
+ * 预留的扩展点：内置 provider 目前不产出该数据，[CloudTtsAudio.boundaries] 恒为空。
+ */
 data class CloudTtsBoundary(
     val offsetInText: Int,
     val startMs: Long,
@@ -67,6 +76,11 @@ data class CloudTtsProviderProfile(
     val audioFormats: List<String> = listOf("mp3"),
     val voiceCatalogType: CloudTtsVoiceCatalogType = CloudTtsVoiceCatalogType.BuiltIn,
     val controls: CloudTtsControlCapabilities = CloudTtsControlCapabilities(),
+    /**
+     * 该 provider 实际接受的 speed 区间；provider 的 `require` 校验必须落在这个区间内，
+     * 合成前由 [CloudTtsSynthesisRequest.normalizedFor] 统一夹取，不能等到发请求时才抛。
+     */
+    val speedRange: ClosedFloatingPointRange<Float> = 0.1f..8f,
     /** provider 是否真的读取 engine.model；为 false 时不渲染模型输入框。 */
     val modelInputEnabled: Boolean = true,
 )
@@ -90,6 +104,7 @@ val CloudTtsProviderType.profile: CloudTtsProviderProfile
             ),
             audioFormats = listOf("mp3", "opus", "aac", "flac", "wav", "pcm"),
             controls = CloudTtsControlCapabilities(speed = true, instructions = true),
+            speedRange = 0.25f..4f,
         )
         CloudTtsProviderType.GeminiTts -> CloudTtsProviderProfile(
             displayName = "Google Gemini TTS",
@@ -118,6 +133,7 @@ val CloudTtsProviderType.profile: CloudTtsProviderProfile
             audioFormats = listOf("mp3", "wav", "aac", "opus", "flac", "pcm"),
             voiceCatalogType = CloudTtsVoiceCatalogType.Remote,
             controls = CloudTtsControlCapabilities(speed = true, volume = true, instructions = true),
+            speedRange = 0.5f..2f,
         )
         CloudTtsProviderType.FishAudio -> CloudTtsProviderProfile(
             displayName = "Fish Audio",
@@ -132,6 +148,7 @@ val CloudTtsProviderType.profile: CloudTtsProviderProfile
             audioFormats = listOf("mp3", "wav", "opus", "pcm"),
             voiceCatalogType = CloudTtsVoiceCatalogType.Remote,
             controls = CloudTtsControlCapabilities(speed = true, volume = true, instructions = true),
+            speedRange = 0.5f..2f,
         )
         CloudTtsProviderType.AzureSpeech -> CloudTtsProviderProfile(
             displayName = "Microsoft Azure Speech",
@@ -177,6 +194,7 @@ val CloudTtsProviderType.profile: CloudTtsProviderProfile
             audioFormats = listOf("mp3", "ogg_opus", "wav", "pcm"),
             voiceCatalogType = CloudTtsVoiceCatalogType.Partial,
             controls = CloudTtsControlCapabilities(speed = true, pitch = true, volume = true),
+            speedRange = 0.2f..3f,
             modelInputEnabled = false,
         )
     }
@@ -210,5 +228,6 @@ data class CloudTtsAudio(
     val bytes: ByteArray,
     val format: String,
     val sampleRate: Int? = null,
+    /** 时间锚点扩展点，见 [CloudTtsBoundary]；内置 provider 目前恒返回空列表。 */
     val boundaries: List<CloudTtsBoundary> = emptyList(),
 )
