@@ -123,19 +123,18 @@ class BackupZipExtractorTest {
     }
 
     @Test
-    fun `filter extracts matching entries only and validate checks zip without writing files`() {
-        val target = folder.newFolder("filtered")
+    fun `extract writes all safe entries and validate checks zip without writing files`() {
+        val target = folder.newFolder("extracted_all")
         val validZip = zipOf("bookshelf.json" to "[]", "background/bg.png" to "img")
 
         val extracted = BackupZipExtractor.extract(
             input = ByteArrayInputStream(validZip),
             targetDir = target,
-            filter = { it == "bookshelf.json" },
         )
 
-        assertEquals(1, extracted.size)
+        assertEquals(2, extracted.size)
         assertTrue(File(target, "bookshelf.json").isFile)
-        assertFalse(File(target, "background/bg.png").exists())
+        assertTrue(File(target, "background/bg.png").isFile)
 
         assertTrue(BackupZipExtractor.validate(ByteArrayInputStream(validZip)))
         assertFalse(BackupZipExtractor.validate(ByteArrayInputStream(zipOf("../bad.txt" to "x"))))

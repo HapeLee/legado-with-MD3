@@ -9,6 +9,7 @@ import io.legado.app.domain.model.ReadingProgress
 import io.legado.app.domain.usecase.GetReadingProgressUseCase
 import io.legado.app.help.classifyWebDavFailure
 import io.legado.app.help.messageRes
+import io.legado.app.model.ReadBook
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -31,6 +32,8 @@ class ReadingProgressSyncDelegate(
     private val messages: Messages,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val onLogError: (String, Throwable) -> Unit = { msg, error -> AppLog.put(msg, error) },
+    private val currentBookIdentity: (() -> Pair<String, String>?)? = null,
+    private val currentPosition: (() -> Pair<Int, Int>?)? = null,
 ) {
 
     constructor(
@@ -51,6 +54,8 @@ class ReadingProgressSyncDelegate(
             override fun showToast(message: String) = onToast(message)
         },
         messages = defaultMessages(context),
+        currentBookIdentity = { ReadBook.book?.let { it.name to it.author } },
+        currentPosition = { ReadBook.durChapterIndex to ReadBook.durChapterPos },
     )
 
     /** 宿主投影接口：由 [ReadBookViewModel] 承接状态更新、弹窗与跳转。 */
@@ -102,11 +107,12 @@ class ReadingProgressSyncDelegate(
      * - 云端进度与本地持平或更靠后 → 直接应用并提示「进度同步成功」。
      */
     fun pullCloudProgress(book: Book) {
+        val livePos = currentPosition?.invoke()
         pullCloudProgress(
             bookName = book.name,
             bookAuthor = book.author,
-            localChapterIndex = book.durChapterIndex,
-            localChapterPos = book.durChapterPos,
+            localChapterIndex = livePos?.first ?: book.durChapterIndex,
+            localChapterPos = livePos?.second ?: book.durChapterPos,
         )
     }
 
@@ -127,6 +133,11 @@ class ReadingProgressSyncDelegate(
             } catch (e: Throwable) {
                 Result.failure(e)
             }
+            // 网络往返期间若已切换到另一本书（或当前已无活跃书籍），直接丢弃旧书进度结果，防止跨书覆盖跳转。
+            val identityProvider = currentBookIdentity
+            if (identityProvider != null && identityProvider() != (bookName to bookAuthor)) {
+                return@launch
+            }
             result.onFailure { error ->
                 onLogError("获取云端阅读进度失败\n${error.localizedMessage}", error)
                 host.showToast(messages.failed(error))
@@ -137,10 +148,13 @@ class ReadingProgressSyncDelegate(
                 host.showToast(messages.empty())
                 return@launch
             }
+            val latestPos = currentPosition?.invoke()
+            val effectiveChapterIndex = latestPos?.first ?: localChapterIndex
+            val effectiveChapterPos = latestPos?.second ?: localChapterPos
             val remoteProgress = remote.toBookProgress()
-            val localExceedsCloud = remoteProgress.durChapterIndex < localChapterIndex ||
-                (remoteProgress.durChapterIndex == localChapterIndex &&
-                    remoteProgress.durChapterPos < localChapterPos)
+            val localExceedsCloud = remoteProgress.durChapterIndex < effectiveChapterIndex ||
+                (remoteProgress.durChapterIndex == effectiveChapterIndex &&
+                    remoteProgress.durChapterPos < effectiveChapterPos)
             if (localExceedsCloud) {
                 host.showConfirmSyncDialog(remoteProgress)
             } else {

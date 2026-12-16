@@ -785,6 +785,7 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
         // 两种胶囊互斥：主页悬浮底栏用圆形胶囊，其余页面用全局可拖拽胶囊。
         val currentRoute = backStack.lastOrNull()
         val onMainRoute = currentRoute is MainRouteHome
+        var homeFullScreenOverlayVisible by remember { mutableStateOf(false) }
         val useFloatingBottomBar = ThemeResolver.useFloatingBottomBar(
             LegadoTheme.composeEngine, configuration.appShell.useFloatingBottomBar,
         )
@@ -793,7 +794,7 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
             ThemeResolver.resolveComposeEngine(configuration.appShell.composeEngine) ==
                 ComposeEngine.Oxygen && configuration.appShell.usePagerTopBar
         val useHomeCapsule = shouldUseHomePlaybackCapsule(
-            onMainRoute,
+            onMainRoute && !homeFullScreenOverlayVisible,
             configuration.appShell.showBottomView && !pagerTopBarActive,
             useFloatingBottomBar,
             useRail,
@@ -1003,6 +1004,9 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
                                 sharedTransitionScope = this@SharedTransitionLayout,
                                 panesEnabled = listDetailEnabled,
                                 onNavigationRailWidthChanged = { navigationRailWidth = it },
+                                onHomeFullScreenOverlayVisibleChanged = {
+                                    homeFullScreenOverlayVisible = it
+                                },
                                 navigateToRoute = { route ->
                                     if (route is MainRouteAudioPlay) {
                                         pageShellCapsuleScope.launch {
@@ -1230,10 +1234,15 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
         if (!backupSettingsGateway.currentSettings.autoCheckNewBackup) {
             return
         }
+        if (viewModel.startupBackupSyncChecked || viewModel.isStartupRestoreInFlight) {
+            return
+        }
+        viewModel.startupBackupSyncChecked = true
         lifecycleScope.launch {
             val lastBackupFile = try {
                 withContext(IO) { viewModel.getLatestWebDavBackup() }
             } catch (error: CancellationException) {
+                viewModel.startupBackupSyncChecked = false
                 throw error
             } catch (_: Exception) {
                 return@launch
@@ -1260,7 +1269,7 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
                                 .onFailure { error ->
                                     AppLog.put("WebDav恢复出错\n${error.localizedMessage}", error)
                                     val reason = getString(classifyWebDavFailure(error).kind.messageRes())
-                                    toastOnUi("${getString(R.string.restore_fail)}：$reason")
+                                    toastOnUi(getString(R.string.restore_fail_reason, reason))
                                 }
                         }
                     }

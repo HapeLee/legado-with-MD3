@@ -32,7 +32,9 @@
     <string name="backup_resource_warning">部分引用資源未能備份，復原後可能無法使用。</string>
     <string name="backup_success">備份成功</string>
     <string name="restore_fail">還原失敗</string>
-    <string name="restore_fail_with_error">復原失敗</string>
+    <string name="restore_fail_reason">還原失敗：%1$s</string>
+    <string name="restore_partial_reason">部分還原：%1$s</string>
+    <string name="restore_category_failure_detail">%1$s：%2$s</string>
     <string name="restore_failure_config">設定未能復原</string>
     <string name="restore_failure_database">資料未能復原</string>
     <string name="restore_failure_file_access">無法存取備份檔案</string>
@@ -70,13 +72,13 @@
     <string name="restore_delete_confirmation_summary">刪除閱讀記錄前再次進行確認</string>
     <string name="restore_choose_source">選擇備份來源</string>
     <string name="backup_source_local">從本機檔案復原</string>
-    <string name="restore_source_local_desc">從裝置上的備份檔案恢復</string>
+    <string name="restore_source_local_desc">從裝置上的備份檔案還原</string>
     <string name="restore_source_webdav">從 WebDAV 復原</string>
-    <string name="restore_source_webdav_desc">從 WebDAV 伺服器下載並恢復</string>
+    <string name="restore_source_webdav_desc">從 WebDAV 伺服器下載並還原</string>
     <string name="restore_preview_clear_all">全不選類別</string>
     <string name="restore_preview_contents_title">選擇還原內容</string>
     <string name="restore_preview_legacy">舊版備份，檔案中沒有清單</string>
-    <string name="restore_preview_ignored_category_short">已在恢復忽略中</string>
+    <string name="restore_preview_ignored_category_short">已在還原忽略中</string>
     <string name="restore_preview_missing_category_short">備份中沒有</string>
     <string name="restore_preview_mode">還原方式：%1$s</string>
     <string name="restore_preview_select_all">全選類別</string>
@@ -199,28 +201,17 @@
     <string name="restore_stage_read">讀取備份</string>
     <string name="restore_stage_refresh">重新整理執行時狀態</string>
     <string name="restore_stage_resources">還原資源</string>
-    <string name="webdav_restore_reason_account_missing">WebDAV 帳號尚未設定。</string>
     <string name="webdav_restore_reason_auth_failed">WebDAV 驗證失敗，請檢查帳戶及密碼。</string>
-    <string name="webdav_restore_reason_credentials_missing">WebDAV 帳號及密碼尚未設定。</string>
     <string name="webdav_restore_reason_invalid_url">WebDAV 位址為空或格式不正確。</string>
     <string name="webdav_restore_reason_network">無法連線至 WebDAV 伺服器，請檢查網絡連線。</string>
     <string name="webdav_restore_reason_not_configured">WebDAV 帳戶或密碼尚未設定。</string>
-    <string name="webdav_restore_reason_password_missing">WebDAV 密碼尚未設定。</string>
     <string name="webdav_restore_reason_server">WebDAV 伺服器不支援目前操作或暫時無法處理請求，請檢查服務商設定。</string>
     <string name="webdav_restore_reason_unknown">無法讀取 WebDAV 備份清單</string>
-    <string name="webdav_test_invalid_address">WebDAV 位址為空或格式不正確</string>
-    <string name="webdav_test_account_empty">WebDAV 帳號為空</string>
-    <string name="webdav_test_password_empty">WebDAV 密碼為空</string>
-    <string name="webdav_test_authentication_failed">WebDAV 帳號或密碼驗證失敗</string>
-    <string name="webdav_test_network_failed">無法連線 WebDAV 服務，請檢查網路和位址</string>
-    <string name="webdav_test_remote_failed">WebDAV 服務拒絕了請求，或不支援所需操作</string>
-    <string name="webdav_test_unknown_failure">WebDAV 設定測試失敗，請檢查位址和帳號設定</string>
     <string name="webdav_no_backup_file">WebDAV 上找不到備份檔案。</string>
     <string name="backup_result">備份結果</string>
-    <string name="backup_webdav_precondition_failed">WebDAV 備份未完成，請檢查網址、帳號、密碼和網絡。</string>
     <string name="restore_background_resources">閱讀背景圖</string>
     <string name="restore_config_resources">主題與界面資源</string>
-    <string name="restore_default">恢復默認</string>
+    <string name="restore_default">還原預設</string>
     <string name="restore_read_settings">閱讀介面、選單與操作設定</string>
 
     <!-- 恢复结果 -->
@@ -940,7 +931,7 @@
     <string name="tts">TTS</string>
     <string name="web_dav_pw">WebDav 密碼</string>
     <string name="web_dav_pw_s">輸入你的 WebDav 授權密碼</string>
-    <string name="web_dav_url_s">輸入你的 WebDav 服務器地址，預設：https://dav.jianguoyun.com/dav/</string>
+    <string name="web_dav_url_s">輸入你的 WebDAV 伺服器位址，預設：https://dav.jianguoyun.com/dav/</string>
     <string name="web_dav_url">WebDav 服務器地址</string>
     <string name="web_dav_account">WebDav 賬號</string>
     <string name="web_dav_account_d">輸入你的 WebDav 賬號</string>
@@ -1547,6 +1538,7 @@
     <string name="sync_book_progress_success">進度同步成功</string>
     <string name="sync_book_progress_empty">未取得雲端閱讀進度</string>
     <string name="sync_book_progress_failed">取得雲端閱讀進度失敗：%1$s</string>
+    <string name="sync_book_progress_disabled">未開啟閱讀進度同步</string>
     <string name="default_home_page">默认主页</string>
     <string name="show_bookshelf_fast_scroller">显示快速滚动条</string>
     <string name="export_all_use_book_source">导出所有书的书源</string>

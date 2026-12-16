@@ -166,4 +166,95 @@ class BackupResourceMarkerPolicyTest {
         assertEquals("{\"t\":\"/icons/t\"}", settings.get("titleBarCustomIcons").asString)
         assertEquals("backup-resource:bookmark_badge/badge.png", settings.get("bookmarkBadgeImage").asString)
     }
+
+    @Test
+    fun `config xml resource markers do not swallow closing tag and reject angle brackets`() {
+        val xml = """
+            <map>
+                <string name="bgImage">backup-resource:bgImage_a.png</string>
+                <string name="navIconHome">backup-resource:navIconHome_icon.png</string>
+            </map>
+        """.trimIndent()
+
+        assertEquals(
+            setOf("bgImage_a.png", "navIconHome_icon.png"),
+            BackupResourceMarkerPolicy.resourceMarkerPaths(xml),
+        )
+        assertFalse(BackupResourceMarkerPolicy.isSafeRelativeResourcePath("bgImage_a.png</string>"))
+        assertFalse(BackupResourceMarkerPolicy.isSafeRelativeResourcePath("a<b.png"))
+        assertFalse(BackupResourceMarkerPolicy.isSafeRelativeResourcePath("a>b.png"))
+        assertEquals(".._.._a_b.png", BackupResourceMarkerPolicy.sanitizeResourceFileName("../../a/b.png"))
+        assertNull(BackupResourceMarkerPolicy.sanitizeResourceFileName(".."))
+        assertNull(BackupResourceMarkerPolicy.sanitizeResourceFileName("   "))
+    }
+
+    @Test
+    fun `sanitizeBackgroundFileName preserves unicode and spaces while rejecting traversal`() {
+        assertEquals("护眼绿.jpg", BackupResourceMarkerPolicy.sanitizeBackgroundFileName(" 护眼绿.jpg "))
+        assertEquals("my paper.png", BackupResourceMarkerPolicy.sanitizeBackgroundFileName("my paper.png"))
+        assertNull(BackupResourceMarkerPolicy.sanitizeBackgroundFileName("../a.jpg"))
+        assertNull(BackupResourceMarkerPolicy.sanitizeBackgroundFileName("a/b.jpg"))
+        assertNull(BackupResourceMarkerPolicy.sanitizeBackgroundFileName("a\\b.jpg"))
+        assertNull(BackupResourceMarkerPolicy.sanitizeBackgroundFileName("."))
+        assertNull(BackupResourceMarkerPolicy.sanitizeBackgroundFileName(".."))
+        assertNull(BackupResourceMarkerPolicy.sanitizeBackgroundFileName("   "))
+    }
+
+    @Test
+    fun `rewriteReadStyleBackgroundPaths rebinds cross package bg paths in style array`() {
+        val raw = """
+            [
+              {
+                "name": "预设Color",
+                "bgType": 0,
+                "bgStr": "#EEEEEE"
+              },
+              {
+                "name": "自定义",
+                "bgType": 2,
+                "bgStr": "/storage/emulated/0/Android/data/io.legato.kazusa.debug/files/bg/10291_1797467549530.heif",
+                "bgTypeNight": 2,
+                "bgStrNight": "/data/user/0/other/bg/护眼绿.jpg",
+                "bgTypeEInk": 2,
+                "bgStrEInk": "/data/missing.png"
+              }
+            ]
+        """.trimIndent()
+
+        val rewritten = BackupResourceMarkerPolicy.rewriteReadStyleBackgroundPaths(raw) { fileName ->
+            when (fileName) {
+                "10291_1797467549530.heif" -> "/new/app/files/bg/10291_1797467549530.heif"
+                "护眼绿.jpg" -> "/new/app/files/bg/护眼绿.jpg"
+                else -> null
+            }
+        }
+
+        val array = JsonParser.parseString(rewritten).asJsonArray
+        assertEquals("#EEEEEE", array[0].asJsonObject.get("bgStr").asString)
+        val custom = array[1].asJsonObject
+        assertEquals("/new/app/files/bg/10291_1797467549530.heif", custom.get("bgStr").asString)
+        assertEquals("/new/app/files/bg/护眼绿.jpg", custom.get("bgStrNight").asString)
+        assertEquals("/data/missing.png", custom.get("bgStrEInk").asString)
+    }
+
+    @Test
+    fun `rewriteReadStyleBackgroundPaths rebinds shareStyle object and rejects traversal`() {
+        val raw = """
+            {
+              "name": "共享样式",
+              "bgType": 2,
+              "bgStr": "C:\\backup\\bg\\paper.png",
+              "bgTypeNight": 2,
+              "bgStrNight": "../"
+            }
+        """.trimIndent()
+
+        val rewritten = BackupResourceMarkerPolicy.rewriteReadStyleBackgroundPaths(raw) { fileName ->
+            "/new/app/files/bg/$fileName"
+        }
+
+        val obj = JsonParser.parseString(rewritten).asJsonObject
+        assertEquals("/new/app/files/bg/paper.png", obj.get("bgStr").asString)
+        assertEquals("../", obj.get("bgStrNight").asString)
+    }
 }

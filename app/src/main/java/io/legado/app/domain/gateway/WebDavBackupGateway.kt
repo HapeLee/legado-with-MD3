@@ -11,7 +11,7 @@ interface WebDavBackupGateway {
 
     suspend fun syncConfig()
     suspend fun test(): Boolean
-    suspend fun backup(): BackupOperationResult
+    suspend fun backup(operationId: String? = null): BackupOperationResult
     suspend fun getBackupNames(): List<String>
     suspend fun getLatestBackup(): WebDavBackup?
     suspend fun restore(name: String): RestoreOperationResult
@@ -20,6 +20,7 @@ interface WebDavBackupGateway {
         mode: RestoreMode,
         selectedCategories: Set<String> = emptySet(),
         categoryModes: Map<String, RestoreMode> = emptyMap(),
+        operationId: String? = null,
     ): RestoreOperationResult
-    suspend fun preview(name: String): RestorePreview
+    suspend fun preview(name: String, operationId: String? = null): RestorePreview
 }

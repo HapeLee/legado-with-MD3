@@ -32,9 +32,14 @@ internal fun RestoreOperationResult.formatQuickRestoreToast(context: Context): S
     val hasSuccessful = categories.any {
         it.status == RestoreCategoryStatus.RESTORED || it.status == RestoreCategoryStatus.UNCHANGED
     }
-    val prefix = context.getString(
+    val reasonText = failureReason?.let { context.getString(it.messageRes()) }
+    if (!reasonText.isNullOrBlank()) {
+        return context.getString(
+            if (hasSuccessful) R.string.restore_partial_reason else R.string.restore_fail_reason,
+            reasonText,
+        )
+    }
+    return context.getString(
         if (hasSuccessful) R.string.restore_result_partial else R.string.restore_fail
     )
-    val reasonText = failureReason?.let { context.getString(it.messageRes()) }
-    return if (!reasonText.isNullOrBlank()) "$prefix：$reasonText" else prefix
 }

@@ -190,4 +190,46 @@ class RestoreChangeStatsCalculatorTest {
         assertEquals(1, themeStats.updatedCount)
         assertEquals(1, themeStats.deletedCount)
     }
+
+    @Test
+    fun `counts singleton extras as single items and ignores readRecordSession auto id`() {
+        val coverStats = RestoreChangeStatsCalculator.calculate(
+            category = "coverConfig",
+            before = mapOf(
+                "coverConfigExtras" to """{"enable":true,"searchUrl":"a","coverRule":"b"}""",
+            ),
+            after = mapOf(
+                "coverConfigExtras" to """{"enable":false,"searchUrl":"x","coverRule":"y"}""",
+            ),
+        )
+        assertEquals(0, coverStats.addedCount)
+        assertEquals(1, coverStats.updatedCount)
+        assertEquals(0, coverStats.deletedCount)
+
+        val shareStats = RestoreChangeStatsCalculator.calculate(
+            category = "readSettings",
+            before = mapOf(
+                "readSettingsShareStyle" to """{"name":"Share","textSize":16,"bgColor":1}""",
+            ),
+            after = mapOf(
+                "readSettingsShareStyle" to """{"name":"Share","textSize":20,"bgColor":2}""",
+            ),
+        )
+        assertEquals(0, shareStats.addedCount)
+        assertEquals(1, shareStats.updatedCount)
+        assertEquals(0, shareStats.deletedCount)
+
+        val sessionStats = RestoreChangeStatsCalculator.calculate(
+            category = "readRecord",
+            before = mapOf(
+                "readRecordSession" to """[{"id":1,"deviceId":"","bookName":"Book","bookAuthor":"Author","startTime":100,"endTime":200,"words":50}]""",
+            ),
+            after = mapOf(
+                "readRecordSession" to """[{"id":99,"deviceId":"","bookName":"Book","bookAuthor":"Author","startTime":100,"endTime":200,"words":50}]""",
+            ),
+        )
+        assertEquals(0, sessionStats.addedCount)
+        assertEquals(0, sessionStats.updatedCount)
+        assertEquals(0, sessionStats.deletedCount)
+    }
 }

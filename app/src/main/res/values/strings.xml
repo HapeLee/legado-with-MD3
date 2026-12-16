@@ -33,7 +33,9 @@
     <string name="backup_resource_warning">Some referenced resources could not be backed up. They may be unavailable after restore.</string>
     <string name="backup_success">Backup succeed</string>
     <string name="restore_fail">Restore failed</string>
-    <string name="restore_fail_with_error">Restore failed</string>
+    <string name="restore_fail_reason">Restore failed: %1$s</string>
+    <string name="restore_partial_reason">Partially restored: %1$s</string>
+    <string name="restore_category_failure_detail">%1$s: %2$s</string>
     <string name="restore_failure_config">Settings could not be restored</string>
     <string name="restore_failure_database">Data could not be restored</string>
     <string name="restore_failure_file_access">Backup file cannot be accessed</string>
@@ -87,7 +89,7 @@
     <!-- 恢复预览 -->
     <string name="restore_preview_title">Restore preview</string>
     <string name="restore_preview_loading">Loading restore preview</string>
-    <string name="restore_category_counts">Device: %1$d  Backup: %2$d</string>
+    <string name="restore_category_counts">Device: %1$d · Backup: %2$d</string>
     <string name="restore_category_keep_application">Application first</string>
 
     <!-- 恢复方式与类别选择 -->
@@ -200,25 +202,14 @@
     <string name="restore_stage_read">Read backup</string>
     <string name="restore_stage_refresh">Refresh runtime state</string>
     <string name="restore_stage_resources">Restore resources</string>
-    <string name="webdav_restore_reason_account_missing">The WebDAV account is not configured.</string>
     <string name="webdav_restore_reason_auth_failed">WebDAV authentication failed. Check the account and password.</string>
-    <string name="webdav_restore_reason_credentials_missing">WebDAV account and password are not configured.</string>
     <string name="webdav_restore_reason_invalid_url">The WebDAV address is empty or invalid.</string>
     <string name="webdav_restore_reason_network">The WebDAV server could not be reached. Check the network connection.</string>
     <string name="webdav_restore_reason_not_configured">WebDAV account or password is not configured.</string>
-    <string name="webdav_restore_reason_password_missing">The WebDAV password is not configured.</string>
     <string name="webdav_restore_reason_server">The WebDAV server does not support this operation or is temporarily unavailable.</string>
     <string name="webdav_restore_reason_unknown">The WebDAV backup list could not be loaded</string>
-    <string name="webdav_test_invalid_address">WebDAV address is empty or invalid</string>
-    <string name="webdav_test_account_empty">WebDAV account is empty</string>
-    <string name="webdav_test_password_empty">WebDAV password is empty</string>
-    <string name="webdav_test_authentication_failed">WebDAV account or password verification failed</string>
-    <string name="webdav_test_network_failed">Unable to connect to the WebDAV service. Check the network and address</string>
-    <string name="webdav_test_remote_failed">The WebDAV service rejected the request or does not support the required operation</string>
-    <string name="webdav_test_unknown_failure">WebDAV configuration test failed. Check the address and account settings</string>
     <string name="webdav_no_backup_file">No backup file was found on WebDAV</string>
     <string name="backup_result">Backup result</string>
-    <string name="backup_webdav_precondition_failed">WebDAV backup did not complete. Check the URL, account, password, and network.</string>
     <string name="restore_background_resources">Reading backgrounds</string>
     <string name="restore_config_resources">Theme and UI resources</string>
     <string name="restore_default">Restore default</string>
@@ -1382,6 +1373,7 @@
     <string name="sync_book_progress_success">Sync progress success</string>
     <string name="sync_book_progress_empty">No cloud reading progress found</string>
     <string name="sync_book_progress_failed">Failed to fetch cloud reading progress: %1$s</string>
+    <string name="sync_book_progress_disabled">Reading progress sync is disabled</string>
     <string name="create_bookmark_error">Failed to create bookmark</string>
     <string name="single_url">Single URL</string>
     <string name="export_bookshelf">Export Book List</string>

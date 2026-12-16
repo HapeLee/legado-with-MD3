@@ -11,7 +11,7 @@ internal object BackupResourceMarkerPolicy {
 
     private const val MAX_RELATIVE_PATH_LENGTH = 512
 
-    private val markerPattern = Regex("""backup-resource:([^"'\\\n\r]+)""")
+    private val markerPattern = Regex("""backup-resource:([^"'\\\n\r<>]+)""")
 
     private val nestedJsonIconFields = setOf("readMenuCustomIcons", "titleBarCustomIcons")
 
@@ -22,7 +22,7 @@ internal object BackupResourceMarkerPolicy {
     fun isSafeRelativeResourcePath(relativePath: String): Boolean {
         if (relativePath.isBlank() || relativePath.length > MAX_RELATIVE_PATH_LENGTH) return false
         if (relativePath.any { it.code < 0x20 || it.code == 0x7F }) return false
-        if ('\\' in relativePath || ':' in relativePath) return false
+        if ('\\' in relativePath || ':' in relativePath || '<' in relativePath || '>' in relativePath) return false
         if (relativePath.startsWith('/') || relativePath.endsWith('/')) return false
         val segments = relativePath.split('/')
         return segments.all { it.isNotEmpty() && it != "." && it != ".." }
@@ -37,6 +37,20 @@ internal object BackupResourceMarkerPolicy {
         val rootPath = canonicalRoot.path
         val prefix = if (rootPath.endsWith(File.separator)) rootPath else rootPath + File.separator
         return candidate.takeIf { it.path.startsWith(prefix) }
+    }
+
+    /** 清洗单段备份资源文件名，阻断路径分隔符及 `.`/`..` 等非法文件名。 */
+    fun sanitizeResourceFileName(rawName: String?): String? {
+        val trimmed = rawName?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val sanitized = trimmed.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        return sanitized.takeIf { it.isNotBlank() && it != "." && it != ".." }
+    }
+
+    /** 校验并保留阅读背景图原始单段文件名（允许中文与空格，仅阻断路径分隔符与非法相对段）。 */
+    fun sanitizeBackgroundFileName(rawName: String?): String? {
+        val trimmed = rawName?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if ('/' in trimmed || '\\' in trimmed || trimmed == "." || trimmed == "..") return null
+        return trimmed.takeIf(::isSafeRelativeResourcePath)
     }
 
     /** 提取备份载荷中实际引用的安全资源相对路径。 */
@@ -162,6 +176,48 @@ internal object BackupResourceMarkerPolicy {
         } else {
             value
         }
+    }
+
+    private val readStyleBackgroundFields = listOf(
+        "bgType" to "bgStr",
+        "bgTypeNight" to "bgStrNight",
+        "bgTypeEInk" to "bgStrEInk",
+    )
+
+    /**
+     * 将阅读排版样式（数组或单对象）中 `bgType* == 2` 的背景图路径按文件名重映射到本机已恢复目录，
+     * 修复跨包（如 debug/release）或换机恢复时旧绝对路径失效的问题。
+     */
+    fun rewriteReadStyleBackgroundPaths(
+        json: String,
+        resolveRestoredPath: (fileName: String) -> String?,
+    ): String {
+        val root = runCatching { JsonParser.parseString(json) }.getOrNull() ?: return json
+        fun rewriteStyleObject(obj: JsonObject) {
+            readStyleBackgroundFields.forEach { (typeField, strField) ->
+                val bgType = obj.get(typeField)
+                    ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
+                    ?.asInt
+                if (bgType != 2) return@forEach
+                val rawValue = obj.get(strField)
+                    ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+                    ?.asString
+                    ?.takeIf { it.isNotBlank() }
+                    ?: return@forEach
+                val candidateName = rawValue.substringAfterLast('/').substringAfterLast('\\')
+                val safeName = sanitizeBackgroundFileName(candidateName) ?: return@forEach
+                val resolved = resolveRestoredPath(safeName) ?: return@forEach
+                obj.addProperty(strField, resolved)
+            }
+        }
+        when {
+            root.isJsonArray -> root.asJsonArray.forEach { el ->
+                if (el.isJsonObject) rewriteStyleObject(el.asJsonObject)
+            }
+            root.isJsonObject -> rewriteStyleObject(root.asJsonObject)
+            else -> return json
+        }
+        return root.toString()
     }
 
     private inline fun transformHighlightRuleResources(

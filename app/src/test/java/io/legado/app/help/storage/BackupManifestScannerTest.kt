@@ -277,4 +277,58 @@ class BackupManifestScannerTest {
         assertEquals(BACKUP_MANIFEST_STATUS_DATA, byId.getValue("bookshelf").status)
         assertEquals(2, byId.getValue("bookshelf").itemCount)
     }
+
+    @Test
+    fun `corrupt config xml does not taint independent json config categories`() {
+        val root = folder.root
+        File(root, "config.xml").writeText("<map><broken")
+        val encoded = BackupConfigPayloadCodec.encodeCategory(
+            values = mapOf(io.legado.app.constant.PreferKey.themeMode to "1"),
+        ).json!!
+        File(root, BackupConfigPayloadCodec.themeConfigPayloadFileName).writeText(encoded)
+
+        val scan = BackupManifestScanner.scan(root)
+        val byId = scan.categories.associateBy { it.id }
+
+        assertEquals(BACKUP_MANIFEST_STATUS_CONFIGURED, byId.getValue("themeConfig").status)
+        assertEquals(BACKUP_MANIFEST_STATUS_MISSING, byId.getValue("settings").status)
+    }
+
+    @Test
+    fun `cross version preference removal does not mark config category as missing`() {
+        val root = folder.root
+        File(root, "config.xml").writeText(
+            """<map><string name="webDavDir">legado</string></map>""",
+        )
+        File(root, BACKUP_MANIFEST_FILE_NAME).writeText(
+            BackupManifestCodec.toJson(
+                BackupManifestDocument(
+                    appVersion = "3.26.28",
+                    createdAt = 1_764_950_400_000L,
+                    categories = listOf(
+                        BackupManifestCategory("settings", BACKUP_MANIFEST_STATUS_CONFIGURED, 5),
+                    ),
+                ),
+            ),
+        )
+
+        val scan = BackupManifestScanner.scan(root)
+        val settings = scan.categories.first { it.id == "settings" }
+
+        assertEquals(BACKUP_MANIFEST_STATUS_CONFIGURED, settings.status)
+        assertEquals(1, settings.itemCount)
+    }
+
+    @Test
+    fun `corrupt config xml marks legacy theme backup missing even with themeConfig json`() {
+        val root = folder.root
+        File(root, "config.xml").writeText("<map><broken")
+        File(root, "themeConfig.json").writeText("""[{"themeName":"Day"}]""")
+
+        val scan = BackupManifestScanner.scan(root)
+        val byId = scan.categories.associateBy { it.id }
+
+        assertEquals(BACKUP_MANIFEST_STATUS_MISSING, byId.getValue("themeConfig").status)
+        assertEquals(BACKUP_MANIFEST_STATUS_MISSING, byId.getValue("settings").status)
+    }
 }

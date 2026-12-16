@@ -222,6 +222,7 @@ fun MainScreen(
     onNavigateToAbout: () -> Unit,
     onMainDestinationChanged: () -> Unit = {},
     onNavigationRailWidthChanged: (androidx.compose.ui.unit.Dp) -> Unit = {},
+    onHomeFullScreenOverlayVisibleChanged: (Boolean) -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
@@ -414,6 +415,15 @@ fun MainScreen(
             WideNavigationRailValue.Collapsed
     )
     var homeFullScreenOverlayVisible by remember { mutableStateOf(false) }
+    val currentOnHomeOverlayChanged by rememberUpdatedState(onHomeFullScreenOverlayVisibleChanged)
+    LaunchedEffect(destinations) {
+        if (MainDestination.Home !in destinations) {
+            homeFullScreenOverlayVisible = false
+        }
+    }
+    LaunchedEffect(homeFullScreenOverlayVisible) {
+        currentOnHomeOverlayChanged(homeFullScreenOverlayVisible)
+    }
 
     Row(
         modifier = Modifier

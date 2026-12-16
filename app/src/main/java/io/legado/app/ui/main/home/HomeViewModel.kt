@@ -10,17 +10,19 @@ import io.legado.app.domain.model.HomeDashboardSection
 import io.legado.app.domain.model.HomeReadingBook
 import io.legado.app.domain.model.WebDavBackup
 import io.legado.app.domain.model.settings.BookshelfHeaderStyle
+import io.legado.app.domain.usecase.BackupRestoreUseCase
 import io.legado.app.domain.usecase.HomeDashboardUseCase
 import io.legado.app.domain.usecase.WebDavBackupUseCase
 import io.legado.app.help.classifyWebDavFailure
 import io.legado.app.help.messageRes
-import io.legado.app.help.storage.BackupRestoreProgressBus
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -38,6 +40,7 @@ class HomeViewModel(
     private val homeDashboardUseCase: HomeDashboardUseCase,
     private val bookRepository: BookRepository,
     private val webDavBackupUseCase: WebDavBackupUseCase,
+    private val backupRestoreUseCase: BackupRestoreUseCase,
     private val backupSettingsGateway: BackupSettingsGateway,
 ) : ViewModel() {
 
@@ -47,6 +50,8 @@ class HomeViewModel(
     private val _effects = MutableSharedFlow<HomeEffect>(extraBufferCapacity = 16)
     val effects = _effects.asSharedFlow()
     private var backupRefreshJob: Job? = null
+    @Volatile
+    private var backupRefreshToken: Long = 0L
 
     private val dashboardData = combine(
         homeDashboardUseCase.observe(),
@@ -112,7 +117,7 @@ class HomeViewModel(
         val webDavConfigSignature = backupSettingsGateway.settings
             .map { listOf(it.webDavUrl, it.webDavDir, it.webDavAccount, it.webDavPassword) }
             .distinctUntilChanged()
-        val backupCompletedTicks = BackupRestoreProgressBus.events
+        val backupCompletedTicks = backupRestoreUseCase.progressEvents
             .filter { it.stage == BackupRestoreStage.COMPLETE }
             .map { it.operationId }
             .onStart { emit("") }
@@ -201,13 +206,14 @@ class HomeViewModel(
     }
 
     private fun refreshLatestBackup() {
+        val token = ++backupRefreshToken
         backupRefreshJob?.cancel()
         backupRefreshJob = viewModelScope.launch(Dispatchers.IO) {
-            loadLatestBackup()
+            loadLatestBackup(token)
         }
     }
 
-    private suspend fun loadLatestBackup() {
+    private suspend fun loadLatestBackup(token: Long) {
         _backupState.update {
             it.copy(
                 isLoading = true,
@@ -217,6 +223,7 @@ class HomeViewModel(
         }
         try {
             val latest = webDavBackupUseCase.getLatestBackup()
+            if (token != backupRefreshToken || !currentCoroutineContext().isActive) return
             _backupState.update {
                 it.copy(
                     latest = latest,
@@ -228,6 +235,7 @@ class HomeViewModel(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
+            if (token != backupRefreshToken || !currentCoroutineContext().isActive) return
             _backupState.update {
                 it.copy(
                     latest = null,

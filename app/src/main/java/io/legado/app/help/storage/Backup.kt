@@ -207,10 +207,15 @@ object Backup {
         }
     }
 
-    suspend fun backupLocked(context: Context, path: String?, mode: String = "both"): BackupOperationResult {
+    suspend fun backupLocked(
+        context: Context,
+        path: String?,
+        mode: String = "both",
+        operationId: String? = null,
+    ): BackupOperationResult {
         return BackupRestoreLock.withLock {
             withContext(IO) {
-                backup(context, path, mode, emitProgress = true)
+                backup(context, path, mode, emitProgress = true, operationId = operationId)
             }
         }
     }
@@ -220,9 +225,10 @@ object Backup {
         path: String?,
         mode: String = "both",
         emitProgress: Boolean = true,
+        operationId: String? = null,
     ): BackupOperationResult {
         LogUtils.d(TAG, "开始备份 path:$path")
-        val operationId = UUID.randomUUID().toString()
+        val resolvedOperationId = operationId ?: UUID.randomUUID().toString()
         var completedProgressStages = 0
         var totalProgressStages = if (mode == "both") 7 else 6
         val exportCategoryTotal = 1 + BackupRestoreCategoryCatalog.dbIgnorableCategoryIds
@@ -233,7 +239,7 @@ object Backup {
             if (!emitProgress) return
             BackupRestoreProgressBus.emit(
                 BackupRestoreProgress(
-                    operationId = operationId,
+                    operationId = resolvedOperationId,
                     stage = stage,
                     current = completedProgressStages.coerceAtMost(totalProgressStages),
                     total = totalProgressStages,
@@ -248,7 +254,7 @@ object Backup {
             if (!emitProgress) return
             BackupRestoreProgressBus.emit(
                 BackupRestoreProgress(
-                    operationId = operationId,
+                    operationId = resolvedOperationId,
                     stage = BackupRestoreStage.EXPORT_DATABASE,
                     current = completedProgressStages.coerceAtMost(totalProgressStages),
                     total = totalProgressStages,
@@ -289,7 +295,10 @@ object Backup {
         }
         val aes = BackupAES()
         emitBackupProgress(BackupRestoreStage.EXPORT_DATABASE)
-        FileUtils.delete(backupPath)
+        var localBackupError: String? = null
+        val result: BackupOperationResult
+        try {
+            FileUtils.delete(backupPath)
         emitBackupCategoryProgress("bookshelf")
         writeListToJson(
             appDb.bookDao.all.filterNot { BackupConfig.backupIgnoreLocalBook && it.isLocal },
@@ -631,7 +640,11 @@ object Backup {
         }
 
         currentCoroutineContext().ensureActive()
-        backupBackgrounds(backupPath)
+        if (!BackupConfig.backupIgnoreReadConfig) {
+            backupBackgrounds(backupPath)
+        } else {
+            FileUtils.delete(File(backupPath, backgroundDirName))
+        }
         backupBubblePackages(backupPath)
         emitBackupProgress(BackupRestoreStage.GENERATE_MANIFEST)
         val missingManifestCategories = writeBackupManifest(backupPath, serverItemCount)
@@ -654,7 +667,6 @@ object Backup {
             .filter { it.isFile || it.isDirectory }
             .map(File::getAbsolutePath)
         FileUtils.delete(zipFilePath)
-        FileUtils.delete(zipFilePath.replace("tmp_", ""))
         val backupFileName = if (backupSettingsGateway.currentSettings.onlyLatestBackup) {
             "backup.zip"
         } else {
@@ -662,7 +674,6 @@ object Backup {
         }
         val zipped = ZipUtils.zipFiles(paths, zipFilePath)
         var localBackupCreated = false
-        var localBackupError: String? = null
         var webDavUploadSucceeded = false
         if (zipped) {
             if (mode == "both" || mode == "local") {
@@ -704,7 +715,7 @@ object Backup {
             }
         }
         val scan = if (zipped) BackupManifestScanner.scan(File(backupPath)) else null
-        val result = if (zipped) {
+        result = if (zipped) {
             val localBackupAttempted = mode == "both" || mode == "local"
             val webDavUploadAttempted = mode == "both" || mode == "webdav"
             val targetSucceeded = localBackupCreated || webDavUploadSucceeded
@@ -753,10 +764,13 @@ object Backup {
             // 只有至少一个目标真正完成后，才记录本次备份时间；失败时必须允许下次自动重试。
             LocalConfig.lastBackup = System.currentTimeMillis()
         }
-        FileUtils.delete(backupPath)
-        FileUtils.delete(zipFilePath)
+        } finally {
+            // 异常或协程取消时也必须清理明文缓存目录与临时 zip，避免明文配置残留磁盘。
+            FileUtils.delete(backupPath)
+            FileUtils.delete(zipFilePath)
+        }
         currentCoroutineContext().ensureActive()
-        if (mode != "local" && webDavError == null) {
+        if (mode != "local" && webDavError == null && result.webDavUploadSucceeded && !BackupConfig.backupIgnoreReadConfig) {
             try {
                 readStyleGateway.allBackgroundImagePaths().map {
                     if (it.contains(File.separator)) {
@@ -777,7 +791,7 @@ object Backup {
         return result
     }
 
-    private suspend fun backupConfigResources(configMap: MutableMap<String, Any>, path: String) {
+    internal suspend fun backupConfigResources(configMap: MutableMap<String, Any>, path: String) {
         val resourceKeys = setOf(
             PreferKey.appFontPath,
             PreferKey.largeContainerBackgroundImageLight,
@@ -788,7 +802,6 @@ object Backup {
             PreferKey.bgImageN,
         )
         val targetDir = File(path, configResourceDirName)
-        FileUtils.delete(targetDir)
         val copies = configMap.entries.mapNotNull { (key, rawValue) ->
             if ((key !in resourceKeys && !key.startsWith("navIcon")) ||
                 !BackupConfig.keyIsNotIgnore(key, true)
@@ -801,9 +814,11 @@ object Backup {
                     ?: uri.lastPathSegment?.substringAfterLast('/')
             } else {
                 sourceFile?.name
-            }?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val targetName = "${key}_${sourceName}"
-            Triple(key, targetName, ResourceCopyRequest(File(targetDir, targetName), uri, sourceFile))
+            }?.let(::sanitizeResourceFileName) ?: return@mapNotNull null
+            val targetName = sanitizeResourceFileName("${key}_${sourceName}") ?: return@mapNotNull null
+            val targetFile = BackupResourceMarkerPolicy.resolveSafeResourceFile(targetDir, targetName)
+                ?: return@mapNotNull null
+            Triple(key, targetName, ResourceCopyRequest(targetFile, uri, sourceFile))
         }
         val copied = copyResourcesConcurrently(copies) { (key, targetName, request) ->
             if (copyResource(request)) key to targetName else null
@@ -811,8 +826,14 @@ object Backup {
         copied.forEach { (key, targetName) ->
             configMap[key] = "backup-resource:$targetName"
         }
-        if (copied.isEmpty()) FileUtils.delete(targetDir)
+        // 高亮规则可能已经向 resources/highlightRule 写入资源，绝不能整目录 delete(targetDir)。
+        if (targetDir.isDirectory && targetDir.listFiles().isNullOrEmpty()) {
+            FileUtils.delete(targetDir)
+        }
     }
+
+    internal fun sanitizeResourceFileName(rawName: String?): String? =
+        BackupResourceMarkerPolicy.sanitizeResourceFileName(rawName)
 
 
     /** 备份高亮规则实际引用的字体和图片；只复制引用文件，不复制整个字体目录。 */
@@ -1051,8 +1072,10 @@ object Backup {
                     ?: uri.lastPathSegment?.substringAfterLast('/')
             } else {
                 sourceFile?.name
-            }?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            ResourceCopyRequest(File(target, name), uri, sourceFile)
+            }?.let(BackupResourceMarkerPolicy::sanitizeBackgroundFileName) ?: return@mapNotNull null
+            val targetFile = BackupResourceMarkerPolicy.resolveSafeResourceFile(target, name)
+                ?: return@mapNotNull null
+            ResourceCopyRequest(targetFile, uri, sourceFile)
         }.associateBy { it.target.name }.values.toList()
         if (copies.isEmpty()) return@withContext
         val copied = copyResourcesConcurrently(copies) { copyResource(it) }.any { it }

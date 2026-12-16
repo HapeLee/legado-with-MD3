@@ -31,7 +31,26 @@ internal object RestoreChangeStatsCalculator {
         "bubblePackages",
     )
 
+    private val singletonSnapshotKeys = setOf(
+        "coverConfigExtras",
+        "readSettingsShareStyle",
+        "directLinkUploadRule",
+    )
+
     private val hexChars = "0123456789abcdef".toCharArray()
+
+    private fun normalizeListElement(
+        category: String,
+        snapshotKey: String,
+        element: JsonElement,
+    ): JsonElement {
+        if (category == "readRecord" && snapshotKey == "readRecordSession" && element.isJsonObject) {
+            return element.deepCopy().apply {
+                asJsonObject.remove("id")
+            }
+        }
+        return element
+    }
 
     fun calculate(
         category: String,
@@ -78,7 +97,7 @@ internal object RestoreChangeStatsCalculator {
         target: MutableMap<String, String>,
     ) {
         items.forEachIndexed { index, entity ->
-            val element = GSON.toJsonTree(entity)
+            val element = normalizeListElement(category, snapshotKey, GSON.toJsonTree(entity))
             val id = identity(category, snapshotKey, element, index)
             target[id] = digestElement(element)
         }
@@ -109,14 +128,21 @@ internal object RestoreChangeStatsCalculator {
                         reader.beginArray()
                         var index = 0
                         while (reader.hasNext()) {
-                            val item = JsonParser.parseReader(reader)
+                            val item = normalizeListElement(
+                                category = category,
+                                snapshotKey = snapshotKey,
+                                element = JsonParser.parseReader(reader),
+                            )
                             val id = identity(category, snapshotKey, item, index++)
                             target[id] = digestElement(item)
                         }
                         reader.endArray()
                     }
                     JsonToken.BEGIN_OBJECT -> {
-                        if (category in mapCategories) {
+                        if (snapshotKey in singletonSnapshotKeys) {
+                            val element = JsonParser.parseReader(reader)
+                            target["$snapshotKey:singleton"] = digestElement(element)
+                        } else if (category in mapCategories) {
                             reader.beginObject()
                             while (reader.hasNext()) {
                                 val key = reader.nextName()

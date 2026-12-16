@@ -109,10 +109,11 @@ object ImportOldData {
     /** 旧数据只做增量导入；已有稳定身份的数据保留现状，不覆盖、不删除。 */
     private fun importOldBookshelf(json: String): Int {
         val books = fromOldBooks(json)
-            .distinctBy { Triple(it.bookUrl, it.name, it.author) }
+            .distinctBy { it.bookUrl }
+            .distinctBy { if (it.name.isNotBlank()) it.name to it.author else it.bookUrl }
             .filterNot { book ->
                 appDb.bookDao.has(book.bookUrl) ||
-                    appDb.bookDao.has(book.name, book.author)
+                    (book.name.isNotBlank() && appDb.bookDao.has(book.name, book.author))
             }
         if (books.isNotEmpty()) {
             appDb.bookDao.insert(*books.toTypedArray())

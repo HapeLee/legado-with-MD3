@@ -138,8 +138,9 @@ object BackupManifestScanner {
             val nonPreferenceCounts = independentFiles
                 .filterNot { it == preferenceFileName }
                 .map { countPayloadItems(File(root, it)) }
-            val invalidXml = xmlResult?.isFailure == true &&
-                (keys.isNotEmpty() ||
+            val usesLegacyXml = id == BackupConfig.configCategorySettings || independentValues == null
+            val invalidXml = xmlResult?.isFailure == true && usesLegacyXml &&
+                (files.isNotEmpty() ||
                     (source != null && source.status != BACKUP_MANIFEST_STATUS_EMPTY) ||
                     (manifest == null && id == BackupConfig.configCategorySettings))
             val invalidPayload = independentValuesResult?.isFailure == true ||
@@ -152,9 +153,7 @@ object BackupManifestScanner {
             val missing = invalidXml ||
                 invalidPayload ||
                 declaredExpectedMissing ||
-                (source != null && source.status != BACKUP_MANIFEST_STATUS_EMPTY &&
-                    (files.isEmpty() ||
-                        (count != null && source.itemCount?.let { count < it } == true)))
+                (source != null && source.status != BACKUP_MANIFEST_STATUS_EMPTY && files.isEmpty())
             val status = when {
                 missing -> BACKUP_MANIFEST_STATUS_MISSING
                 count == 0 -> BACKUP_MANIFEST_STATUS_EMPTY

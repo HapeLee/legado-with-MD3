@@ -1,6 +1,5 @@
 package io.legado.app.ui.config.backupConfig
 
-import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.legado.app.R
@@ -8,7 +7,6 @@ import io.legado.app.constant.AppLog
 import io.legado.app.domain.gateway.BackupSettingsGateway
 import io.legado.app.domain.model.BackupOperationResult
 import io.legado.app.domain.model.BackupRestoreProgressMerger
-import io.legado.app.help.storage.BackupRestoreProgressBus
 import io.legado.app.domain.model.RestoreFailureReason
 import io.legado.app.domain.model.RestoreMode
 import io.legado.app.domain.model.RestorePreview
@@ -27,12 +25,14 @@ import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -40,6 +40,7 @@ import android.database.sqlite.SQLiteException
 import com.google.gson.JsonParseException
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.util.UUID
 import java.util.zip.ZipException
 
 private val restoreResourceDependencies: Map<String, Set<String>>
@@ -70,12 +71,52 @@ class BackupConfigViewModel(
     )
     val uiState = _uiState.asStateFlow()
 
-    private val _effects = Channel<BackupConfigEffect>(Channel.BUFFERED)
+    private val _effects = MutableSharedFlow<BackupConfigEffect>(extraBufferCapacity = 16)
 
     // 未设置本地路径时，记住用户选择的备份方式，选完目录后立即继续操作。
     private var pendingPathBackupMode: String = "local"
     private var activeOperationJob: Job? = null
-    val effects = _effects.receiveAsFlow()
+    private val pendingEffectsLock = Any()
+    private val pendingEffects = ArrayDeque<BackupConfigEffect>()
+    private var pendingEffectDrainJob: Job? = null
+    val effects = _effects.asSharedFlow()
+
+    /**
+     * 遵循仓库 `MutableSharedFlow` 约定；当订阅者尚未挂载（例如 Activity 重建期间
+     * `ActivityResultLauncher` 同步回调先于 `LaunchedEffect` 订阅）时按 FIFO 暂存并等待订阅建立后投递，
+     * 避免零订阅时 `tryEmit` 静默丢事件。
+     */
+    private fun emitEffect(effect: BackupConfigEffect) {
+        val jobToStart = synchronized(pendingEffectsLock) {
+            if (
+                pendingEffectDrainJob?.isActive != true &&
+                pendingEffects.isEmpty() &&
+                _effects.subscriptionCount.value > 0 &&
+                _effects.tryEmit(effect)
+            ) {
+                return
+            }
+            pendingEffects.addLast(effect)
+            if (pendingEffectDrainJob?.isActive == true) {
+                null
+            } else {
+                viewModelScope.launch(start = CoroutineStart.LAZY) {
+                    while (true) {
+                        _effects.subscriptionCount.first { it > 0 }
+                        val next = synchronized(pendingEffectsLock) {
+                            if (pendingEffects.isEmpty()) {
+                                pendingEffectDrainJob = null
+                                return@launch
+                            }
+                            pendingEffects.removeFirst()
+                        }
+                        _effects.emit(next)
+                    }
+                }.also { pendingEffectDrainJob = it }
+            }
+        }
+        jobToStart?.start()
+    }
 
     private fun isOperationRunning(): Boolean =
         activeOperationJob?.isActive == true || _uiState.value.activeDialog is BackupConfigDialog.Loading
@@ -106,21 +147,20 @@ class BackupConfigViewModel(
             }
         }
         viewModelScope.launch {
-            BackupRestoreProgressBus.events.collect { progress ->
+            backupRestoreUseCase.progressEvents.collect { progress ->
                 _uiState.update { state ->
                     val loading = state.activeDialog as? BackupConfigDialog.Loading
                         ?: return@update state
                     if (!loading.trackProgress) {
                         return@update state
                     }
-                    if (loading.operationId != null && loading.operationId != progress.operationId) {
+                    if (loading.operationId != progress.operationId) {
                         return@update state
                     }
                     val merged = BackupRestoreProgressMerger.merge(loading.progress, progress)
                     state.copy(
                         activeDialog = loading.copy(
                             progress = merged,
-                            operationId = progress.operationId,
                         ),
                     )
                 }
@@ -187,9 +227,9 @@ class BackupConfigViewModel(
             BackupConfigIntent.SelectBackupDirectory -> launchDirectoryPicker(runBackup = false)
             is BackupConfigIntent.BackupDirectorySelected -> saveBackupPath(intent.path, intent.runBackup)
             BackupConfigIntent.BackupDirectorySelectionCancelled ->
-                _effects.trySend(BackupConfigEffect.BackupDirectorySelectionCancelled)
+                emitEffect(BackupConfigEffect.BackupDirectorySelectionCancelled)
             BackupConfigIntent.RestoreFileSelectionCancelled ->
-                _effects.trySend(BackupConfigEffect.RestoreFileSelectionCancelled)
+                emitEffect(BackupConfigEffect.RestoreFileSelectionCancelled)
             is BackupConfigIntent.RequestBackup -> requestBackup(intent.mode)
             is BackupConfigIntent.PerformBackup -> performBackup(intent.path, intent.mode)
             is BackupConfigIntent.RequestLocalRestore -> requestLocalRestore(intent.mode)
@@ -225,11 +265,14 @@ class BackupConfigViewModel(
                             availableCategories = preview.preview.categories.keys,
                             categoryModes = baseModes,
                         )
+                        val updatedPreview = preview.copy(
+                            mode = intent.mode,
+                            selectedCategories = nextSelected,
+                            categoryModes = nextModes.toImmutableMap(),
+                        )
                         state.copy(
-                            restorePreview = preview.copy(
-                                mode = intent.mode,
-                                selectedCategories = nextSelected,
-                                categoryModes = nextModes.toImmutableMap(),
+                            restorePreview = updatedPreview.copy(
+                                batchRestoreMode = recomputeBatchRestoreMode(updatedPreview),
                             )
                         )
                     } ?: state
@@ -270,7 +313,22 @@ class BackupConfigViewModel(
             BackupConfigIntent.ConfirmLocalRestoreFallback ->
                 requestLocalRestore(_uiState.value.pendingRestoreMode)
             BackupConfigIntent.RequestImportOldData ->
-                _effects.trySend(BackupConfigEffect.LaunchImportOldDataPicker)
+                emitEffect(BackupConfigEffect.LaunchImportOldDataPicker)
+            is BackupConfigIntent.ImportOldData -> viewModelScope.launch {
+                operationRunCatching {
+                    backupRestoreUseCase.importOldData(intent.uri)
+                }.onFailure { error ->
+                    runCatching {
+                        AppLog.put("导入旧版数据失败\n${error.localizedMessage}", error)
+                    }
+                    emitEffect(
+                        BackupConfigEffect.ShowMessage(
+                            R.string.restore_fail,
+                            BackupConfigMessageSeverity.ERROR,
+                        )
+                    )
+                }
+            }
         }
     }
 
@@ -310,12 +368,28 @@ class BackupConfigViewModel(
 
     private fun saveWebDavAuth() {
         val dialog = _uiState.value.activeDialog as? BackupConfigDialog.WebDavAuth ?: return
-        viewModelScope.launch {
-            settingsGateway.update {
-                it.copy(webDavAccount = dialog.account, webDavPassword = dialog.password)
+        if (isOperationRunning()) return
+        _uiState.update {
+            it.copy(
+                activeDialog = BackupConfigDialog.Loading(
+                    titleRes = R.string.test_sync_loading_text,
+                    trackProgress = false,
+                    cancellable = true,
+                )
+            )
+        }
+        activeOperationJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                operationRunCatching {
+                    settingsGateway.update {
+                        it.copy(webDavAccount = dialog.account, webDavPassword = dialog.password)
+                    }
+                    // test() 内部会以 force = true 重建 authorization，无需重复初始化。
+                    webDavBackupUseCase.test()
+                }
             }
-            // testWebDav() 内部会调 upConfig() 重建 authorization，故这里不需要额外触发。
-            testWebDav()
+            _uiState.update { it.copy(activeDialog = null) }
+            emitWebDavTestResult(result)
         }
     }
 
@@ -343,25 +417,29 @@ class BackupConfigViewModel(
                 operationRunCatching { webDavBackupUseCase.test() }
             }
             _uiState.update { it.copy(activeDialog = null) }
-            val error = result.exceptionOrNull()
-            val messageRes = error
-                ?.let { classifyWebDavFailure(it).kind.messageRes() }
-                ?: if (result.getOrDefault(false)) {
-                    R.string.test_sync_status_success
-                } else {
-                    R.string.webdav_failure_unknown
-                }
-            _effects.trySend(
-                BackupConfigEffect.ShowMessage(
-                    messageRes,
-                    severity = if (error == null && result.getOrDefault(false)) {
-                        BackupConfigMessageSeverity.SUCCESS
-                    } else {
-                        BackupConfigMessageSeverity.ERROR
-                    },
-                )
-            )
+            emitWebDavTestResult(result)
         }
+    }
+
+    private fun emitWebDavTestResult(result: Result<Boolean>) {
+        val error = result.exceptionOrNull()
+        val messageRes = error
+            ?.let { classifyWebDavFailure(it).kind.messageRes() }
+            ?: if (result.getOrDefault(false)) {
+                R.string.test_sync_status_success
+            } else {
+                R.string.webdav_failure_unknown
+            }
+        emitEffect(
+            BackupConfigEffect.ShowMessage(
+                messageRes,
+                severity = if (error == null && result.getOrDefault(false)) {
+                    BackupConfigMessageSeverity.SUCCESS
+                } else {
+                    BackupConfigMessageSeverity.ERROR
+                },
+            )
+        )
     }
 
     /** 只把异常映射为用户可理解的大类；原始 localizedMessage/类名只用于内部分类和日志。 */
@@ -457,7 +535,7 @@ class BackupConfigViewModel(
 
     private fun launchDirectoryPicker(runBackup: Boolean) {
         _uiState.update { it.copy(activeSheet = null) }
-        _effects.trySend(
+        emitEffect(
             if (runBackup) BackupConfigEffect.LaunchBackupAndRunDirectoryPicker
             else BackupConfigEffect.LaunchBackupDirectoryPicker
         )
@@ -475,11 +553,11 @@ class BackupConfigViewModel(
         val path = selectedPath ?: _uiState.value.settings.backupPath.orEmpty()
         if (path.isEmpty() && mode != "webdav") {
             pendingPathBackupMode = mode
-            _effects.trySend(BackupConfigEffect.LaunchBackupAndRunDirectoryPicker)
+            emitEffect(BackupConfigEffect.LaunchBackupAndRunDirectoryPicker)
             return
         }
         if (path.isNotEmpty() && !path.isContentScheme()) {
-            _effects.trySend(BackupConfigEffect.RequestStoragePermission(path, mode))
+            emitEffect(BackupConfigEffect.RequestStoragePermission(path, mode))
         } else {
             performBackup(path, mode)
         }
@@ -487,10 +565,12 @@ class BackupConfigViewModel(
 
     private fun performBackup(path: String, mode: String) {
         if (isOperationRunning()) return
+        val opId = UUID.randomUUID().toString()
         _uiState.update {
             it.copy(
                 activeDialog = BackupConfigDialog.Loading(
                     titleRes = R.string.backup,
+                    operationId = opId,
                     trackProgress = true,
                     cancellable = false,
                 ),
@@ -498,7 +578,7 @@ class BackupConfigViewModel(
             )
         }
         activeOperationJob = viewModelScope.launch(Dispatchers.IO) {
-            operationRunCatching { backupRestoreUseCase.backup(path, mode) }
+            operationRunCatching { backupRestoreUseCase.backup(path, mode, operationId = opId) }
                 .fold(
                     onSuccess = { result ->
                         withContext(Dispatchers.Main) {
@@ -512,7 +592,6 @@ class BackupConfigViewModel(
                         }
                     },
                     onFailure = { error ->
-                        if (error is CancellationException) throw error
                         val detail = error.localizedMessage ?: error::class.simpleName
                         val isWebDavFailure = mode == "webdav" || (mode == "both" && error is WebDavFailureException)
                         AppLog.put("备份失败\n$detail", error)
@@ -613,16 +692,18 @@ class BackupConfigViewModel(
                 pendingRestoreMode = mode,
             )
         }
-        _effects.trySend(BackupConfigEffect.LaunchRestoreFilePicker)
+        emitEffect(BackupConfigEffect.LaunchRestoreFilePicker)
     }
 
     private fun restoreLocal(uri: String) {
         if (isOperationRunning()) return
         val mode = _uiState.value.pendingRestoreMode
+        val opId = UUID.randomUUID().toString()
         _uiState.update {
             it.copy(
                 activeDialog = BackupConfigDialog.Loading(
                     titleRes = R.string.restore_preview_loading,
+                    operationId = opId,
                     trackProgress = true,
                     cancellable = true,
                 ),
@@ -630,17 +711,22 @@ class BackupConfigViewModel(
             )
         }
         activeOperationJob = viewModelScope.launch(Dispatchers.IO) {
-            operationRunCatching { backupRestoreUseCase.previewLocal(Uri.parse(uri).toString()) }
+            operationRunCatching {
+                backupRestoreUseCase.previewLocal(uri, operationId = opId)
+            }
                 .fold(
                     onSuccess = { preview ->
                         withContext(Dispatchers.Main) {
                             val selectedCategories = preview.defaultSelectedCategories(mode)
-                            val restorePreview = RestorePreviewState(
+                            val initialPreview = RestorePreviewState(
                                 uri = uri,
                                 mode = mode,
                                 preview = preview,
                                 selectedCategories = selectedCategories.toImmutableSet(),
                                 categoryModes = preview.categoryModesFor(mode).toImmutableMap(),
+                            )
+                            val restorePreview = initialPreview.copy(
+                                batchRestoreMode = recomputeBatchRestoreMode(initialPreview),
                             )
                             _uiState.update {
                                 it.copy(
@@ -724,10 +810,12 @@ class BackupConfigViewModel(
         selectedCategories: Set<String>,
     ) {
         if (isOperationRunning()) return
+        val opId = UUID.randomUUID().toString()
         _uiState.update {
             it.copy(
                 activeDialog = BackupConfigDialog.Loading(
                     titleRes = R.string.on_restore,
+                    operationId = opId,
                     trackProgress = true,
                     cancellable = false,
                 ),
@@ -737,16 +825,35 @@ class BackupConfigViewModel(
         activeOperationJob = viewModelScope.launch(Dispatchers.IO) {
             operationRunCatching {
                 backupRestoreUseCase.restoreLocal(
-                    Uri.parse(uri).toString(),
+                    uri,
                     mode,
                     selectedCategories,
                     categoryModes,
+                    operationId = opId,
                 )
             }.fold(
                 onSuccess = { finishRestoreResult(it) },
                 onFailure = { finishRestoreFailure(it, showResult = true) },
             )
         }
+    }
+
+    private fun recomputeBatchRestoreMode(preview: RestorePreviewState): RestoreMode? {
+        if (preview.mode != RestoreMode.BY_CATEGORY) return null
+        val emptySet = preview.preview.emptyCategories +
+            preview.preview.categories.filterValues { it <= 0 }.keys
+        val targetCategories = RestoreModeResolver.resolveBatchRestoreModeTargets(
+            availableCategories = preview.preview.categories.keys,
+            selectedCategories = preview.selectedCategories,
+            emptyCategories = emptySet,
+            missingCategories = preview.preview.missingCategories,
+            ignoredCategories = preview.preview.ignoredCategories,
+            associatedResourceCategoryIds = associatedResourceCategoryIds,
+        )
+        return targetCategories
+            .map { preview.categoryModes[it] ?: RestoreMode.KEEP_APPLICATION }
+            .distinct()
+            .singleOrNull()
     }
 
     private fun toggleRestoreCategory(categoryId: String, selected: Boolean) {
@@ -769,10 +876,13 @@ class BackupConfigViewModel(
                 availableCategories = preview.preview.categories.keys,
                 categoryModes = preview.categoryModes,
             )
+            val updatedPreview = preview.copy(
+                selectedCategories = updated.toImmutableSet(),
+                categoryModes = updatedModes.toImmutableMap(),
+            )
             state.copy(
-                restorePreview = preview.copy(
-                    selectedCategories = updated.toImmutableSet(),
-                    categoryModes = updatedModes.toImmutableMap(),
+                restorePreview = updatedPreview.copy(
+                    batchRestoreMode = recomputeBatchRestoreMode(updatedPreview),
                 )
             )
         }
@@ -800,10 +910,13 @@ class BackupConfigViewModel(
                 availableCategories = preview.preview.categories.keys,
                 categoryModes = preview.categoryModes,
             )
+            val updatedPreview = preview.copy(
+                selectedCategories = updated.toImmutableSet(),
+                categoryModes = updatedModes.toImmutableMap(),
+            )
             state.copy(
-                restorePreview = preview.copy(
-                    selectedCategories = updated.toImmutableSet(),
-                    categoryModes = updatedModes.toImmutableMap(),
+                restorePreview = updatedPreview.copy(
+                    batchRestoreMode = recomputeBatchRestoreMode(updatedPreview),
                 )
             )
         }
@@ -818,10 +931,13 @@ class BackupConfigViewModel(
                 availableCategories = preview.preview.categories.keys,
                 categoryModes = preview.categoryModes,
             )
+            val updatedPreview = preview.copy(
+                selectedCategories = emptySet<String>().toImmutableSet(),
+                categoryModes = updatedModes.toImmutableMap(),
+            )
             state.copy(
-                restorePreview = preview.copy(
-                    selectedCategories = emptySet<String>().toImmutableSet(),
-                    categoryModes = updatedModes.toImmutableMap(),
+                restorePreview = updatedPreview.copy(
+                    batchRestoreMode = recomputeBatchRestoreMode(updatedPreview),
                 )
             )
         }
@@ -924,14 +1040,6 @@ class BackupConfigViewModel(
                                 backupNames = names.toImmutableList(),
                             )
                         }
-                        if (names.isEmpty()) {
-                            _effects.trySend(
-                                BackupConfigEffect.ShowMessage(
-                                    R.string.webdav_no_backup_file,
-                                    severity = BackupConfigMessageSeverity.INFO,
-                                )
-                            )
-                        }
                     }
                 }
                 .onFailure { error ->
@@ -951,28 +1059,33 @@ class BackupConfigViewModel(
     private fun previewNetwork(name: String) {
         if (isOperationRunning()) return
         val mode = _uiState.value.pendingRestoreMode
+        val opId = UUID.randomUUID().toString()
         _uiState.update {
             it.copy(
                 activeSheet = null,
                 activeDialog = BackupConfigDialog.Loading(
                     titleRes = R.string.restore_preview_loading,
+                    operationId = opId,
                     trackProgress = true,
                     cancellable = true,
                 ),
             )
         }
         activeOperationJob = viewModelScope.launch(Dispatchers.IO) {
-            operationRunCatching { webDavBackupUseCase.preview(name) }
+            operationRunCatching { webDavBackupUseCase.preview(name, operationId = opId) }
                 .fold(
                     onSuccess = { preview ->
                         withContext(Dispatchers.Main) {
                             val selectedCategories = preview.defaultSelectedCategories(mode)
-                            val restorePreview = RestorePreviewState(
+                            val initialPreview = RestorePreviewState(
                                 networkName = name,
                                 mode = mode,
                                 preview = preview,
                                 selectedCategories = selectedCategories.toImmutableSet(),
                                 categoryModes = preview.categoryModesFor(mode).toImmutableMap(),
+                            )
+                            val restorePreview = initialPreview.copy(
+                                batchRestoreMode = recomputeBatchRestoreMode(initialPreview),
                             )
                             _uiState.update {
                                 it.copy(
@@ -995,10 +1108,12 @@ class BackupConfigViewModel(
         selectedCategories: Set<String>,
     ) {
         if (isOperationRunning()) return
+        val opId = UUID.randomUUID().toString()
         _uiState.update {
             it.copy(
                 activeDialog = BackupConfigDialog.Loading(
                     titleRes = R.string.on_restore,
+                    operationId = opId,
                     trackProgress = true,
                     cancellable = false,
                 ),
@@ -1012,6 +1127,7 @@ class BackupConfigViewModel(
                     mode,
                     selectedCategories,
                     categoryModes,
+                    operationId = opId,
                 )
             }.fold(
                 onSuccess = { finishRestoreResult(it) },
@@ -1052,10 +1168,10 @@ class BackupConfigViewModel(
         }
         // 已展示结果弹窗时由弹窗给出唯一失败反馈，避免弹窗和 Snackbar 重复提示。
         if (!showResult) {
-            _effects.trySend(
+            emitEffect(
                 BackupConfigEffect.ShowMessage(
                     if (webDav) classifyWebDavFailure(error).kind.messageRes()
-                    else R.string.restore_fail_with_error,
+                    else R.string.restore_fail,
                     severity = BackupConfigMessageSeverity.ERROR,
                 )
             )

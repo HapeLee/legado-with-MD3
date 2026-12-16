@@ -22,8 +22,8 @@ class WebDavBackupUseCase(
         return webDavBackupGateway.test()
     }
 
-    suspend fun backup(): BackupOperationResult {
-        return webDavBackupGateway.backup()
+    suspend fun backup(operationId: String? = null): BackupOperationResult {
+        return webDavBackupGateway.backup(operationId)
     }
 
     suspend fun getBackupNames(): List<String> {
@@ -43,11 +43,12 @@ class WebDavBackupUseCase(
         mode: RestoreMode,
         selectedCategories: Set<String> = emptySet(),
         categoryModes: Map<String, RestoreMode> = emptyMap(),
+        operationId: String? = null,
     ): RestoreOperationResult {
-        return webDavBackupGateway.restore(name, mode, selectedCategories, categoryModes)
+        return webDavBackupGateway.restore(name, mode, selectedCategories, categoryModes, operationId)
     }
 
-    suspend fun preview(name: String): RestorePreview {
-        return webDavBackupGateway.preview(name)
+    suspend fun preview(name: String, operationId: String? = null): RestorePreview {
+        return webDavBackupGateway.preview(name, operationId)
     }
 }

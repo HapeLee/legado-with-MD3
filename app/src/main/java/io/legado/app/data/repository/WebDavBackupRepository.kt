@@ -29,8 +29,8 @@ class WebDavBackupRepository : WebDavBackupGateway {
         }
     }
 
-    override suspend fun backup(): BackupOperationResult = withContext(IO) {
-        Backup.backupLocked(appCtx, path = null, mode = "webdav")
+    override suspend fun backup(operationId: String?): BackupOperationResult = withContext(IO) {
+        Backup.backupLocked(appCtx, path = null, mode = "webdav", operationId = operationId)
     }
 
     override suspend fun getBackupNames(): List<String> {
@@ -59,11 +59,12 @@ class WebDavBackupRepository : WebDavBackupGateway {
         mode: RestoreMode,
         selectedCategories: Set<String>,
         categoryModes: Map<String, RestoreMode>,
+        operationId: String?,
     ): RestoreOperationResult = withContext(IO) {
-        AppWebDav.restoreWebDav(name, mode, selectedCategories, categoryModes)
+        AppWebDav.restoreWebDav(name, mode, selectedCategories, categoryModes, operationId)
     }
 
-    override suspend fun preview(name: String): RestorePreview = withContext(IO) {
-        AppWebDav.previewWebDav(name)
+    override suspend fun preview(name: String, operationId: String?): RestorePreview = withContext(IO) {
+        AppWebDav.previewWebDav(name, operationId = operationId)
     }
 }

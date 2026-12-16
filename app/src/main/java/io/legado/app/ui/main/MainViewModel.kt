@@ -14,6 +14,8 @@ import io.legado.app.ui.main.my.PrefClickEvent
 import io.legado.app.utils.eventBus.FlowEventBus
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,20 +60,31 @@ class MainViewModel(
         }
     }
 
+    var startupBackupSyncChecked = false
+    private var startupRestoreDeferred: Deferred<Result<RestoreOperationResult>>? = null
+    val isStartupRestoreInFlight: Boolean
+        get() = startupRestoreDeferred?.isActive == true
+
     fun upAllBookToc() {
         FlowEventBus.post(EventBus.UP_ALL_BOOK_TOC, Unit)
     }
 
-    suspend fun restoreWebDav(name: String): Result<RestoreOperationResult> =
-        viewModelScope.async {
+    suspend fun restoreWebDav(name: String): Result<RestoreOperationResult> {
+        startupRestoreDeferred?.takeIf { it.isActive }?.let { return it.await() }
+        val deferred = viewModelScope.async(start = CoroutineStart.LAZY) {
             try {
                 Result.success(webDavBackupUseCase.restore(name))
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
                 Result.failure(error)
+            } finally {
+                startupRestoreDeferred = null
             }
-        }.await()
+        }
+        startupRestoreDeferred = deferred
+        return deferred.await()
+    }
 
     suspend fun getLatestWebDavBackup() = webDavBackupUseCase.getLatestBackup()
 

@@ -1,5 +1,6 @@
 package io.legado.app.help
 
+import com.google.gson.JsonSyntaxException
 import io.legado.app.R
 import io.legado.app.domain.model.WebDavFailureException
 import io.legado.app.domain.model.WebDavFailureKind
@@ -7,9 +8,11 @@ import io.legado.app.lib.webdav.ObjectNotFoundException
 import io.legado.app.lib.webdav.WebDavException
 import io.legado.app.lib.webdav.WebDavHttpException
 import io.legado.app.lib.webdav.WebDavInvalidUrlException
+import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.IOException
 import java.net.ConnectException
@@ -113,5 +116,24 @@ class WebDavFailureClassifierTest {
         expected.forEach { (kind, resId) ->
             assertEquals(resId, kind.messageRes())
         }
+    }
+
+    @Test
+    fun `rethrows CancellationException unwraps wrapped causes and maps JsonParseException`() {
+        assertThrows(CancellationException::class.java) {
+            classifyWebDavFailure(CancellationException("cancelled"))
+        }
+        assertEquals(
+            WebDavFailureKind.REMOTE_SERVICE,
+            classifyWebDavFailure(JsonSyntaxException("corrupt")).kind,
+        )
+        assertEquals(
+            WebDavFailureKind.AUTHENTICATION,
+            classifyWebDavFailure(RuntimeException("outer", WebDavHttpException(401, "Unauthorized"))).kind,
+        )
+        assertEquals(
+            WebDavFailureKind.NETWORK,
+            classifyWebDavFailure(IllegalStateException("outer", IOException("reset"))).kind,
+        )
     }
 }

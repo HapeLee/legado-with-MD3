@@ -5,9 +5,7 @@ import io.legado.app.feature.settings.search.SearchableSettingsList
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,7 +55,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
 import io.legado.app.domain.model.BackupRestoreStage
-import io.legado.app.help.storage.ImportOldData
 import io.legado.app.lib.permission.Permissions
 import io.legado.app.lib.permission.PermissionsCompat
 import io.legado.app.ui.theme.LegadoTheme
@@ -87,7 +84,8 @@ import io.legado.app.ui.widget.components.topbar.TopBarNavigationButton
 import io.legado.app.utils.isContentScheme
 import io.legado.app.utils.takePersistablePermissionSafely
 import kotlinx.collections.immutable.ImmutableList
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -171,31 +169,39 @@ fun BackupRestoreWorkflowHost(
         }
     }
     val importOldLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri -> uri?.let { ImportOldData.importUri(context, it) } }
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        uri.takePersistablePermissionSafely(context)
+        viewModel.onIntent(BackupConfigIntent.ImportOldData(uri.toString()))
+    }
 
     // Host Effect 生命周期：effects 是选择文件、权限、提示等一次性宿主动作。
-    // 当前宿主进入组合时开始收集，离开组合后协程取消；未消费的 Effect 由 Channel
-    // 缓冲，下次进入继续处理，避免跨页面泄漏或重复弹出。
+    // 当前宿主进入组合时开始收集，离开组合后协程取消。
     LaunchedEffect(viewModel) {
-        viewModel.effects.collectLatest { effect ->
+        var messageJob: Job? = null
+        fun showTransientMessage(message: String, severity: BackupConfigMessageSeverity) {
+            messageJob?.cancel()
+            messageJob = launch { currentOnShowMessage(message, severity) }
+        }
+        viewModel.effects.collect { effect ->
             when (effect) {
                 BackupConfigEffect.LaunchBackupDirectoryPicker -> selectBackupPathLauncher.launch(null)
                 BackupConfigEffect.LaunchBackupAndRunDirectoryPicker ->
                     backupAndSelectLauncher.launch(null)
                 BackupConfigEffect.BackupDirectorySelectionCancelled ->
-                    currentOnShowMessage(
+                    showTransientMessage(
                         resources.getString(R.string.backup_directory_not_selected),
                         BackupConfigMessageSeverity.INFO,
                     )
                 BackupConfigEffect.RestoreFileSelectionCancelled ->
-                    currentOnShowMessage(
+                    showTransientMessage(
                         resources.getString(R.string.restore_file_not_selected),
                         BackupConfigMessageSeverity.INFO,
                     )
                 BackupConfigEffect.LaunchRestoreFilePicker ->
                     restoreFileLauncher.launch(arrayOf("application/zip"))
-                BackupConfigEffect.LaunchImportOldDataPicker -> importOldLauncher.launch(arrayOf("*/*"))
+                BackupConfigEffect.LaunchImportOldDataPicker -> importOldLauncher.launch(null)
                 is BackupConfigEffect.RequestStoragePermission -> {
                     PermissionsCompat.Builder()
                         .addPermissions(*Permissions.Group.STORAGE)
@@ -208,10 +214,8 @@ fun BackupRestoreWorkflowHost(
                         .request()
                 }
                 is BackupConfigEffect.ShowMessage -> {
-                    val message = effect.argument?.let {
-                        resources.getString(effect.messageRes, it)
-                    } ?: resources.getString(effect.messageRes)
-                    currentOnShowMessage(message, effect.severity)
+                    val message = resources.getString(effect.messageRes)
+                    showTransientMessage(message, effect.severity)
                 }
             }
         }
@@ -561,7 +565,7 @@ private fun IgnoreItemsSheet(
     onConfirm: () -> Unit,
     onDismissRequest: () -> Unit,
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
     AppModalBottomSheet(
         show = show,

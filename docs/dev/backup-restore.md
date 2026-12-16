@@ -55,7 +55,7 @@
 | 类别 ID | 目录 | 在预览页展示 | 恢复规则 |
 |---|---|---|---|
 | `bubblePackages` | `bubblePackages/`（兼容旧 `bubblePackages.zip`） | 显示在「独立资源」 | 可独立勾选恢复 |
-| `backgroundResources` | `background/` | 不单独展示（配置关联资源） | 随 `readSettings` 自动带入；受 `ignoreReadConfig` 与 `KEEP_APPLICATION` 约束 |
+| `backgroundResources` | `background/` | 不单独展示（配置关联资源） | 随 `readSettings` 自动带入；备份与恢复均受 `ignoreReadConfig` 与 `KEEP_APPLICATION` 约束 |
 | `configResources` | `resources/`（恢复到应用 `config-resources/`） | 不单独展示（配置关联资源） | 仅按已选配置/高亮规则中实际引用的 `backup-resource:` 相对路径恢复，避免恢复或误删无关文件 |
 
 ### 2.4 用户清单（`manifest.json`）
@@ -73,7 +73,7 @@
 | 模式 | 枚举 | 数据类别行为 | 配置与资源行为 |
 |---|---|---|---|
 | 默认合并恢复 | `USE_BACKUP` | 备份记录更新匹配项、补充缺失项，保留本机独有记录 | 以当前设置为底座，仅覆盖备份中存在的字段 |
-| 自定义恢复（逐类选策略） | `BY_CATEGORY` | 每类独立选择「保留应用内容 (`KEEP_APPLICATION`)」或「使用备份内容 (`USE_BACKUP`)」 | `KEEP_APPLICATION` 保持本机现状；`USE_BACKUP` 按备份覆盖 |
+| 自定义恢复（逐类选策略） | `BY_CATEGORY` | 每类独立选择「保留应用内容 (`KEEP_APPLICATION`)」或「使用备份内容 (`USE_BACKUP`)」（数据类保留时仍会合并补充本机缺少的备份记录） | `KEEP_APPLICATION` 保持本机现状；`USE_BACKUP` 按备份覆盖 |
 | 清空恢复 | `CLEAR_THEN_RESTORE` | 二次确认后，仅清空「已选 + 存在 + 可解析 + 未忽略」类别再按备份写入（显式空备份会清空本机） | 先以默认值为底座重置再写入备份 |
 
 ### 关键安全与原子性边界
@@ -116,7 +116,7 @@
 |---|---|---|---|
 | 段评气泡包合并模式 | `Restore.restoreBubblePackageTree` 在 `USE_BACKUP` 模式下恢复非空 `bubblePackages/` 仍调用 `BubblePackageManager.replacePackageTree` 整树替换，会覆盖本机独有气泡包 | 气泡包管理器目前只提供整树原子切换事务，直接按目录合并需要补齐包级索引校验、单包冲突策略与失败回滚，超出本次修复范围 | 在 `BubblePackageManager` 增加包级 `mergePackageTree`（同名包覆盖、本机独有包保留），清空模式继续走 `replacePackageTree` |
 | 阅读背景图同名去重与跨设备绝对路径 | `Backup.backupBackgrounds` 按文件名去重，不同目录同名背景仅保留一份；跨设备恢复时 `styles[].bgStr` 若记录了旧设备绝对路径未重写 | 运行时 `ReadBookConfig` 的 `externalFiles/bg/` 目录本身是扁平按文件名索引，修改命名与路径解析会连带改动阅读器背景加载与既有样式格式 | 后续统一阅读器资源寻址（如相对路径或内容哈希索引）时同步升级备份路径与跨设备重写逻辑 |
-| 备份侧资源路径清理策略 | `Backup.backupReaderResources` 与 `Backup.backupConfigResources` 已对 `content://`（含 `bookmarkBadgeImage`）走 `DocumentFile` 取名并按结构化 JSON 字段改写 `readerSettings.json`；资源复制失败时仍保留原设备路径，`Restore.applyConfigMap` 写回前未二次校验目标文件是否存在 | 复制失败时保留原字段避免破坏配置，恢复阶段缺失资源会触发 `MISSING_RESOURCE` 告警 | 后续可在备份阶段增加复制失败告警明细提示 |
+| 备份侧资源路径清理策略 | `Backup.backupReaderResources` 与 `Backup.backupConfigResources` 已对 `content://`（含 `bookmarkBadgeImage`）走 `DocumentFile` 取名并做安全清洗、按结构化 JSON 字段改写 `readerSettings.json`；资源复制失败时仍保留原设备路径，`Restore.applyConfigMap` 写回前已校验 `target != null && target.isFile`，缺失时触发 `MISSING_RESOURCE` 告警 | 复制失败时保留原字段避免破坏配置，恢复阶段缺失资源会触发 `MISSING_RESOURCE` 告警 | 后续可在备份阶段增加复制失败告警明细提示 |
 | `servers.json` 与加密凭据密码 | `BackupAES` 以 `LocalConfig.password` 派生密钥加密 `servers.json` 与 `config.xml` 中 `webDavPassword`；跨设备密码不同时解密失败 | 需保持与上游 `main` 的既有加解密协议 100% 兼容，不可单方面改变密文格式 | 若未来引入独立备份口令或恢复时口令输入弹窗，可把 `RestoreFailureReason.DECRYPTION` 扩展为可交互输入口令重试 |
 | 早期遗留高亮规则去重 | `HighlightRule` 主键为 `id`；默认规则已使用固定 ID 走 `REPLACE` 不重复，但极早期版本生成的随机 UUID 同名规则在合并模式下仍可能并存（清空恢复可一次清净） | 不同设备手工新建的同名规则是否属于同一条规则在合并模式下存在语义歧义，不宜仅按名称强删 | 如有明确需求，可在规则层补充内容指纹或由用户在规则管理页提供去重工具 |
 | `manifest.json` 时间精度 | `BackupManifestCodec` 将 `createdAt` 格式化为 `yyyy-MM-dd HH:mm:ss` 可读时间，读回时损失毫秒精度 | 清单面向用户可读，秒级时间已满足全部展示与识别需求 | 若未来需要精确毫秒排序，再视需要增加独立时间戳或 ISO-8601 毫秒格式 |
@@ -126,7 +126,7 @@
 
 | 项目 | 现状与位置 | 本次不改原因 | 后续演进方向 |
 |---|---|---|---|
-| `ImportOldData` 入口边界 | 仅增量处理 `myBookShelf.json`、`myBookSource.json`、`myBookReplaceRule.json`，冲突保留本机数据，且 `importOldBookshelf` 沿用 `(name, author, origin)` 三元组而非主键 `bookUrl` 去重 | 属于历史遗留独立导入工具，与普通备份/恢复职责分离 | 保持独立小工具定位，必要时在单独 PR 中对齐 `bookUrl` 去重语义 |
+| `ImportOldData` 入口边界 | 仅增量处理 `myBookShelf.json`、`myBookSource.json`、`myBookReplaceRule.json`，冲突保留本机数据；`importOldBookshelf` 按 `bookUrl` 与 `(name, author)` 去重 | 属于历史遗留独立导入工具，与普通备份/恢复职责分离 | 保持独立小工具定位 |
 | 遗留 `WebDavManager` 与 `OnboardingViewModel` | 仓库中仍保留无调用方的 `WebDavManager`；新手引导页 `OnboardingViewModel` 仍直写 `LocalConfig.password`、直调 `Restore.restore` 且支持中途取消 | 涉及非备份模块与引导流程，不在本分支职责范围内 | 在独立清理 PR 中移除 `WebDavManager`，并将 `OnboardingViewModel` 迁至 `BackupRestoreUseCase` 与 Gateway |
 | 非备份模块二级 WebDAV 入口与覆盖进度提示 | 远程书籍、导书、`LocalBook`、WebService 等二级入口尚未全部按 `AppWebDav.ensureConfigured()` 统一初始化；阅读器 `MenuCoverProgress` 静默处理部分上传失败 | 改动面跨多个非备份业务模块，与本次备份/恢复主题无关 | 按模块逐一接入 `AppWebDav.ensureConfigured()` 与统一 `WebDavFailureKind` 错误反馈 |
 | 全局共享组件与次要 UI 细节 | 全局共享组件次要交互（`MediumTonalButton` 触控热区 < 48dp、`SeriesButton` 未显式设 `selected`、`CollapsibleHeader` 缺合并语义）未顺带修改；`OptionCard` 已支持 `selected` 语义与 `heightIn`、`CheckboxItem` 已补省略号，备份清单与恢复预览分组标题已加 `heading()`；`BackupResultDialog`/`RestoreResultDialog` 在 `result == null` 时提前 `return` 跳过退场动画；部分历史零引用旧 string key 尚未全量清扫 | 修改其余全局共享组件会影响全应用无关页面；次要动画与全仓 string 清扫违背最小垂直切片原则 | 在单独的 UI 基础组件无障碍/字体缩放专项与资源清理 PR 中统一治理，并为结果弹窗改用 `show` 驱动退场动画 |

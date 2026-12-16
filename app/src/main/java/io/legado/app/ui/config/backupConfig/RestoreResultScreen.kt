@@ -2,7 +2,6 @@ package io.legado.app.ui.config.backupConfig
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -115,7 +114,7 @@ internal fun RestoreResultScreen(
                     MediumTonalButton(
                         text = stringResource(R.string.restore_result_expand_all),
                         textStyle = LegadoTheme.typography.labelLarge,
-                        onClick = { expandedGroups = groupedCategories.keys },
+                        onClick = { expandedGroups = groupedCategories.keys.toSet() },
                         modifier = Modifier.weight(1f),
                     )
                     MediumTonalButton(

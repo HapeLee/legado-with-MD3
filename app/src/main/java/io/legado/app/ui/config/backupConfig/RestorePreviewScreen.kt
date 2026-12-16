@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -327,12 +328,15 @@ internal fun RestorePreviewScreen(
                             },
                         )
                         if (state.mode == RestoreMode.BY_CATEGORY && available) {
+                            val categoryTitle = restoreCategoryTitle(category)
+                            val keepLabel = stringResource(R.string.restore_category_keep_application)
+                            val useBackupLabel = stringResource(R.string.restore_category_use_backup)
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(start = 40.dp, end = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 MediumTonalButton(
-                                    text = stringResource(R.string.restore_category_keep_application),
+                                    text = keepLabel,
                                     selected = categoryMode == RestoreMode.KEEP_APPLICATION,
                                     onClick = {
                                         onIntent(
@@ -342,11 +346,16 @@ internal fun RestorePreviewScreen(
                                             )
                                         )
                                     },
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .semantics {
+                                            contentDescription = "$categoryTitle: $keepLabel"
+                                        },
                                     textStyle = LegadoTheme.typography.labelLarge,
                                 )
                                 MediumTonalButton(
-                                    text = stringResource(R.string.restore_category_use_backup),
+                                    text = useBackupLabel,
                                     selected = categoryMode == RestoreMode.USE_BACKUP,
                                     onClick = {
                                         onIntent(
@@ -356,7 +365,12 @@ internal fun RestorePreviewScreen(
                                             )
                                         )
                                     },
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .semantics {
+                                            contentDescription = "$categoryTitle: $useBackupLabel"
+                                        },
                                     textStyle = LegadoTheme.typography.labelLarge,
                                 )
                             }

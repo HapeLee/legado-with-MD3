@@ -19,5 +19,5 @@ enum class WebDavFailureKind {
 class WebDavFailureException(
     val kind: WebDavFailureKind,
     cause: Throwable? = null,
-    detailMessage: String? = cause?.localizedMessage?.takeIf { it.isNotBlank() },
+    detailMessage: String? = cause?.message?.takeIf { it.isNotBlank() },
 ) : Exception(detailMessage, cause)

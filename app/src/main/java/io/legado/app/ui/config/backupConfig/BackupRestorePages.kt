@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -76,6 +77,7 @@ internal fun ManifestStatusRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .semantics(mergeDescendants = true) {}
             .padding(horizontal = 16.dp, vertical = 5.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -128,6 +130,7 @@ internal fun BackupManifestCategoryRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .semantics(mergeDescendants = true) {}
             .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -336,20 +339,22 @@ internal fun BackupResultDialog(
     state: BackupConfigUiState,
     onIntent: (BackupConfigIntent) -> Unit,
 ) {
-    val result = state.backupResult ?: return
-    val hasFailure = !result.success
-    val hasPartial = result.success &&
+    val result = state.backupResult
+    val hasFailure = result != null && !result.success
+    val hasPartial = result != null && result.success &&
         (result.webDavFailureKind != null || result.localBackupError != null)
-    val hasWarning = result.success && result.message?.isNotBlank() == true
-    val hasDetails = result.success && result.categories.isNotEmpty()
+    val hasWarning = result != null && result.success && result.message?.isNotBlank() == true
+    val hasDetails = result != null && result.success && result.categories.isNotEmpty()
     val resultTitle = when {
         hasFailure -> stringResource(R.string.backup_result_failed)
         hasPartial -> stringResource(R.string.backup_result_partial)
         hasWarning -> stringResource(R.string.backup_result_warning)
         else -> stringResource(R.string.backup_success)
     }
-    val categorySummary = stringResource(R.string.backup_result_summary, result.categories.size)
-    val resultText = if (result.categories.isNotEmpty()) {
+    val categorySummary = result?.let {
+        stringResource(R.string.backup_result_summary, it.categories.size)
+    }.orEmpty()
+    val resultText = if (result != null && result.categories.isNotEmpty()) {
         "$resultTitle\n$categorySummary"
     } else {
         resultTitle
@@ -360,30 +365,31 @@ internal fun BackupResultDialog(
         else -> LegadoTheme.colorScheme.onSurfaceVariant
     }
     AppAlertDialog(
-        show = state.activeDialog is BackupConfigDialog.BackupResult,
+        show = state.activeDialog is BackupConfigDialog.BackupResult && result != null,
         contentMaxHeight = adaptiveBackupDialogHeight(fraction = 0.40f),
         onDismissRequest = { onIntent(BackupConfigIntent.DismissBackupResult) },
         title = stringResource(R.string.backup_result),
         content = {
+            val activeResult = result ?: return@AppAlertDialog
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                BackupTargetStatus(result = result)
+                BackupTargetStatus(result = activeResult)
                 AppText(
                     text = resultText,
                     color = statusColor,
                     fontSize = 18.sp,
                 )
-                if (result.webDavFailureKind != null && !result.webDavUploadSucceeded) {
+                if (activeResult.webDavFailureKind != null && !activeResult.webDavUploadSucceeded) {
                     AppText(
-                        text = stringResource(result.webDavFailureKind.messageRes()),
+                        text = stringResource(activeResult.webDavFailureKind.messageRes()),
                         color = stableRestoreErrorColor(),
                         fontSize = 14.sp,
                     )
                 }
-                if (!result.message.isNullOrBlank() &&
-                    (hasWarning || (hasFailure && result.webDavFailureKind == null))
+                if (!activeResult.message.isNullOrBlank() &&
+                    (hasWarning || (hasFailure && activeResult.webDavFailureKind == null))
                 ) {
                     AppText(
-                        text = result.message,
+                        text = activeResult.message,
                         color = if (hasFailure) {
                             stableRestoreErrorColor()
                         } else {
@@ -459,16 +465,18 @@ internal fun RestoreResultDialog(
     state: BackupConfigUiState,
     onIntent: (BackupConfigIntent) -> Unit,
 ) {
-    val result = state.restoreResult ?: return
-    val hasDetails = result.categories.isNotEmpty()
+    val result = state.restoreResult
+    val hasDetails = result != null && result.categories.isNotEmpty()
     val restoreErrorColor = stableRestoreErrorColor()
-    val summary = restoreResultSummary(result)
+    val summary = result?.let { restoreResultSummary(it) }
     AppAlertDialog(
-        show = state.activeDialog is BackupConfigDialog.RestoreResult,
+        show = state.activeDialog is BackupConfigDialog.RestoreResult && result != null,
         contentMaxHeight = adaptiveBackupDialogHeight(fraction = 0.40f),
         onDismissRequest = { onIntent(BackupConfigIntent.DismissRestoreResult) },
         title = stringResource(R.string.restore_result),
         content = {
+            val activeResult = result ?: return@AppAlertDialog
+            val activeSummary = summary ?: return@AppAlertDialog
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 state.restoreSource?.let {
                     AppText(
@@ -481,25 +489,29 @@ internal fun RestoreResultDialog(
                     )
                 }
                 AppText(
-                    text = summary.text,
-                    color = if (summary.hasFailure) restoreErrorColor
+                    text = activeSummary.text,
+                    color = if (activeSummary.hasFailure) restoreErrorColor
                     else LegadoTheme.colorScheme.onSurfaceVariant,
                     fontSize = 18.sp,
                 )
-                if (summary.hasFailure) {
-                    val failedCategories = result.categories.filter {
+                if (activeSummary.hasFailure) {
+                    val failedCategories = activeResult.categories.filter {
                         it.status == RestoreCategoryStatus.FAILED
                     }
                     val detailText = when {
-                        result.categories.isEmpty() ->
-                            restoreFailureReasonTitle(result.failureReason)
+                        activeResult.categories.isEmpty() ->
+                            restoreFailureReasonTitle(activeResult.failureReason)
                         failedCategories.size == 1 -> {
                             val failed = failedCategories.first()
-                            "${restoreCategoryTitle(failed.categoryId)}：${restoreFailureReasonTitle(failed.failureReason)}"
+                            stringResource(
+                                R.string.restore_category_failure_detail,
+                                restoreCategoryTitle(failed.categoryId),
+                                restoreFailureReasonTitle(failed.failureReason),
+                            )
                         }
                         failedCategories.size > 1 ->
                             stringResource(R.string.restore_result_partial_failure_hint)
-                        else -> restoreFailureReasonTitle(result.failureReason)
+                        else -> restoreFailureReasonTitle(activeResult.failureReason)
                     }
                     AppText(
                         text = detailText,

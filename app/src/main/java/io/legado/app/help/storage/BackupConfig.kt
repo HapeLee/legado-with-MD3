@@ -108,35 +108,37 @@ object BackupConfig {
         dbKeyBookSeries
     )
 
-    val dbIgnoreTitle by lazy { arrayOf(
-        appCtx.getString(R.string.backup_bookmark),
-        appCtx.getString(R.string.book_group),
-        appCtx.getString(R.string.book_source),
-        appCtx.getString(R.string.rss_source),
-        appCtx.getString(R.string.rss_star),
-        appCtx.getString(R.string.replace_rule),
-        appCtx.getString(R.string.read_record),
-        appCtx.getString(R.string.search_history),
-        appCtx.getString(R.string.source_sub),
-        appCtx.getString(R.string.txt_toc_rule),
-        appCtx.getString(R.string.http_tts),
-        appCtx.getString(R.string.keyboard_assists),
-        appCtx.getString(R.string.dict_rule),
-        appCtx.getString(R.string.backup_homepage_modules),
-        appCtx.getString(R.string.backup_homepage_custom_sets),
-        appCtx.getString(R.string.highlight_rule_config),
-        appCtx.getString(R.string.highlight_tag_config),
-        appCtx.getString(R.string.tag_group_rules),
-        appCtx.getString(R.string.server_config),
-        appCtx.getString(R.string.bookshelf_series)
-    ) }
+    val dbIgnoreTitle: Array<String>
+        get() = arrayOf(
+            appCtx.getString(R.string.backup_bookmark),
+            appCtx.getString(R.string.book_group),
+            appCtx.getString(R.string.book_source),
+            appCtx.getString(R.string.rss_source),
+            appCtx.getString(R.string.rss_star),
+            appCtx.getString(R.string.replace_rule),
+            appCtx.getString(R.string.read_record),
+            appCtx.getString(R.string.search_history),
+            appCtx.getString(R.string.source_sub),
+            appCtx.getString(R.string.txt_toc_rule),
+            appCtx.getString(R.string.http_tts),
+            appCtx.getString(R.string.keyboard_assists),
+            appCtx.getString(R.string.dict_rule),
+            appCtx.getString(R.string.backup_homepage_modules),
+            appCtx.getString(R.string.backup_homepage_custom_sets),
+            appCtx.getString(R.string.highlight_rule_config),
+            appCtx.getString(R.string.highlight_tag_config),
+            appCtx.getString(R.string.tag_group_rules),
+            appCtx.getString(R.string.server_config),
+            appCtx.getString(R.string.bookshelf_series)
+        )
 
     val backupDbIgnoreKeys = dbIgnoreKeys
-    val backupDbIgnoreTitle by lazy { dbIgnoreTitle }
+    val backupDbIgnoreTitle: Array<String>
+        get() = dbIgnoreTitle
 
-    fun dbIsNotIgnored(key: String, isBackup: Boolean = false): Boolean {
+    fun dbIsNotIgnored(key: String, isBackup: Boolean = false): Boolean = synchronized(ignoreLock) {
         val config = if (isBackup) backupDbIgnoreConfig else dbIgnoreConfig
-        return config[key] != true
+        config[key] != true
     }
 
     fun saveDbIgnoreConfig() {
@@ -165,19 +167,20 @@ object BackupConfig {
     )
 
     //配置忽略标题
-    val ignoreTitle by lazy { arrayOf(
-        appCtx.getString(R.string.read_config),
-        appCtx.getString(R.string.theme_mode),
-        appCtx.getString(R.string.theme_config),
-        appCtx.getString(R.string.cover_config),
-        appCtx.getString(R.string.bookshelf_layout),
-        appCtx.getString(R.string.show_rss),
-        appCtx.getString(R.string.thread_count),
-        appCtx.getString(R.string.local_book),
-        appCtx.getString(R.string.manga_config),
-        appCtx.getString(R.string.main_navigation_settings),
-        appCtx.getString(R.string.backup_homepage_settings),
-    ) }
+    val ignoreTitle: Array<String>
+        get() = arrayOf(
+            appCtx.getString(R.string.read_config),
+            appCtx.getString(R.string.theme_mode),
+            appCtx.getString(R.string.theme_config),
+            appCtx.getString(R.string.cover_config),
+            appCtx.getString(R.string.bookshelf_layout),
+            appCtx.getString(R.string.show_rss),
+            appCtx.getString(R.string.thread_count),
+            appCtx.getString(R.string.local_book),
+            appCtx.getString(R.string.manga_config),
+            appCtx.getString(R.string.main_navigation_settings),
+            appCtx.getString(R.string.backup_homepage_settings),
+        )
 
     //备份忽略key
     val backupIgnoreKeys = arrayOf(
@@ -195,19 +198,8 @@ object BackupConfig {
     )
 
     //备份忽略标题
-    val backupIgnoreTitle by lazy { arrayOf(
-        appCtx.getString(R.string.read_config),
-        appCtx.getString(R.string.theme_mode),
-        appCtx.getString(R.string.theme_config),
-        appCtx.getString(R.string.cover_config),
-        appCtx.getString(R.string.bookshelf_layout),
-        appCtx.getString(R.string.show_rss),
-        appCtx.getString(R.string.thread_count),
-        appCtx.getString(R.string.local_book),
-        appCtx.getString(R.string.manga_config),
-        appCtx.getString(R.string.main_navigation_settings),
-        appCtx.getString(R.string.backup_homepage_settings),
-    ) }
+    val backupIgnoreTitle: Array<String>
+        get() = ignoreTitle
 
     // 首页组件与布局配置：覆盖首页组件显示开关、默认集合、阅读目标与隐藏集合。
     private val homepagePrefKeys = arrayOf(
@@ -662,7 +654,7 @@ object BackupConfig {
             configCategoryManga -> if (isBackup) !backupIgnoreManga else !ignoreManga
             else -> true
         }
-    fun keyIsNotIgnore(key: String, isBackup: Boolean = false): Boolean {
+    fun keyIsNotIgnore(key: String, isBackup: Boolean = false): Boolean = synchronized(ignoreLock) {
         if (key in alwaysIgnoredPreferenceKeys) return false
         if (isBackup) {
             return when {
@@ -695,50 +687,50 @@ object BackupConfig {
     }
 
     val ignoreReadConfig: Boolean
-        get() = ignoreConfig[readConfigKey] == true
+        get() = synchronized(ignoreLock) { ignoreConfig[readConfigKey] == true }
     val ignoreThemeMode: Boolean
-        get() = ignoreConfig[PreferKey.themeMode] == true
+        get() = synchronized(ignoreLock) { ignoreConfig[PreferKey.themeMode] == true }
     val ignoreThemeConfig: Boolean
-        get() = ignoreConfig[themeConfigKey] == true
+        get() = synchronized(ignoreLock) { ignoreConfig[themeConfigKey] == true }
     val ignoreCoverConfig: Boolean
-        get() = ignoreConfig[coverConfigKey] == true
+        get() = synchronized(ignoreLock) { ignoreConfig[coverConfigKey] == true }
     val ignoreBookshelfLayout: Boolean
-        get() = ignoreConfig[PreferKey.bookshelfLayout] == true
+        get() = synchronized(ignoreLock) { ignoreConfig[PreferKey.bookshelfLayout] == true }
     val ignoreShowRss: Boolean
-        get() = ignoreConfig[PreferKey.showRss] == true
+        get() = synchronized(ignoreLock) { ignoreConfig[PreferKey.showRss] == true }
     val ignoreThreadCount: Boolean
-        get() = ignoreConfig[PreferKey.threadCount] == true
+        get() = synchronized(ignoreLock) { ignoreConfig[PreferKey.threadCount] == true }
     val ignoreLocalBook: Boolean
-        get() = ignoreConfig[localBookKey] == true
+        get() = synchronized(ignoreLock) { ignoreConfig[localBookKey] == true }
     val ignoreManga: Boolean
-        get() = ignoreConfig[mangaKey] == true
+        get() = synchronized(ignoreLock) { ignoreConfig[mangaKey] == true }
     val ignoreMainNavigation: Boolean
-        get() = ignoreConfig[mainNavigationKey] == true
+        get() = synchronized(ignoreLock) { ignoreConfig[mainNavigationKey] == true }
     val ignoreHomepageSettings: Boolean
-        get() = ignoreConfig[homepageSettingsKey] == true
+        get() = synchronized(ignoreLock) { ignoreConfig[homepageSettingsKey] == true }
 
     val backupIgnoreReadConfig: Boolean
-        get() = backupIgnoreConfig[readConfigKey] == true
+        get() = synchronized(ignoreLock) { backupIgnoreConfig[readConfigKey] == true }
     val backupIgnoreThemeMode: Boolean
-        get() = backupIgnoreConfig[PreferKey.themeMode] == true
+        get() = synchronized(ignoreLock) { backupIgnoreConfig[PreferKey.themeMode] == true }
     val backupIgnoreThemeConfig: Boolean
-        get() = backupIgnoreConfig[themeConfigKey] == true
+        get() = synchronized(ignoreLock) { backupIgnoreConfig[themeConfigKey] == true }
     val backupIgnoreCoverConfig: Boolean
-        get() = backupIgnoreConfig[coverConfigKey] == true
+        get() = synchronized(ignoreLock) { backupIgnoreConfig[coverConfigKey] == true }
     val backupIgnoreBookshelfLayout: Boolean
-        get() = backupIgnoreConfig[PreferKey.bookshelfLayout] == true
+        get() = synchronized(ignoreLock) { backupIgnoreConfig[PreferKey.bookshelfLayout] == true }
     val backupIgnoreShowRss: Boolean
-        get() = backupIgnoreConfig[PreferKey.showRss] == true
+        get() = synchronized(ignoreLock) { backupIgnoreConfig[PreferKey.showRss] == true }
     val backupIgnoreThreadCount: Boolean
-        get() = backupIgnoreConfig[PreferKey.threadCount] == true
+        get() = synchronized(ignoreLock) { backupIgnoreConfig[PreferKey.threadCount] == true }
     val backupIgnoreLocalBook: Boolean
-        get() = backupIgnoreConfig[localBookKey] == true
+        get() = synchronized(ignoreLock) { backupIgnoreConfig[localBookKey] == true }
     val backupIgnoreManga: Boolean
-        get() = backupIgnoreConfig[mangaKey] == true
+        get() = synchronized(ignoreLock) { backupIgnoreConfig[mangaKey] == true }
     val backupIgnoreMainNavigation: Boolean
-        get() = backupIgnoreConfig[mainNavigationKey] == true
+        get() = synchronized(ignoreLock) { backupIgnoreConfig[mainNavigationKey] == true }
     val backupIgnoreHomepageSettings: Boolean
-        get() = backupIgnoreConfig[homepageSettingsKey] == true
+        get() = synchronized(ignoreLock) { backupIgnoreConfig[homepageSettingsKey] == true }
 
     private val ignoreLock = Any()
 

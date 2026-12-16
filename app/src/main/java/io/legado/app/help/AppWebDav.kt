@@ -1,6 +1,7 @@
 package io.legado.app.help
 
 import android.net.Uri
+import io.legado.app.R
 import io.legado.app.constant.AppLog
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
@@ -34,6 +35,7 @@ import io.legado.app.utils.UrlUtil
 import io.legado.app.utils.fromJsonObject
 import io.legado.app.utils.isJson
 import io.legado.app.utils.normalizeFileName
+import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -45,6 +47,7 @@ import kotlinx.coroutines.sync.withLock
 import org.koin.core.context.GlobalContext
 import splitties.init.appCtx
 import java.io.File
+import java.net.InetAddress
 import java.net.URL
 import java.util.UUID
 
@@ -135,30 +138,33 @@ object AppWebDav {
     val isJianGuoYun get() = rootWebDavUrl.startsWith(defaultWebDavUrl, true)
 
     private val rootWebDavUrl: String
-        get() {
-            val configUrl = backupGateway.currentSettings.webDavUrl.trim()
-            var url = if (configUrl.isEmpty()) defaultWebDavUrl else configUrl
-            if (!url.endsWith("/")) url = "${url}/"
-            backupGateway.currentSettings.webDavDir.trim().let {
-                if (it.isNotEmpty()) {
-                    url = "${url}${it}/"
-                }
-            }
-            return url
+        get() = with(backupGateway.currentSettings) {
+            buildRootWebDavUrl(webDavUrl, webDavDir)
         }
 
-    suspend fun upConfig() {
+    private fun buildRootWebDavUrl(rawUrl: String, rawDir: String): String {
+        val trimmedUrl = rawUrl.trim()
+        var url = if (trimmedUrl.isEmpty()) defaultWebDavUrl else trimmedUrl
+        if (!url.endsWith("/")) url = "${url}/"
+        val trimmedDir = rawDir.trim { it.isWhitespace() || it == '/' }
+        if (trimmedDir.isNotEmpty()) {
+            url = "${url}${trimmedDir}/"
+        }
+        return url
+    }
+
+    suspend fun upConfig(force: Boolean = false) {
         configMutex.withLock {
             val settings = backupGateway.currentSettings
             val config = AppliedWebDavConfig(
                 url = settings.webDavUrl.trim(),
                 account = settings.webDavAccount.trim(),
                 password = settings.webDavPassword,
-                dir = settings.webDavDir.trim(),
+                dir = settings.webDavDir.trim { it.isWhitespace() || it == '/' },
             )
             // 失败后 appliedConfig 可能仍保留上一次成功配置；即使配置改回原值，
             // 也必须重新初始化，不能因配置对象相同而直接返回空授权。
-            if (appliedConfig == config && authorization != null) return
+            if (!force && appliedConfig == config && authorization != null) return
 
             if (config.account.isEmpty() || config.password.isEmpty()) {
                 clearAuthorizationStateLocked(
@@ -168,37 +174,46 @@ object AppWebDav {
                 return
             }
 
+            val previousState = _configState.value
+            val configRootUrl = buildRootWebDavUrl(config.url, config.dir)
+            val configProgressUrl = "${configRootUrl}bookProgress/"
+            val configExportsUrl = "${configRootUrl}books/"
+            val configBgUrl = "${configRootUrl}background/"
             _configState.value = WebDavConfigState.Preparing
-            webDavRunCatching {
-                if (config.url.isNotEmpty() && !isValidHttpUrl(config.url)) {
-                    throw WebDavFailureException(WebDavFailureKind.INVALID_ADDRESS)
+            try {
+                webDavRunCatching {
+                    if (config.url.isNotEmpty() && !isValidHttpUrl(config.url)) {
+                        throw WebDavFailureException(WebDavFailureKind.INVALID_ADDRESS)
+                    }
+                    // 断网时不再等待超时，直接按网络失败处理；回环地址（自建本机服务）不受影响。
+                    if (!isLoopbackWebDavUrl(configRootUrl) && !NetworkUtils.isAvailable()) {
+                        throw WebDavFailureException(WebDavFailureKind.NETWORK)
+                    }
+                    val mAuthorization = Authorization(config.account, config.password)
+                    WebDav(configRootUrl, mAuthorization).checkOrThrow()
+                    WebDav(configRootUrl, mAuthorization).makeAsDirOrThrow()
+                    WebDav(configProgressUrl, mAuthorization).makeAsDirOrThrow()
+                    WebDav(configExportsUrl, mAuthorization).makeAsDirOrThrow()
+                    WebDav(configBgUrl, mAuthorization).makeAsDirOrThrow()
+                    val rootBooksUrl = "${configRootUrl}books/"
+                    defaultBookWebDav = RemoteBookWebDav(rootBooksUrl, mAuthorization)
+                    authorization = mAuthorization
+                    lastConfigError = null
+                    _configState.value = WebDavConfigState.Ready
+                }.onFailure { e ->
+                    // 不再静默：此前异常被吞掉，UI 上表现为进度同步入口无声消失。
+                    val failure = classifyWebDavFailure(e)
+                    authorization = null
+                    defaultBookWebDav = null
+                    lastConfigError = failure
+                    _configState.value = WebDavConfigState.Failed(failure.message)
+                    AppLog.put("webDav初始化失败\n${e.localizedMessage}", e)
                 }
-                // 断网时不再等待超时，直接按网络失败处理；回环地址（自建本机服务）不受影响。
-                if (!isLoopbackWebDavUrl(rootWebDavUrl) && !NetworkUtils.isAvailable()) {
-                    throw WebDavFailureException(WebDavFailureKind.NETWORK)
+            } catch (e: CancellationException) {
+                if (_configState.value == WebDavConfigState.Preparing) {
+                    _configState.value = previousState
                 }
-                val mAuthorization = Authorization(config.account, config.password)
-                checkAuthorization(mAuthorization)
-                if (!WebDav(rootWebDavUrl, mAuthorization).makeAsDir() ||
-                    !WebDav(bookProgressUrl, mAuthorization).makeAsDir() ||
-                    !WebDav(exportsWebDavUrl, mAuthorization).makeAsDir() ||
-                    !WebDav(bgWebDavUrl, mAuthorization).makeAsDir()
-                ) {
-                    throw WebDavException("WebDAV 目录初始化失败")
-                }
-                val rootBooksUrl = "${rootWebDavUrl}books/"
-                defaultBookWebDav = RemoteBookWebDav(rootBooksUrl, mAuthorization)
-                authorization = mAuthorization
-                lastConfigError = null
-                _configState.value = WebDavConfigState.Ready
-            }.onFailure { e ->
-                // 不再静默：此前异常被吞掉，UI 上表现为进度同步入口无声消失。
-                val failure = classifyWebDavFailure(e)
-                authorization = null
-                defaultBookWebDav = null
-                lastConfigError = failure
-                _configState.value = WebDavConfigState.Failed(failure.message)
-                AppLog.put("webDav初始化失败\n${e.localizedMessage}", e)
+                throw e
             }
             // appliedConfig 只在成功时推进，失败留白以便下次设置变化或显式调用时重试。
             appliedConfig = if (_configState.value == WebDavConfigState.Ready) config else null
@@ -212,10 +227,24 @@ object AppWebDav {
         return isHttp && parsedUrl.host.isNotBlank()
     }
 
+    private val ipv4LiteralRegex = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$""")
+
     private fun isLoopbackWebDavUrl(url: String): Boolean {
-        val host = runCatching { URL(url).host }.getOrNull().orEmpty()
-        return host.equals("localhost", ignoreCase = true) ||
-            host == "::1" || host == "[::1]" || host.startsWith("127.")
+        val rawHost = runCatching { URL(url).host }.getOrNull().orEmpty().trim()
+        if (rawHost.equals("localhost", ignoreCase = true)) return true
+        val ipv4Match = ipv4LiteralRegex.matchEntire(rawHost)
+        if (ipv4Match != null) {
+            val octets = ipv4Match.groupValues.drop(1).mapNotNull { it.toIntOrNull() }
+            return octets.size == 4 && octets.all { it in 0..255 } && octets[0] == 127
+        }
+        val unbracketed = if (rawHost.startsWith("[") && rawHost.endsWith("]")) {
+            rawHost.substring(1, rawHost.length - 1)
+        } else {
+            rawHost
+        }
+        if (':' !in unbracketed) return false
+        return runCatching { InetAddress.getByName(unbracketed).isLoopbackAddress }
+            .getOrDefault(false)
     }
 
     private suspend fun clearAuthorizationState(
@@ -282,9 +311,11 @@ object AppWebDav {
             throw error
         }
         ensureConfigured()
-        authorization?.let { return it }
-        throw lastConfigError?.let(::classifyWebDavFailure)
-            ?: WebDavFailureException(WebDavFailureKind.UNKNOWN)
+        configMutex.withLock {
+            authorization?.let { return it }
+            throw lastConfigError?.let(::classifyWebDavFailure)
+                ?: WebDavFailureException(WebDavFailureKind.UNKNOWN)
+        }
     }
 
     private fun missingConfigKind(account: String, password: String): WebDavFailureKind {
@@ -338,78 +369,87 @@ object AppWebDav {
         mode: RestoreMode,
         selectedCategories: Set<String> = emptySet(),
         categoryModes: Map<String, RestoreMode> = emptyMap(),
+        operationId: String? = null,
     ): RestoreOperationResult {
         val auth = requireAuthorization()
+        val resolvedOperationId = operationId ?: UUID.randomUUID().toString()
         val webDav = WebDav(rootWebDavUrl + name, auth)
-        return BackupRestoreLock.withLock {
-            val operationId = UUID.randomUUID().toString()
-            var completeEmitted = false
-            var cancelled = false
+        val restoreDir = File(appCtx.cacheDir, "webdav-restore-$resolvedOperationId")
+        val zipFile = File(restoreDir, "restore.zip")
+        val extractDir = File(restoreDir, "extracted")
+        var completeEmitted = false
+        var cancelled = false
+        BackupRestoreProgressBus.emit(
+            BackupRestoreProgress(
+                operationId = resolvedOperationId,
+                stage = BackupRestoreStage.PREPARE,
+            )
+        )
+        try {
+            val scopeContext = currentCoroutineContext()
+            restoreDir.mkdirs()
+            // 慢速网络下载与 ZIP 解压在独立目录完成，不再在网络 I/O 期间长期占用全局 BackupRestoreLock。
+            webDav.downloadTo(zipFile.absolutePath, true)
+            scopeContext.ensureActive()
+            zipFile.inputStream().use { input ->
+                BackupZipExtractor.extract(input, extractDir) {
+                    scopeContext.ensureActive()
+                }
+            }
             BackupRestoreProgressBus.emit(
                 BackupRestoreProgress(
-                    operationId = operationId,
-                    stage = BackupRestoreStage.PREPARE,
+                    operationId = resolvedOperationId,
+                    stage = BackupRestoreStage.READ_BACKUP,
                 )
             )
-            try {
-                val scopeContext = currentCoroutineContext()
-                webDav.downloadTo(Backup.zipFilePath, true)
-                FileUtils.delete(Backup.backupPath)
-                File(Backup.zipFilePath).inputStream().use { input ->
-                    BackupZipExtractor.extract(input, File(Backup.backupPath)) {
-                        scopeContext.ensureActive()
-                    }
-                }
-                BackupRestoreProgressBus.emit(
-                    BackupRestoreProgress(
-                        operationId = operationId,
-                        stage = BackupRestoreStage.READ_BACKUP,
-                    )
-                )
-                if (!File(Backup.backupPath, "manifest.json").isFile) {
-                    downloadLegacyBackgrounds(File(Backup.backupPath, Backup.backgroundDirName))
-                }
+            val normalizedRoot = Restore.normalizeBackupRoot(extractDir)
+            if (!File(normalizedRoot, "manifest.json").isFile) {
+                downloadLegacyBackgrounds(File(normalizedRoot, Backup.backgroundDirName))
+            }
+            return BackupRestoreLock.withLock {
                 val result = Restore.restoreUnzipped(
-                    Backup.backupPath,
+                    normalizedRoot.absolutePath,
                     mode,
                     selectedCategories,
                     categoryModes,
-                    operationId = operationId,
+                    operationId = resolvedOperationId,
                 )
                 completeEmitted = true
                 if (result.success) {
                     LocalConfig.lastBackup = System.currentTimeMillis()
                 }
                 result
-            } catch (e: CancellationException) {
-                cancelled = true
-                throw e
-            } finally {
-                if (!completeEmitted && !cancelled) {
-                    BackupRestoreProgressBus.emit(
-                        BackupRestoreProgress(
-                            operationId = operationId,
-                            stage = BackupRestoreStage.COMPLETE,
-                        )
-                    )
-                }
-                FileUtils.delete(Backup.zipFilePath)
-                FileUtils.delete(Backup.backupPath)
             }
+        } catch (e: CancellationException) {
+            cancelled = true
+            throw e
+        } finally {
+            if (!completeEmitted && !cancelled) {
+                BackupRestoreProgressBus.emit(
+                    BackupRestoreProgress(
+                        operationId = resolvedOperationId,
+                        stage = BackupRestoreStage.COMPLETE,
+                    )
+                )
+            }
+            FileUtils.delete(restoreDir)
         }
     }
 
-    suspend fun previewWebDav(name: String): io.legado.app.domain.model.RestorePreview {
+    suspend fun previewWebDav(
+        name: String,
+        operationId: String? = null,
+    ): io.legado.app.domain.model.RestorePreview {
         val auth = requireAuthorization()
-        val operationId = UUID.randomUUID().toString()
-        val previewDir = File(appCtx.cacheDir, "webdav-preview-$operationId")
+        val resolvedOperationId = operationId ?: UUID.randomUUID().toString()
+        val previewDir = File(appCtx.cacheDir, "webdav-preview-$resolvedOperationId")
         val zipFile = File(previewDir, "preview.zip")
         val extractDir = File(previewDir, "extracted")
         try {
             val scopeContext = currentCoroutineContext()
             BackupRestoreProgressBus.emit(
                 BackupRestoreProgress(
-                    operationId = operationId,
+                    operationId = resolvedOperationId,
                     stage = BackupRestoreStage.PREPARE,
                     current = 1,
                     total = 3,
@@ -420,7 +460,7 @@ object AppWebDav {
             scopeContext.ensureActive()
             BackupRestoreProgressBus.emit(
                 BackupRestoreProgress(
-                    operationId = operationId,
+                    operationId = resolvedOperationId,
                     stage = BackupRestoreStage.READ_BACKUP,
                     current = 2,
                     total = 3,
@@ -431,10 +471,11 @@ object AppWebDav {
                     scopeContext.ensureActive()
                 }
             }
-            if (!File(extractDir, "manifest.json").isFile) {
-                downloadLegacyBackgrounds(File(extractDir, Backup.backgroundDirName))
+            val normalizedRoot = Restore.normalizeBackupRoot(extractDir)
+            if (!File(normalizedRoot, "manifest.json").isFile) {
+                downloadLegacyBackgrounds(File(normalizedRoot, Backup.backgroundDirName))
             }
-            return Restore.previewUnzipped(extractDir.absolutePath)
+            return Restore.previewUnzipped(normalizedRoot.absolutePath)
         } finally {
             FileUtils.delete(previewDir)
         }
@@ -491,21 +532,28 @@ object AppWebDav {
             clearAuthorizationState(WebDavConfigState.Failed(error.message), error)
             throw error
         }
-        if (!isLoopbackWebDavUrl(rootWebDavUrl) && !NetworkUtils.isAvailable()) {
+        val testRootUrl = buildRootWebDavUrl(configuredUrl, settings.webDavDir)
+        if (!isLoopbackWebDavUrl(testRootUrl) && !NetworkUtils.isAvailable()) {
             val error = WebDavFailureException(WebDavFailureKind.NETWORK)
             clearAuthorizationState(WebDavConfigState.Failed(error.message), error)
             throw error
         }
 
         return try {
-            checkAuthorization(Authorization(account, password))
-            // 上游 check() 会真正建立 configuredWebDav；这里同样落一次配置，
-            // 否则「测试同步」通过后 authorization 仍是空，阅读界面的进度同步入口不会出现。
-            upConfig()
-            if (authorization == null) {
-                throw lastConfigError?.let(::classifyWebDavFailure)
+            // 直接按 force = true 走单次完整初始化，避免冷启动执行两轮 PROPFIND 与互斥外 TOCTOU。
+            upConfig(force = true)
+            val failure = configMutex.withLock {
+                if (authorization != null) return@withLock null
+                if (_configState.value == WebDavConfigState.Unconfigured) {
+                    val latest = backupGateway.currentSettings
+                    return@withLock WebDavFailureException(
+                        missingConfigKind(latest.webDavAccount.trim(), latest.webDavPassword)
+                    )
+                }
+                lastConfigError?.let(::classifyWebDavFailure)
                     ?: WebDavFailureException(WebDavFailureKind.REMOTE_SERVICE)
             }
+            if (failure != null) throw failure
             true
         } catch (error: CancellationException) {
             throw error
@@ -515,7 +563,11 @@ object AppWebDav {
                 failure.kind != WebDavFailureKind.ACCOUNT_EMPTY &&
                 failure.kind != WebDavFailureKind.PASSWORD_EMPTY
             ) {
-                clearAuthorizationState(WebDavConfigState.Failed(failure.message), failure)
+                configMutex.withLock {
+                    if (_configState.value != WebDavConfigState.Unconfigured && authorization == null) {
+                        clearAuthorizationStateLocked(WebDavConfigState.Failed(failure.message), failure)
+                    }
+                }
             }
             AppLog.put("WebDAV 测试失败\n${error.localizedMessage}", error)
             throw failure
@@ -536,7 +588,7 @@ object AppWebDav {
     /** 下载旧版 WebDAV 独立背景目录，转换为当前恢复流程使用的 background 目录。 */
     private suspend fun downloadLegacyBackgrounds(targetDir: File) {
         val auth = authorization ?: return
-        if (!NetworkUtils.isAvailable()) return
+        if (!isLoopbackWebDavUrl(rootWebDavUrl) && !NetworkUtils.isAvailable()) return
         targetDir.mkdirs()
         val canonicalRoot = targetDir.canonicalFile
         getAllBgWebDavFiles().getOrNull()?.forEach { remote ->
@@ -566,8 +618,9 @@ object AppWebDav {
      */
     private suspend fun getAllBgWebDavFiles(): Result<List<WebDavFile>> {
         return webDavRunCatching {
-            if (!NetworkUtils.isAvailable())
+            if (!isLoopbackWebDavUrl(rootWebDavUrl) && !NetworkUtils.isAvailable()) {
                 throw NoStackTraceException("网络未连接")
+            }
             authorization.let {
                 it ?: throw NoStackTraceException("webDav未配置")
                 WebDav(bgWebDavUrl, it).listFiles()
@@ -637,10 +690,35 @@ object AppWebDav {
         toast: Boolean = false,
         onSuccess: (() -> Unit)? = null
     ) {
-        if (!backupGateway.currentSettings.syncBookProgress) return
-        if (!isLoopbackWebDavUrl(rootWebDavUrl) && !NetworkUtils.isAvailable()) return
+        if (!backupGateway.currentSettings.syncBookProgress) {
+            if (toast) {
+                appCtx.toastOnUi(R.string.sync_book_progress_disabled)
+            }
+            return
+        }
+        if (!isLoopbackWebDavUrl(rootWebDavUrl) && !NetworkUtils.isAvailable()) {
+            if (toast) {
+                appCtx.toastOnUi(R.string.webdav_failure_network)
+            }
+            return
+        }
         ensureConfigured()
-        val authorization = authorization ?: return
+        val authorization = authorization
+        if (authorization == null) {
+            if (toast) {
+                val failure = if (!isConfigured) {
+                    val current = backupGateway.currentSettings
+                    WebDavFailureException(
+                        missingConfigKind(current.webDavAccount.trim(), current.webDavPassword)
+                    )
+                } else {
+                    lastConfigError?.let(::classifyWebDavFailure)
+                        ?: WebDavFailureException(WebDavFailureKind.UNKNOWN)
+                }
+                appCtx.toastOnUi(failure.kind.messageRes())
+            }
+            return
+        }
         try {
             val bookProgress = BookProgress(book)
             val json = GSON.toJson(bookProgress)
@@ -648,8 +726,9 @@ object AppWebDav {
             WebDav(url, authorization).upload(json.toByteArray(), "application/json")
             book.syncTime = System.currentTimeMillis()
             onSuccess?.invoke()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            currentCoroutineContext().ensureActive()
             AppLog.put("上传进度失败\n${e.localizedMessage}", e, toast)
         }
     }
@@ -733,7 +812,7 @@ object AppWebDav {
 
     suspend fun downloadAllBookProgress() {
         val authorization = authorization ?: return
-        if (!NetworkUtils.isAvailable()) return
+        if (!isLoopbackWebDavUrl(rootWebDavUrl) && !NetworkUtils.isAvailable()) return
         val bookProgressFiles = WebDav(bookProgressUrl, authorization).listFiles()
         val map = hashMapOf<String, WebDavFile>()
         bookProgressFiles.forEach {

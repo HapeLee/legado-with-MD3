@@ -21,8 +21,6 @@ internal fun normalizeConfigMap(
     map: Map<String, Any?>,
     keyIsNotIgnore: (String) -> Boolean,
     decryptWebDavPassword: (String) -> String?,
-    @Suppress("UNUSED_PARAMETER")
-    hasLocalWebDavPassword: Boolean,
 ): Map<String, Any> {
     val finalMap = mutableMapOf<String, Any>()
     map.forEach { (key, value) ->

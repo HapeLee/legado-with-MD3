@@ -38,8 +38,7 @@ class NormalizeConfigMapTest {
         map: Map<String, Any?>,
         keyIsNotIgnore: (String) -> Boolean = { true },
         decryptWebDavPassword: (String) -> String? = { null },
-        hasLocalWebDavPassword: Boolean = false,
-    ) = normalizeConfigMap(map, keyIsNotIgnore, decryptWebDavPassword, hasLocalWebDavPassword)
+    ) = normalizeConfigMap(map, keyIsNotIgnore, decryptWebDavPassword)
 
     @Test
     fun `基础类型原样保留且跳过 null`() {
@@ -79,7 +78,6 @@ class NormalizeConfigMapTest {
         val result = normalize(
             mapOf(PreferKey.webDavPassword to "encrypted"),
             decryptWebDavPassword = { if (it == "encrypted") "plain" else null },
-            hasLocalWebDavPassword = true,
         )
         assertEquals("plain", result[PreferKey.webDavPassword])
     }
@@ -89,7 +87,6 @@ class NormalizeConfigMapTest {
         val result = normalize(
             mapOf(PreferKey.webDavPassword to "U2FsdGVkX1+ciphertext=="),
             decryptWebDavPassword = { null },
-            hasLocalWebDavPassword = false,
         )
         assertFalse(result.containsKey(PreferKey.webDavPassword))
     }
@@ -107,7 +104,6 @@ class NormalizeConfigMapTest {
         val result = normalize(
             mapOf(PreferKey.webDavPassword to "rawPassword"),
             decryptWebDavPassword = { null },
-            hasLocalWebDavPassword = true,
         )
         assertFalse(result.containsKey(PreferKey.webDavPassword))
     }

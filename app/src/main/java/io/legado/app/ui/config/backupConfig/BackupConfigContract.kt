@@ -143,6 +143,7 @@ sealed interface BackupConfigIntent {
     data class RestoreNetwork(val name: String) : BackupConfigIntent
     data object ConfirmLocalRestoreFallback : BackupConfigIntent
     data object RequestImportOldData : BackupConfigIntent
+    data class ImportOldData(val uri: String) : BackupConfigIntent
 }
 
 enum class BackupConfigMessageSeverity {
@@ -167,7 +168,6 @@ sealed interface BackupConfigEffect {
     data class RequestStoragePermission(val path: String, val mode: String) : BackupConfigEffect
     data class ShowMessage(
         @StringRes val messageRes: Int,
-        val argument: String? = null,
         val severity: BackupConfigMessageSeverity = BackupConfigMessageSeverity.INFO,
     ) : BackupConfigEffect
 }

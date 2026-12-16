@@ -6,6 +6,8 @@ import io.legado.app.domain.model.ReadingProgress
 import io.legado.app.domain.model.WebDavFailureException
 import io.legado.app.domain.model.WebDavFailureKind
 import io.legado.app.domain.usecase.GetReadingProgressUseCase
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -172,6 +174,136 @@ class ReadingProgressSyncDelegateTest {
         assertNull(host.confirmDialogProgress)
     }
 
+    @Test
+    fun `pullCloudProgress drops result if active book changes during network request`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val gate = CompletableDeferred<Unit>()
+        var currentBook = "BookA" to "AuthorA"
+        var livePosition = 1 to 10
+        val remote = ReadingProgress(
+            name = "BookA",
+            author = "AuthorA",
+            durChapterIndex = 9,
+            durChapterPos = 50,
+            durChapterTime = 1234L,
+            durChapterTitle = "Chapter 9",
+        )
+        val gateway = FakeReadingProgressGateway(
+            pullHandler = { _, _ ->
+                gate.await()
+                Result.success(remote)
+            }
+        )
+        val host = RecordingHost()
+        val delegate = ReadingProgressSyncDelegate(
+            scope = this,
+            getReadingProgressUseCase = GetReadingProgressUseCase(gateway),
+            host = host,
+            messages = FakeMessages,
+            ioDispatcher = dispatcher,
+            currentBookIdentity = { currentBook },
+            currentPosition = { livePosition },
+        )
+
+        delegate.pullCloudProgress("BookA", "AuthorA", localChapterIndex = 1, localChapterPos = 10)
+        testScheduler.runCurrent()
+        currentBook = "OtherBook" to "OtherAuthor"
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertNull(host.appliedProgress)
+        assertNull(host.confirmDialogProgress)
+        assertTrue(host.toasts.isEmpty())
+    }
+
+    @Test
+    fun `pullCloudProgress uses live currentPosition and handles re-pull cancellation without error toast`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val firstGate = CompletableDeferred<Unit>()
+        var callIndex = 0
+        var livePosition = 1 to 0
+        val remote = ReadingProgress(
+            name = "BookA",
+            author = "AuthorA",
+            durChapterIndex = 5,
+            durChapterPos = 100,
+            durChapterTime = 1234L,
+            durChapterTitle = "Chapter 5",
+        )
+        val gateway = FakeReadingProgressGateway(
+            pullHandler = { _, _ ->
+                if (++callIndex == 1) {
+                    firstGate.await()
+                    Result.failure(IllegalStateException("expected pull 1 cancellation"))
+                } else {
+                    Result.success(remote)
+                }
+            }
+        )
+        val host = RecordingHost()
+        val delegate = ReadingProgressSyncDelegate(
+            scope = this,
+            getReadingProgressUseCase = GetReadingProgressUseCase(gateway),
+            host = host,
+            messages = FakeMessages,
+            ioDispatcher = dispatcher,
+            currentBookIdentity = { "BookA" to "AuthorA" },
+            currentPosition = { livePosition },
+        )
+
+        delegate.pullCloudProgress("BookA", "AuthorA", localChapterIndex = 1, localChapterPos = 0)
+        testScheduler.runCurrent()
+        // Advance local reading position beyond remote while passing stale initial chapter index.
+        livePosition = 10 to 0
+        delegate.pullCloudProgress("BookA", "AuthorA", localChapterIndex = 1, localChapterPos = 0)
+        firstGate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(5, host.confirmDialogProgress?.durChapterIndex)
+        assertNull(host.appliedProgress)
+        assertTrue("Cancelled first pull must not emit error toast", host.toasts.isEmpty())
+    }
+
+    @Test
+    fun `pullCloudProgress aborts silently when active book becomes null mid-request`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val gate = CompletableDeferred<Unit>()
+        var activeIdentity: Pair<String, String>? = "BookA" to "AuthorA"
+        val remote = ReadingProgress(
+            name = "BookA",
+            author = "AuthorA",
+            durChapterIndex = 5,
+            durChapterPos = 100,
+            durChapterTime = 1234L,
+            durChapterTitle = "Chapter 5",
+        )
+        val gateway = FakeReadingProgressGateway(
+            pullHandler = { _, _ ->
+                gate.await()
+                Result.success(remote)
+            }
+        )
+        val host = RecordingHost()
+        val delegate = ReadingProgressSyncDelegate(
+            scope = this,
+            getReadingProgressUseCase = GetReadingProgressUseCase(gateway),
+            host = host,
+            messages = FakeMessages,
+            ioDispatcher = dispatcher,
+            currentBookIdentity = { activeIdentity },
+        )
+
+        delegate.pullCloudProgress("BookA", "AuthorA", localChapterIndex = 1, localChapterPos = 0)
+        testScheduler.runCurrent()
+        activeIdentity = null
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertNull(host.appliedProgress)
+        assertNull(host.confirmDialogProgress)
+        assertTrue(host.toasts.isEmpty())
+    }
+
     private fun createDelegate(
         scope: kotlinx.coroutines.CoroutineScope,
         dispatcher: kotlinx.coroutines.CoroutineDispatcher,
@@ -222,6 +354,7 @@ class ReadingProgressSyncDelegateTest {
     private class FakeReadingProgressGateway(
         initialConfigured: Boolean = true,
         private val pullResult: Result<ReadingProgress?> = Result.success(null),
+        private val pullHandler: (suspend (String, String) -> Result<ReadingProgress?>)? = null,
     ) : ReadingProgressGateway {
         val configuredFlow = MutableStateFlow(initialConfigured)
         var ensureConfiguredCalls = 0
@@ -237,7 +370,7 @@ class ReadingProgressSyncDelegateTest {
             pullResult.getOrNull()
 
         override suspend fun pullProgress(name: String, author: String): Result<ReadingProgress?> =
-            pullResult
+            pullHandler?.invoke(name, author) ?: pullResult
 
         override suspend fun uploadProgress(progress: ReadingProgress): Long? = null
     }

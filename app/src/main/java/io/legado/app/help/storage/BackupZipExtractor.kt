@@ -24,7 +24,6 @@ internal object BackupZipExtractor {
         input: InputStream,
         targetDir: File,
         limits: Limits = Limits(),
-        filter: ((String) -> Boolean)? = null,
         checkCancelled: () -> Unit = {},
     ): List<File> {
         targetDir.mkdirs()
@@ -59,7 +58,6 @@ internal object BackupZipExtractor {
                     target.mkdirs()
                     continue
                 }
-                if (filter != null && !filter(normalizedName)) continue
                 target.parentFile?.mkdirs()
 
                 var entryBytes = 0L

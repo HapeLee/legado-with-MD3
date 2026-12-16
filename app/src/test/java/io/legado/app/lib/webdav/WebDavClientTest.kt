@@ -13,10 +13,13 @@ import io.legado.app.domain.model.settings.BackupSettings
 import io.legado.app.domain.model.settings.DownloadCacheSettings
 import io.legado.app.domain.model.settings.OtherSettings
 import io.legado.app.help.AppWebDav
+import io.legado.app.help.WebDavConfigState
+import io.legado.app.help.classifyWebDavFailure
 import io.legado.app.utils.GSON
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -24,6 +27,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -43,6 +47,7 @@ import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -53,6 +58,7 @@ import java.util.concurrent.atomic.AtomicReference
 class WebDavClientTest {
 
     private lateinit var server: HttpServer
+    private lateinit var serverExecutor: ExecutorService
     private lateinit var baseUrl: String
     private lateinit var tempDir: File
     private val fakeGateway = MutableBackupSettingsGateway()
@@ -68,8 +74,9 @@ class WebDavClientTest {
         tempDir = File(RuntimeEnvironment.getApplication().cacheDir, "webdav_test_${System.nanoTime()}").apply {
             mkdirs()
         }
+        serverExecutor = Executors.newCachedThreadPool()
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-            executor = Executors.newCachedThreadPool()
+            executor = serverExecutor
             createContext("/") { exchange ->
                 try {
                     handlerRef.get().invoke(exchange)
@@ -98,6 +105,7 @@ class WebDavClientTest {
         runBlocking { AppWebDav.resetStateForTest() }
         stopKoin()
         server.stop(0)
+        serverExecutor.shutdownNow()
         tempDir.deleteRecursively()
     }
 
@@ -198,22 +206,36 @@ class WebDavClientTest {
         }
 
         val target = File(tempDir, "cancel_test.bin")
+        var thrownInside: Throwable? = null
         val downloadJob = async(Dispatchers.IO) {
-            WebDav("${baseUrl}large.bin", auth).downloadTo(target.absolutePath, true)
+            try {
+                WebDav("${baseUrl}large.bin", auth).downloadTo(target.absolutePath, true)
+            } catch (t: Throwable) {
+                thrownInside = t
+                throw t
+            }
         }
         assertTrue("first chunk should be flushed", firstChunkSent.await(3, TimeUnit.SECONDS))
         downloadJob.cancel()
-        releaseServer.countDown()
 
-        val cancelled = withTimeout(3_000) {
-            try {
-                downloadJob.await()
-                false
-            } catch (_: CancellationException) {
-                true
+        // Intentionally do NOT releaseServer before await(): cancellation must close the socket/call immediately.
+        val cancelled = try {
+            withTimeout(3_000) {
+                try {
+                    downloadJob.await()
+                    false
+                } catch (_: CancellationException) {
+                    true
+                }
             }
+        } finally {
+            releaseServer.countDown()
         }
-        assertTrue("downloadTo should terminate with CancellationException", cancelled)
+        assertTrue("downloadTo should terminate with CancellationException while server blocks", cancelled)
+        assertTrue(
+            "downloadTo itself must rethrow CancellationException instead of IOException",
+            thrownInside is CancellationException,
+        )
     }
 
     @Test
@@ -308,15 +330,96 @@ class WebDavClientTest {
             (serverFailure.exceptionOrNull() as WebDavFailureException).kind,
         )
 
-        // 6. HTTP 200 malformed body -> Result.failure(REMOTE_SERVICE)
+        // 6. HTTP 200 malformed JSON object body -> Result.failure(REMOTE_SERVICE)
         progressResponseStatus.set(200)
-        progressResponseBody.set("<html>gateway error</html>")
+        progressResponseBody.set("{bad json}")
         val badJsonFailure = AppWebDav.getBookProgressResult("TestBook", "AuthorA")
         assertTrue("Malformed JSON must be Result.failure", badJsonFailure.isFailure)
         assertEquals(
             WebDavFailureKind.REMOTE_SERVICE,
             (badJsonFailure.exceptionOrNull() as WebDavFailureException).kind,
         )
+    }
+
+    @Test
+    fun `upload and makeAsDirOrThrow preserve 401 and network failure classification`() = runBlocking {
+        val uploadFile = File(tempDir, "backup.zip").apply { writeText("zip-bytes") }
+        handlerRef.set { exchange -> respond(exchange, 401, "Unauthorized") }
+        val uploadAuthFailure = runCatching {
+            WebDav("${baseUrl}backup.zip", auth).upload(uploadFile)
+        }.exceptionOrNull()!!
+        assertTrue(uploadAuthFailure is WebDavHttpException)
+        assertEquals(WebDavFailureKind.AUTHENTICATION, classifyWebDavFailure(uploadAuthFailure).kind)
+
+        val dirAuthFailure = runCatching {
+            WebDav("${baseUrl}dir/", auth).makeAsDirOrThrow()
+        }.exceptionOrNull()!!
+        assertTrue(dirAuthFailure is WebDavHttpException)
+        assertEquals(WebDavFailureKind.AUTHENTICATION, classifyWebDavFailure(dirAuthFailure).kind)
+
+        val closedPort = ServerSocket(0).use { it.localPort }
+        val uploadNetworkFailure = runCatching {
+            WebDav("http://127.0.0.1:$closedPort/dav/backup.zip", auth).upload(byteArrayOf(1, 2, 3))
+        }.exceptionOrNull()!!
+        assertEquals(WebDavFailureKind.NETWORK, classifyWebDavFailure(uploadNetworkFailure).kind)
+    }
+
+    @Test
+    fun `upConfig cancellation does not leave configState wedged in Preparing`() = runBlocking {
+        val propFindStarted = CountDownLatch(1)
+        val releasePropFind = CountDownLatch(1)
+        handlerRef.set { exchange ->
+            propFindStarted.countDown()
+            releasePropFind.await(5, TimeUnit.SECONDS)
+            respond(exchange, 207, "")
+        }
+        fakeGateway.set(
+            BackupSettings(
+                webDavUrl = baseUrl,
+                webDavAccount = "user",
+                webDavPassword = "pass",
+                webDavDir = "legado",
+            ),
+        )
+        val job = async(Dispatchers.IO) { AppWebDav.upConfig() }
+        assertTrue(propFindStarted.await(3, TimeUnit.SECONDS))
+        delay(50)
+        job.cancel()
+        releasePropFind.countDown()
+        try {
+            job.await()
+        } catch (_: CancellationException) {
+            // expected
+        }
+        assertNotEquals(WebDavConfigState.Preparing, AppWebDav.configState.value)
+    }
+
+    @Test
+    fun `SabreDAV 404 with blank HTTP reason throws ObjectNotFoundException`() = runBlocking {
+        val rawServer = ServerSocket(0)
+        val body = """<d:error xmlns:d="DAV:" xmlns:s="http://sabredav.org/ns"><s:exception>ObjectNotFound</s:exception><s:message>missing</s:message></d:error>"""
+        val acceptThread = Thread {
+            rawServer.use { srv ->
+                srv.accept().use { sock ->
+                    val reader = sock.getInputStream().bufferedReader()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                    }
+                    val out = sock.getOutputStream()
+                    out.write(
+                        ("HTTP/1.1 404 \r\nContent-Type: application/xml\r\nContent-Length: ${body.toByteArray().size}\r\nConnection: close\r\n\r\n$body")
+                            .toByteArray(Charsets.UTF_8)
+                    )
+                    out.flush()
+                }
+            }
+        }
+        acceptThread.start()
+        val rawUrl = "http://127.0.0.1:${rawServer.localPort}/dav/bookProgress/a.json"
+        val err = runCatching { WebDav(rawUrl, auth).download() }.exceptionOrNull()
+        acceptThread.join(3000)
+        assertTrue("Expected ObjectNotFoundException, got $err", err is ObjectNotFoundException)
     }
 
     @Test
