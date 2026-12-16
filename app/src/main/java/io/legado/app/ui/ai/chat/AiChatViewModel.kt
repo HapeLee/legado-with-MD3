@@ -45,6 +45,7 @@ class AiChatViewModel(
 
     private val currentConversationId = MutableStateFlow<String?>(null)
     private var creatingConversation = false
+    private var pendingCreatedConversationId: String? = null
     private var streamingToolTraceCache: StreamingToolTraceCache? = null
 
     private val _uiState = MutableStateFlow(AiChatUiState())
@@ -80,7 +81,12 @@ class AiChatViewModel(
 
     private fun observeConversations() {
         viewModelScope.launch {
-            aiChatGateway.observeConversations()
+            combine(
+                aiChatGateway.observeConversations(),
+                runManager.deletingConversations
+            ) { conversations, deleting ->
+                conversations.filterNot { it.id in deleting }
+            }
                 .onEach(::ensureValidConversationSelection)
                 .collect { conversations ->
                     val selectedId = currentConversationId.value
@@ -105,15 +111,17 @@ class AiChatViewModel(
     }
 
     private fun ensureValidConversationSelection(conversations: List<AiChatConversation>) {
-        val deleting = runManager.deletingConversations.value
+        val pendingId = pendingCreatedConversationId
+        if (pendingId != null && conversations.any { it.id == pendingId }) {
+            pendingCreatedConversationId = null
+        }
         val selectedId = currentConversationId.value
         if (selectedId != null &&
-            selectedId !in deleting &&
-            conversations.any { it.id == selectedId }
+            (selectedId == pendingCreatedConversationId || conversations.any { it.id == selectedId })
         ) {
             return
         }
-        val next = conversations.firstOrNull { it.id !in deleting }
+        val next = conversations.firstOrNull()
         if (next != null) {
             selectConversation(next.id)
         } else {
@@ -205,6 +213,7 @@ class AiChatViewModel(
         viewModelScope.launch {
             try {
                 val conversation = aiChatGateway.createConversation()
+                pendingCreatedConversationId = conversation.id
                 selectConversation(conversation.id)
             } catch (e: Exception) {
                 _effects.tryEmit(AiChatEffect.ShowMessage(e.message ?: "Failed to create chat"))
@@ -266,6 +275,7 @@ class AiChatViewModel(
             viewModelScope.launch {
                 try {
                     val conversation = aiChatGateway.createConversation()
+                    pendingCreatedConversationId = conversation.id
                     selectConversation(conversation.id)
                     runManager.startNewMessage(
                         conversationId = conversation.id,
@@ -336,10 +346,10 @@ class AiChatViewModel(
     }
 
     private fun deleteConversation(conversationId: String) {
-        runManager.deleteConversation(conversationId)
-        if (currentConversationId.value == conversationId) {
-            clearConversationSelection()
+        if (pendingCreatedConversationId == conversationId) {
+            pendingCreatedConversationId = null
         }
+        runManager.deleteConversation(conversationId)
     }
 
     private fun renameConversation(conversationId: String, title: String) {

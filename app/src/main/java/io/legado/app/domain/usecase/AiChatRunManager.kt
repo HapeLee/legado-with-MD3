@@ -28,16 +28,19 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.uuid.Uuid
 
 class AiChatRunManager(
     private val aiChatGateway: AiChatGateway,
     private val generationUseCase: AiChatGenerationUseCase
 ) {
+    internal var nowMillis: () -> Long = System::currentTimeMillis
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val executor = AiChatRunExecutor(generationUseCase)
+    private val executor = AiChatRunExecutor(generationUseCase) { nowMillis() }
     private val lock = Any()
     private val runs = mutableMapOf<String, ActiveRun>()
     private val deleting = mutableSetOf<String>()
@@ -69,7 +72,7 @@ class AiChatRunManager(
                 targetAssistantMessageId = null,
                 reasoningLevel = reasoningLevel,
                 readingContext = readingContext,
-                startedAt = System.currentTimeMillis()
+                startedAt = nowMillis()
             )
         )
     }
@@ -90,7 +93,7 @@ class AiChatRunManager(
                 targetAssistantMessageId = assistantMessageId,
                 reasoningLevel = reasoningLevel,
                 readingContext = readingContext,
-                startedAt = System.currentTimeMillis()
+                startedAt = nowMillis()
             )
         )
     }
@@ -159,6 +162,11 @@ class AiChatRunManager(
             job?.join()
             try {
                 aiChatGateway.deleteConversation(conversationId)
+                withTimeoutOrNull(1_000L) {
+                    aiChatGateway.observeConversations().first { conversations ->
+                        conversations.none { it.id == conversationId }
+                    }
+                }
             } catch (e: Exception) {
                 _notices.tryEmit(
                     AiChatRunNotice(
@@ -282,11 +290,12 @@ class AiChatRunManager(
                     it.id == parentId && it.role == AiMessageRole.USER
                 } ?: error("Message not found")
                 progress.parentMessageId = parent.id
+                val parentMessage = parent.toPromptMessage()
                 val history = selectedMessages
                     .filter { it.createdAt < parent.createdAt }
                     .map { it.toPromptMessage() }
                 val request = generationUseCase.buildRequest(
-                    userContent = parent.content,
+                    userContent = parentMessage.content,
                     history = history,
                     reasoningLevel = run.reasoningLevel,
                     conversationId = run.conversationId,
@@ -305,8 +314,7 @@ class AiChatRunManager(
         val progress = executor.resumeProgress(
             conversationId = run.conversationId,
             pending = pending.toolRun,
-            thinkingStartedAt = pending.thinkingStartedAt,
-            thinkingDuration = pending.thinkingDuration
+            thinkingElapsedMs = pending.thinkingElapsedMs
         )
         try {
             val nextPending = try {
@@ -343,8 +351,7 @@ class AiChatRunManager(
         val progress = executor.resumeProgress(
             conversationId = run.conversationId,
             pending = pending.toolRun,
-            thinkingStartedAt = pending.thinkingStartedAt,
-            thinkingDuration = pending.thinkingDuration
+            thinkingElapsedMs = pending.thinkingElapsedMs
         )
         settleRun(
             run = run,
@@ -366,8 +373,7 @@ class AiChatRunManager(
             }
             run.pending = PendingContinuation(
                 toolRun = pending,
-                thinkingStartedAt = progress.thinkingStartedAt,
-                thinkingDuration = progress.thinkingDuration
+                thinkingElapsedMs = progress.thinkingElapsedMs
             )
             run.job = null
             run.snapshot = run.snapshot.copy(
@@ -582,8 +588,7 @@ class AiChatRunManager(
 
     private data class PendingContinuation(
         val toolRun: PendingToolRun,
-        val thinkingStartedAt: Long,
-        val thinkingDuration: Int
+        val thinkingElapsedMs: Long
     )
 
     private class ActiveRun(
