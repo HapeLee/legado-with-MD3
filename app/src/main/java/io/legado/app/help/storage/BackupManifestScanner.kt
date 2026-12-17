@@ -150,11 +150,12 @@ object BackupManifestScanner {
                 else -> keys.size + extraCount + nonPreferenceCounts.filterNotNull().sum()
             }
             if (!invalidXml && source == null && files.isEmpty()) return@mapNotNull null
-            val missing = invalidXml ||
-                invalidPayload ||
-                declaredExpectedMissing ||
-                (source != null && source.status != BACKUP_MANIFEST_STATUS_EMPTY && files.isEmpty())
+            val invalid = invalidXml || invalidPayload
+            val missing = !invalid &&
+                (declaredExpectedMissing ||
+                    (source != null && source.status != BACKUP_MANIFEST_STATUS_EMPTY && files.isEmpty()))
             val status = when {
+                invalid -> BACKUP_MANIFEST_STATUS_INVALID
                 missing -> BACKUP_MANIFEST_STATUS_MISSING
                 count == 0 -> BACKUP_MANIFEST_STATUS_EMPTY
                 else -> BACKUP_MANIFEST_STATUS_CONFIGURED
@@ -162,7 +163,7 @@ object BackupManifestScanner {
             BackupScanCategory(
                 id = id,
                 status = status,
-                itemCount = if (missing) null else count,
+                itemCount = if (invalid || missing) null else count,
                 files = if (invalidXml) listOf("config.xml") else files,
                 configKeys = keys.sorted(),
             )
@@ -236,7 +237,7 @@ object BackupManifestScanner {
         if (invalidPayload) {
             return BackupScanCategory(
                 id = id,
-                status = BACKUP_MANIFEST_STATUS_MISSING,
+                status = BACKUP_MANIFEST_STATUS_INVALID,
                 itemCount = null,
                 files = files,
             )

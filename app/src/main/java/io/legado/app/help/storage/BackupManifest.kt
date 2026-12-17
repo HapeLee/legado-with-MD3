@@ -41,6 +41,8 @@ const val BACKUP_MANIFEST_STATUS_DATA = "data"
 const val BACKUP_MANIFEST_STATUS_EMPTY = "empty"
 const val BACKUP_MANIFEST_STATUS_CONFIGURED = "configured"
 const val BACKUP_MANIFEST_STATUS_MISSING = "missing"
+/** 仅用于扫描与恢复预览阶段：文件存在但内容损坏或无法解析，不作为新状态标签写入 manifest.json。 */
+const val BACKUP_MANIFEST_STATUS_INVALID = "invalid"
 
 /**
  * 负责 manifest.json 的中文可读格式编解码。
@@ -195,7 +197,8 @@ object BackupManifestCodec {
         BACKUP_MANIFEST_STATUS_DATA,
         BACKUP_MANIFEST_STATUS_CONFIGURED -> STATUS_LABEL_DATA
         BACKUP_MANIFEST_STATUS_EMPTY -> STATUS_LABEL_EMPTY
-        BACKUP_MANIFEST_STATUS_MISSING -> STATUS_LABEL_MISSING
+        BACKUP_MANIFEST_STATUS_MISSING,
+        BACKUP_MANIFEST_STATUS_INVALID -> STATUS_LABEL_MISSING
         else -> status
     }
 

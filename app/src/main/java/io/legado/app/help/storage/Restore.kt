@@ -170,6 +170,9 @@ object Restore : KoinComponent {
             missingCategories = scan.categories
                 .filter { it.status == BACKUP_MANIFEST_STATUS_MISSING }
                 .mapTo(linkedSetOf()) { it.id }.toImmutableSet(),
+            invalidCategories = scan.categories
+                .filter { it.status == BACKUP_MANIFEST_STATUS_INVALID }
+                .mapTo(linkedSetOf()) { it.id }.toImmutableSet(),
             ignoredCategories = scan.categories
                 .filter { isRestoreCategoryIgnored(it.id) }
                 .mapTo(linkedSetOf()) { it.id }.toImmutableSet(),
@@ -1025,9 +1028,13 @@ object Restore : KoinComponent {
             if (category !in selectedCategories) return false
             if (modeFor(category) != RestoreMode.CLEAR_THEN_RESTORE) return false
             if (isRestoreCategoryIgnored(category)) return false
-            // 多文件类别只要有一个载荷缺失，就不能先删除本机数据；恢复阶段会报告失败。
+            // 多文件类别缺失或任一载荷损坏，都不能先删除本机数据；恢复阶段会报告失败。
             val scanned = scannedCategories[category]
-            if (scanned?.status == BACKUP_MANIFEST_STATUS_MISSING) return false
+            if (scanned?.status == BACKUP_MANIFEST_STATUS_MISSING ||
+                scanned?.status == BACKUP_MANIFEST_STATUS_INVALID
+            ) {
+                return false
+            }
             if (scanned?.status == BACKUP_MANIFEST_STATUS_EMPTY &&
                 BackupRestoreCategoryCatalog.payloadFiles(root, category).none { File(root, it).isFile }
             ) {
@@ -1045,11 +1052,13 @@ object Restore : KoinComponent {
             val hasConfigPayload = category in BackupConfig.configCategoryIds &&
                 scanned != null &&
                 scanned.status != BACKUP_MANIFEST_STATUS_MISSING &&
+                scanned.status != BACKUP_MANIFEST_STATUS_INVALID &&
                 File(root, "config.xml").isFile &&
                 (category == BackupConfig.configCategorySettings || scanned.configKeys.isNotEmpty())
             val hasLegacyReadSettingsConfig = category == "readSettings" &&
                 scanned != null &&
                 scanned.status != BACKUP_MANIFEST_STATUS_MISSING &&
+                scanned.status != BACKUP_MANIFEST_STATUS_INVALID &&
                 File(root, "config.xml").isFile &&
                 scanned.configKeys.isNotEmpty()
             if (!(hasRestorablePayloadGroup || hasDirectoryPayload || hasConfigPayload || hasLegacyReadSettingsConfig)) {
@@ -1201,6 +1210,9 @@ object Restore : KoinComponent {
             val scannedMissing = scannedCategories
                 .filter { it.status == BACKUP_MANIFEST_STATUS_MISSING }
                 .mapTo(linkedSetOf()) { it.id }
+            val scannedInvalid = scannedCategories
+                .filter { it.status == BACKUP_MANIFEST_STATUS_INVALID }
+                .mapTo(linkedSetOf()) { it.id }
             val scannedIgnored = scannedCategories
                 .filter { isRestoreCategoryIgnored(it.id) }
                 .mapTo(linkedSetOf()) { it.id }
@@ -1208,6 +1220,7 @@ object Restore : KoinComponent {
                 categories = scannedCounts,
                 emptyCategories = scannedEmpty,
                 missingCategories = scannedMissing,
+                invalidCategories = scannedInvalid,
                 ignoredCategories = scannedIgnored,
                 associatedResourceCategoryIds = BackupRestoreCategoryCatalog.associatedResourceCategoryIds,
                 resourceDependencies = BackupRestoreCategoryCatalog.resourceDependenciesByCategory,
@@ -1217,22 +1230,32 @@ object Restore : KoinComponent {
         fun recordCategoryWarning(category: String, warning: RestoreWarningReason) {
             categoryWarnings.getOrPut(category) { mutableSetOf() } += warning
         }
-        fun categoryBlocked(category: String): Boolean =
-            categoryFailures.containsKey(category) ||
-                scannedCategories.firstOrNull { it.id == category }?.status ==
-                BACKUP_MANIFEST_STATUS_MISSING
+        fun categoryBlocked(category: String): Boolean {
+            if (categoryFailures.containsKey(category)) return true
+            val status = scannedCategories.firstOrNull { it.id == category }?.status
+            return status == BACKUP_MANIFEST_STATUS_MISSING || status == BACKUP_MANIFEST_STATUS_INVALID
+        }
         scannedCategories
             .filter {
-                it.status == BACKUP_MANIFEST_STATUS_MISSING &&
+                (it.status == BACKUP_MANIFEST_STATUS_MISSING ||
+                    it.status == BACKUP_MANIFEST_STATUS_INVALID) &&
                     it.id in selectedCategories &&
                     !isRestoreCategoryIgnored(it.id)
             }
             .forEach { category ->
-                recordCategoryFailure(
-                    category.id,
-                    IllegalStateException("备份类别载荷缺失：${category.files.joinToString()}"),
-                    RestoreFailureReason.MISSING_PAYLOAD,
-                )
+                if (category.status == BACKUP_MANIFEST_STATUS_INVALID) {
+                    recordCategoryFailure(
+                        category.id,
+                        IllegalStateException("备份类别载荷损坏或无法解析：${category.files.joinToString()}"),
+                        RestoreFailureReason.INVALID_CATEGORY_DATA,
+                    )
+                } else {
+                    recordCategoryFailure(
+                        category.id,
+                        IllegalStateException("备份类别载荷缺失：${category.files.joinToString()}"),
+                        RestoreFailureReason.MISSING_PAYLOAD,
+                    )
+                }
             }
         val selectedResourcePaths = mutableSetOf<String>()
         val configOwningResourceCategories = BackupConfig.configCategoryIds + "readSettings"

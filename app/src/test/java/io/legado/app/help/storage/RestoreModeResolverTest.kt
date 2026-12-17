@@ -268,4 +268,61 @@ class RestoreModeResolverTest {
         )
         assertEquals(emptySet<String>(), allEmptyResolved)
     }
+
+    @Test
+    fun `invalid categories are excluded from default selection, batch targets, and direct restore when valid categories exist`() {
+        val categories = linkedMapOf(
+            "bookshelf" to 5,
+            "bookmark" to 0,
+            "bookGroup" to 2,
+            "bookSource" to 0,
+        )
+
+        val clearSelected = RestoreModeResolver.selectDefaultRestoreCategories(
+            categories = categories,
+            emptyCategories = setOf("bookmark"),
+            missingCategories = emptySet(),
+            invalidCategories = setOf("bookSource"),
+            ignoredCategories = emptySet(),
+            associatedResourceCategoryIds = emptySet(),
+            resourceDependencies = emptyMap(),
+            mode = RestoreMode.CLEAR_THEN_RESTORE,
+        )
+        assertEquals(setOf("bookshelf", "bookmark", "bookGroup"), clearSelected)
+
+        val batchTargets = RestoreModeResolver.resolveBatchRestoreModeTargets(
+            availableCategories = categories.keys,
+            selectedCategories = emptySet(),
+            emptyCategories = setOf("bookmark"),
+            missingCategories = emptySet(),
+            invalidCategories = setOf("bookSource"),
+            ignoredCategories = emptySet(),
+            associatedResourceCategoryIds = emptySet(),
+        )
+        assertEquals(setOf("bookshelf", "bookmark", "bookGroup"), batchTargets)
+
+        val directWithValid = RestoreModeResolver.resolveDirectRestoreCategories(
+            categories = categories,
+            emptyCategories = setOf("bookmark"),
+            missingCategories = emptySet(),
+            invalidCategories = setOf("bookSource"),
+            ignoredCategories = emptySet(),
+            associatedResourceCategoryIds = emptySet(),
+            resourceDependencies = emptyMap(),
+            mode = RestoreMode.USE_BACKUP,
+        )
+        assertEquals(setOf("bookshelf", "bookGroup"), directWithValid)
+
+        val directAllInvalid = RestoreModeResolver.resolveDirectRestoreCategories(
+            categories = mapOf("bookshelf" to 0, "bookSource" to 0),
+            emptyCategories = emptySet(),
+            missingCategories = emptySet(),
+            invalidCategories = setOf("bookshelf", "bookSource"),
+            ignoredCategories = setOf("bookSource"),
+            associatedResourceCategoryIds = emptySet(),
+            resourceDependencies = emptyMap(),
+            mode = RestoreMode.USE_BACKUP,
+        )
+        assertEquals(setOf("bookshelf"), directAllInvalid)
+    }
 }

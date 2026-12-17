@@ -80,6 +80,7 @@
     <string name="restore_preview_legacy">舊版備份，檔案中沒有清單</string>
     <string name="restore_preview_ignored_category_short">已在還原忽略中</string>
     <string name="restore_preview_missing_category_short">備份中沒有</string>
+    <string name="restore_preview_invalid_category_short">備份資料已損壞</string>
     <string name="restore_preview_mode">還原方式：%1$s</string>
     <string name="restore_preview_select_all">全選類別</string>
     <string name="restore_preview_selected_summary">已選擇 %1$d/%2$d 個類別</string>

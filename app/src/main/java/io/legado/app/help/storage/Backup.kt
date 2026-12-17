@@ -728,7 +728,8 @@ object Backup {
                         status = when (category.status) {
                             BACKUP_MANIFEST_STATUS_EMPTY -> BackupCategoryStatus.EMPTY
                             BACKUP_MANIFEST_STATUS_CONFIGURED -> BackupCategoryStatus.CONFIGURED
-                            BACKUP_MANIFEST_STATUS_MISSING -> BackupCategoryStatus.FAILED
+                            BACKUP_MANIFEST_STATUS_MISSING,
+                            BACKUP_MANIFEST_STATUS_INVALID -> BackupCategoryStatus.FAILED
                             else -> BackupCategoryStatus.WRITTEN
                         },
                     )
@@ -1018,7 +1019,9 @@ object Backup {
                 itemCount = count,
             )
         } + BackupManifestScanner.scanConfigCategories(root).map { category ->
-            if (category.status == BACKUP_MANIFEST_STATUS_MISSING) {
+            if (category.status == BACKUP_MANIFEST_STATUS_MISSING ||
+                category.status == BACKUP_MANIFEST_STATUS_INVALID
+            ) {
                 missingConfigCategories += category.id
                 AppLog.put("备份清单自检警告：配置类别 ${category.id} 载荷缺失或不可读")
             }

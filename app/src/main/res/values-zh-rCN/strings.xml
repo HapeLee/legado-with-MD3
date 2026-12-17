@@ -80,6 +80,7 @@
     <string name="restore_preview_legacy">旧版备份，文件中没有清单</string>
     <string name="restore_preview_ignored_category_short">已在恢复忽略中</string>
     <string name="restore_preview_missing_category_short">备份中没有</string>
+    <string name="restore_preview_invalid_category_short">备份数据已损坏</string>
     <string name="restore_preview_mode">恢复方式：%1$s</string>
     <string name="restore_preview_select_all">全选类别</string>
     <string name="restore_preview_selected_summary">已选择 %1$d/%2$d 个类别</string>

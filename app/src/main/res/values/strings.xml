@@ -81,6 +81,7 @@
     <string name="restore_preview_legacy">Legacy backup without a manifest</string>
     <string name="restore_preview_ignored_category_short">Ignored by restore settings</string>
     <string name="restore_preview_missing_category_short">Not in the backup</string>
+    <string name="restore_preview_invalid_category_short">Backup data corrupted</string>
     <string name="restore_preview_mode">Restore mode: %1$s</string>
     <string name="restore_preview_select_all">Select all categories</string>
     <string name="restore_preview_selected_summary">Selected categories: %1$d/%2$d</string>

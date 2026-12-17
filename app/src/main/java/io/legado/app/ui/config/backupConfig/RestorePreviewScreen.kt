@@ -58,9 +58,9 @@ internal fun RestorePreviewScreen(
     BackHandler { onIntent(BackupConfigIntent.CloseRestorePreview) }
     val preview = state.preview
     val displayCategories = if (state.mode == RestoreMode.CLEAR_THEN_RESTORE) {
-        preview.categories.keys - preview.missingCategories
+        (preview.categories.keys - preview.missingCategories) + preview.invalidCategories
     } else {
-        preview.categories.keys + preview.missingCategories
+        preview.categories.keys + preview.missingCategories + preview.invalidCategories
     }.distinct().filterNot { it in associatedResourceCategoryIds }
     val visibleSelectedCount = state.selectedCategories.count { it !in associatedResourceCategoryIds }
     val selectedBatchMode = state.batchRestoreMode
@@ -299,9 +299,11 @@ internal fun RestorePreviewScreen(
                     items = categories,
                     key = { "preview-category:$it" },
                 ) { category ->
-                    val isMissing = category in preview.missingCategories || category !in preview.categories
+                    val isInvalid = category in preview.invalidCategories
+                    val isMissing = !isInvalid &&
+                        (category in preview.missingCategories || category !in preview.categories)
                     val isIgnored = category in preview.ignoredCategories
-                    val available = !isMissing && !isIgnored
+                    val available = !isInvalid && !isMissing && !isIgnored
                     val count = preview.categories[category] ?: 0
                     val categoryMode = state.categoryModes[category] ?: RestoreMode.KEEP_APPLICATION
                     Column(
@@ -313,6 +315,7 @@ internal fun RestorePreviewScreen(
                             checked = available && category in state.selectedCategories,
                             enabled = available,
                             description = when {
+                                isInvalid -> stringResource(R.string.restore_preview_invalid_category_short)
                                 isMissing -> stringResource(R.string.restore_preview_missing_category_short)
                                 isIgnored -> stringResource(R.string.restore_preview_ignored_category_short)
                                 else -> stringResource(

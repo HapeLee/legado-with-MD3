@@ -61,7 +61,7 @@
 ### 2.4 用户清单（`manifest.json`）
 
 - 由 `BackupManifestCodec` 编解码为可读中文 JSON，顶层分为 `备份信息`、`数据内容`、`配置与设置`、`资源文件`（空分组省略），与 App 内备份清单页一一对应，不包含内部键名或技术索引。
-- 明确区分 `已备份` / `空` / `缺失` 状态，空类别省略数量字段。
+- 明确区分 `已备份` / `空` / `缺失` 状态，空类别省略数量字段（恢复扫描与预览阶段进一步将「文件缺失」与「文件存在但内容损坏无法解析」区分展示，并在直接恢复路径分别归因 `MISSING_PAYLOAD` / `INVALID_CATEGORY_DATA`）。
 - `main` 旧版备份无 `manifest.json`，扫描器按实际载荷文件自动降级兼容。
 
 ---
@@ -115,7 +115,7 @@
 | 项目 | 现状与位置 | 本次不改原因 | 后续演进方向 |
 |---|---|---|---|
 | 段评气泡包合并模式 | `Restore.restoreBubblePackageTree` 在 `USE_BACKUP` 模式下恢复非空 `bubblePackages/` 仍调用 `BubblePackageManager.replacePackageTree` 整树替换，会覆盖本机独有气泡包 | 气泡包管理器目前只提供整树原子切换事务，直接按目录合并需要补齐包级索引校验、单包冲突策略与失败回滚，超出本次修复范围 | 在 `BubblePackageManager` 增加包级 `mergePackageTree`（同名包覆盖、本机独有包保留），清空模式继续走 `replacePackageTree` |
-| 阅读背景图同名去重与跨设备绝对路径 | `Backup.backupBackgrounds` 按文件名去重，不同目录同名背景仅保留一份；跨设备恢复时 `styles[].bgStr` 若记录了旧设备绝对路径未重写 | 运行时 `ReadBookConfig` 的 `externalFiles/bg/` 目录本身是扁平按文件名索引，修改命名与路径解析会连带改动阅读器背景加载与既有样式格式 | 后续统一阅读器资源寻址（如相对路径或内容哈希索引）时同步升级备份路径与跨设备重写逻辑 |
+| 阅读背景图同名去重 | `Backup.backupBackgrounds` 按文件名去重，不同目录同名背景仅保留一份（跨包/跨设备恢复时已先恢复 `background/` 并通过 `rewriteReadStyleBackgroundPaths` 将 `styles[].bgStr*` 的旧绝对路径重映射到本机 `externalFiles/bg/`） | 运行时 `ReadBookConfig` 的 `externalFiles/bg/` 目录本身是扁平按文件名索引，修改命名与路径解析会连带改动阅读器背景加载与既有样式格式 | 后续统一阅读器资源寻址（如内容哈希索引）时消除同名覆盖限制 |
 | 备份侧资源路径清理策略 | `Backup.backupReaderResources` 与 `Backup.backupConfigResources` 已对 `content://`（含 `bookmarkBadgeImage`）走 `DocumentFile` 取名并做安全清洗、按结构化 JSON 字段改写 `readerSettings.json`；资源复制失败时仍保留原设备路径，`Restore.applyConfigMap` 写回前已校验 `target != null && target.isFile`，缺失时触发 `MISSING_RESOURCE` 告警 | 复制失败时保留原字段避免破坏配置，恢复阶段缺失资源会触发 `MISSING_RESOURCE` 告警 | 后续可在备份阶段增加复制失败告警明细提示 |
 | `servers.json` 与加密凭据密码 | `BackupAES` 以 `LocalConfig.password` 派生密钥加密 `servers.json` 与 `config.xml` 中 `webDavPassword`；跨设备密码不同时解密失败 | 需保持与上游 `main` 的既有加解密协议 100% 兼容，不可单方面改变密文格式 | 若未来引入独立备份口令或恢复时口令输入弹窗，可把 `RestoreFailureReason.DECRYPTION` 扩展为可交互输入口令重试 |
 | 早期遗留高亮规则去重 | `HighlightRule` 主键为 `id`；默认规则已使用固定 ID 走 `REPLACE` 不重复，但极早期版本生成的随机 UUID 同名规则在合并模式下仍可能并存（清空恢复可一次清净） | 不同设备手工新建的同名规则是否属于同一条规则在合并模式下存在语义歧义，不宜仅按名称强删 | 如有明确需求，可在规则层补充内容指纹或由用户在规则管理页提供去重工具 |
@@ -136,5 +136,6 @@
 
 - **纯 JVM 单测覆盖**：已覆盖清单编解码、扫描器（清单与目录计数）、载荷策略、资源标记、ZIP 安全解压、配置归一化、书架恢复规划、变更统计与 WebDAV 失败分类。
 - **Robolectric 单测覆盖**：`BackupManifestScannerTest` 通过 Robolectric 运行真实 `XmlPullParser`，覆盖旧版 `config.xml` 的 `<set>` 往返、无 `name`/未知标签子树跳过与 `<!DOCTYPE`/`<!ENTITY` XXE 拦截；`WebDavClientTest`、`BubblePackageTreeRestoreTest`、`OptionSheetAndDialogContractTest`、`ReadButtonConfigMigrationTest` 均通过 Robolectric 验证。
+- **ViewModel 与状态保存单测覆盖**：`BackupConfigViewModelTest`、`RestoreResultScreenSaveableTest`、`RestoreFailureMessageTest` 与 `BackupHighlightResourcePreservationTest` 已覆盖进度隔离、批量策略、防重入、零订阅 Effect 队列、Saveable 状态保存及高亮资源保留逻辑。
 - **尚未自动化覆盖**：涉及 Room 事务、SAF `DocumentFile`、OkHttp/Cronet 真实网络、`Backup.backupLocked`/`Restore.restore*`/`AppWebDav`/`BackupConfigViewModel`/`ImportOldData` 以及四套主题引擎渲染的端到端链路，当前依赖真机手工验收；后续可补充 Android Instrumentation 测试覆盖核心 Room 恢复与清空回滚路径。
 - **全量设置项与无障碍实测**：应用设置项总数较多，当前以代表性核心类别真机验证 + 键归属/编解码单测保障，未做全量逐项开关穷举回归；TalkBack 屏幕阅读器全流程实测与 Release R8 全量真机回归待后续补齐。

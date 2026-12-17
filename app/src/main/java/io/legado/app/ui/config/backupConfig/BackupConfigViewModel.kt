@@ -670,6 +670,7 @@ class BackupConfigViewModel(
         categories = categories,
         emptyCategories = emptyCategories,
         missingCategories = missingCategories,
+        invalidCategories = invalidCategories,
         ignoredCategories = ignoredCategories,
         associatedResourceCategoryIds = associatedResourceCategoryIds,
         resourceDependencies = restoreResourceDependencies,
@@ -847,6 +848,7 @@ class BackupConfigViewModel(
             selectedCategories = preview.selectedCategories,
             emptyCategories = emptySet,
             missingCategories = preview.preview.missingCategories,
+            invalidCategories = preview.preview.invalidCategories,
             ignoredCategories = preview.preview.ignoredCategories,
             associatedResourceCategoryIds = associatedResourceCategoryIds,
         )
@@ -859,6 +861,12 @@ class BackupConfigViewModel(
     private fun toggleRestoreCategory(categoryId: String, selected: Boolean) {
         _uiState.update { state ->
             val preview = state.restorePreview ?: return@update state
+            if (selected && (categoryId in preview.preview.missingCategories ||
+                    categoryId in preview.preview.invalidCategories ||
+                    categoryId in preview.preview.ignoredCategories)
+            ) {
+                return@update state
+            }
             val visibleSelected = preview.selectedCategories
                 .filterNotTo(linkedSetOf()) { it in associatedResourceCategoryIds }
             if (selected) {
@@ -896,6 +904,7 @@ class BackupConfigViewModel(
                 .filter { (category, count) ->
                     category !in associatedResourceCategoryIds &&
                         category !in preview.preview.missingCategories &&
+                        category !in preview.preview.invalidCategories &&
                         category !in preview.preview.ignoredCategories &&
                         (allowEmpty || (count > 0 && category !in preview.preview.emptyCategories))
                 }
@@ -959,6 +968,7 @@ class BackupConfigViewModel(
                 selectedCategories = preview.selectedCategories,
                 emptyCategories = emptySet,
                 missingCategories = preview.preview.missingCategories,
+                invalidCategories = preview.preview.invalidCategories,
                 ignoredCategories = preview.preview.ignoredCategories,
                 associatedResourceCategoryIds = associatedResourceCategoryIds,
             )
@@ -1000,6 +1010,7 @@ class BackupConfigViewModel(
                 selectedCategories = preview.selectedCategories,
                 emptyCategories = emptySet,
                 missingCategories = preview.preview.missingCategories,
+                invalidCategories = preview.preview.invalidCategories,
                 ignoredCategories = preview.preview.ignoredCategories,
                 associatedResourceCategoryIds = associatedResourceCategoryIds,
             )

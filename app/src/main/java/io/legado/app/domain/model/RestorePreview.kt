@@ -14,5 +14,6 @@ data class RestorePreview(
     val applicationCounts: ImmutableMap<String, Int> = persistentMapOf(),
     val emptyCategories: ImmutableSet<String> = persistentSetOf(),
     val missingCategories: ImmutableSet<String> = persistentSetOf(),
+    val invalidCategories: ImmutableSet<String> = persistentSetOf(),
     val ignoredCategories: ImmutableSet<String> = persistentSetOf(),
 )

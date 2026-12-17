@@ -49,6 +49,7 @@ internal object RestoreModeResolver {
         categories: Map<String, Int>,
         emptyCategories: Set<String>,
         missingCategories: Set<String>,
+        invalidCategories: Set<String> = emptySet(),
         ignoredCategories: Set<String>,
         associatedResourceCategoryIds: Set<String>,
         resourceDependencies: Map<String, Set<String>>,
@@ -59,6 +60,7 @@ internal object RestoreModeResolver {
             .filter { (category, count) ->
                 category !in associatedResourceCategoryIds &&
                     category !in missingCategories &&
+                    category !in invalidCategories &&
                     category !in ignoredCategories &&
                     (allowEmpty || (count > 0 && category !in emptyCategories))
             }
@@ -83,6 +85,7 @@ internal object RestoreModeResolver {
         categories: Map<String, Int>,
         emptyCategories: Set<String>,
         missingCategories: Set<String>,
+        invalidCategories: Set<String> = emptySet(),
         ignoredCategories: Set<String>,
         associatedResourceCategoryIds: Set<String>,
         resourceDependencies: Map<String, Set<String>>,
@@ -92,18 +95,20 @@ internal object RestoreModeResolver {
             categories = categories,
             emptyCategories = emptyCategories,
             missingCategories = missingCategories,
+            invalidCategories = invalidCategories,
             ignoredCategories = ignoredCategories,
             associatedResourceCategoryIds = associatedResourceCategoryIds,
             resourceDependencies = resourceDependencies,
             mode = mode,
         )
         if (defaultSelected.isNotEmpty()) return defaultSelected
-        val nonIgnoredMissing = missingCategories - ignoredCategories
-        val hasNonMissingAvailable = categories.keys.any {
-            it !in missingCategories && it !in ignoredCategories
+        val unavailable = missingCategories + invalidCategories
+        val nonIgnoredUnavailable = unavailable - ignoredCategories
+        val hasAvailable = categories.keys.any {
+            it !in unavailable && it !in ignoredCategories
         }
-        return if (!hasNonMissingAvailable && nonIgnoredMissing.isNotEmpty()) {
-            nonIgnoredMissing
+        return if (!hasAvailable && nonIgnoredUnavailable.isNotEmpty()) {
+            nonIgnoredUnavailable
         } else {
             emptySet()
         }
@@ -119,12 +124,14 @@ internal object RestoreModeResolver {
         selectedCategories: Set<String>,
         emptyCategories: Set<String>,
         missingCategories: Set<String>,
+        invalidCategories: Set<String> = emptySet(),
         ignoredCategories: Set<String>,
         associatedResourceCategoryIds: Set<String>,
     ): Set<String> {
         val visibleAvailable = availableCategories.filterNotTo(linkedSetOf()) {
             it in associatedResourceCategoryIds ||
                 it in missingCategories ||
+                it in invalidCategories ||
                 it in ignoredCategories
         }
         val visibleSelected = selectedCategories.filterTo(linkedSetOf()) {

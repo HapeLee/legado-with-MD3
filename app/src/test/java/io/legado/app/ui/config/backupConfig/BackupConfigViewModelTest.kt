@@ -269,6 +269,36 @@ class BackupConfigViewModelTest {
         }
     }
 
+    @Test
+    fun `invalid categories cannot be selected by default, selectAll, or manual toggle`() = runBlocking {
+        restoreGateway.previewHandler = { _, _ ->
+            RestorePreview(
+                legacyFormat = false,
+                categories = persistentMapOf(
+                    "bookshelf" to 0,
+                    "bookSource" to 4,
+                    "bookmark" to 0,
+                ),
+                missingCategories = persistentSetOf("bookmark"),
+                invalidCategories = persistentSetOf("bookshelf"),
+            )
+        }
+
+        val viewModel = createViewModel()
+        viewModel.onIntent(BackupConfigIntent.RequestLocalRestore(RestoreMode.CLEAR_THEN_RESTORE))
+        viewModel.onIntent(BackupConfigIntent.RestoreLocal("file:///tmp/broken.zip"))
+        waitUntil { viewModel.uiState.value.showRestorePreview }
+
+        assertEquals(setOf("bookSource"), viewModel.uiState.value.restorePreview?.selectedCategories)
+
+        viewModel.onIntent(BackupConfigIntent.SelectAllRestoreCategories)
+        assertEquals(setOf("bookSource"), viewModel.uiState.value.restorePreview?.selectedCategories)
+
+        viewModel.onIntent(BackupConfigIntent.ToggleRestoreCategory("bookshelf", true))
+        viewModel.onIntent(BackupConfigIntent.ToggleRestoreCategory("bookmark", true))
+        assertEquals(setOf("bookSource"), viewModel.uiState.value.restorePreview?.selectedCategories)
+    }
+
     private suspend fun waitUntil(predicate: () -> Boolean) {
         withTimeout(3_000) {
             while (!predicate()) {

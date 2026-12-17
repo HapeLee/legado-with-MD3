@@ -40,7 +40,7 @@ class BackupManifestScannerTest {
     }
 
     @Test
-    fun `malformed independent config payload is reported missing`() {
+    fun `malformed independent config payload is reported invalid`() {
         val root = folder.root
         File(root, BackupConfigPayloadCodec.coverConfigPayloadFileName).writeText("{")
         File(root, "coverRule.json").writeText("[]")
@@ -48,7 +48,7 @@ class BackupManifestScannerTest {
         val category = BackupManifestScanner.scanConfigCategories(root)
             .first { it.id == BackupConfig.configCategoryCover }
 
-        assertEquals(BACKUP_MANIFEST_STATUS_MISSING, category.status)
+        assertEquals(BACKUP_MANIFEST_STATUS_INVALID, category.status)
         assertTrue(category.files.contains(BackupConfigPayloadCodec.coverConfigPayloadFileName))
     }
     @Test
@@ -291,7 +291,7 @@ class BackupManifestScannerTest {
         val byId = scan.categories.associateBy { it.id }
 
         assertEquals(BACKUP_MANIFEST_STATUS_CONFIGURED, byId.getValue("themeConfig").status)
-        assertEquals(BACKUP_MANIFEST_STATUS_MISSING, byId.getValue("settings").status)
+        assertEquals(BACKUP_MANIFEST_STATUS_INVALID, byId.getValue("settings").status)
     }
 
     @Test
@@ -320,7 +320,7 @@ class BackupManifestScannerTest {
     }
 
     @Test
-    fun `corrupt config xml marks legacy theme backup missing even with themeConfig json`() {
+    fun `corrupt config xml marks legacy theme backup invalid even with themeConfig json`() {
         val root = folder.root
         File(root, "config.xml").writeText("<map><broken")
         File(root, "themeConfig.json").writeText("""[{"themeName":"Day"}]""")
@@ -328,7 +328,32 @@ class BackupManifestScannerTest {
         val scan = BackupManifestScanner.scan(root)
         val byId = scan.categories.associateBy { it.id }
 
-        assertEquals(BACKUP_MANIFEST_STATUS_MISSING, byId.getValue("themeConfig").status)
-        assertEquals(BACKUP_MANIFEST_STATUS_MISSING, byId.getValue("settings").status)
+        assertEquals(BACKUP_MANIFEST_STATUS_INVALID, byId.getValue("themeConfig").status)
+        assertEquals(BACKUP_MANIFEST_STATUS_INVALID, byId.getValue("settings").status)
+    }
+
+    @Test
+    fun `corrupt data payload is reported invalid separately from absent payload`() {
+        val root = folder.root
+        File(root, "bookshelf.json").writeText("{broken_json")
+        File(root, BACKUP_MANIFEST_FILE_NAME).writeText(
+            BackupManifestCodec.toJson(
+                BackupManifestDocument(
+                    appVersion = "3.26.28",
+                    createdAt = 1_764_950_400_000L,
+                    categories = listOf(
+                        BackupManifestCategory("bookshelf", BACKUP_MANIFEST_STATUS_DATA, 1),
+                        BackupManifestCategory("bookSource", BACKUP_MANIFEST_STATUS_DATA, 2),
+                    ),
+                ),
+            ),
+        )
+
+        val scan = BackupManifestScanner.scan(root)
+        val byId = scan.categories.associateBy { it.id }
+
+        assertEquals(BACKUP_MANIFEST_STATUS_INVALID, byId.getValue("bookshelf").status)
+        assertEquals(null, byId.getValue("bookshelf").itemCount)
+        assertEquals(BACKUP_MANIFEST_STATUS_MISSING, byId.getValue("bookSource").status)
     }
 }
