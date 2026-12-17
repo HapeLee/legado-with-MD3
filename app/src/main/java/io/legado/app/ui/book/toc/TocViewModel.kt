@@ -586,10 +586,11 @@ class TocViewModel(
         // 兜底 Book 只用于规则/缓存判定，保证即使 books 表无行也先给出章节列表。
         val book = bookState.value ?: Book(bookUrl = bookUrlFlow.value.orEmpty())
 
+        val normalizedChapters = originalChapters.normalizeFlatTocLevels()
         val processedChapters = if (config.isReverse) {
-            originalChapters.reverseTocHierarchy()
+            normalizedChapters.reverseTocHierarchy()
         } else {
-            originalChapters
+            normalizedChapters
         }
 
         val replaceRules = if (
@@ -663,12 +664,10 @@ class TocViewModel(
 
     @Suppress("OVERRIDE_DEPRECATION")
     override fun filterData(data: List<TocDomainItem>, key: String): List<TocDomainItem> {
-        val collapsed = _collapsedVolumes.value
-        val isSearch = key.isNotBlank()
-
-        val visibleItems = if (isSearch) data else filterCollapsedToc(data, collapsed)
-        return visibleItems.filter {
-            !isSearch || it.displayTitle.contains(key, true) || it.chapter.isVolume
+        return if (key.isBlank()) {
+            filterCollapsedToc(data, _collapsedVolumes.value)
+        } else {
+            filterSearchedToc(data, key)
         }
     }
 
@@ -861,21 +860,26 @@ class TocViewModel(
     }
 
     fun toggleVolume(volumeIndex: Int) {
+        if (_searchKey.value.isNotBlank()) return
         _collapsedVolumes.update { current ->
             if (current.contains(volumeIndex)) current - volumeIndex else current + volumeIndex
         }
     }
 
     fun expandAllVolumes() {
+        if (_searchKey.value.isNotBlank()) return
         _collapsedVolumes.value = emptySet()
     }
 
-    fun collapseAllVolumes() = execute {
-        val bookUrl = bookState.value?.bookUrl ?: return@execute
-        val volumes =
-            bookRepository.getChapters(bookUrl).filter { it.isVolume }.map { it.index }
-                .toSet()
-        _collapsedVolumes.value = volumes
+    fun collapseAllVolumes() {
+        if (_searchKey.value.isNotBlank()) return
+        execute {
+            val bookUrl = bookState.value?.bookUrl ?: return@execute
+            val volumes =
+                bookRepository.getChapters(bookUrl).filter { it.isVolume }.map { it.index }
+                    .toSet()
+            _collapsedVolumes.value = volumes
+        }
     }
 
     fun selectAll() {

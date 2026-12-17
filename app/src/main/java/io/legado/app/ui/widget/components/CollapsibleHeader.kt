@@ -33,7 +33,7 @@ fun CollapsibleHeader(
     modifier: Modifier = Modifier,
     showIcon: Boolean = true,
     isCollapsed: Boolean,
-    onToggle: () -> Unit,
+    onToggle: (() -> Unit)?,
     title: String,
     subtitle: String? = null,
     leadingContent: (@Composable RowScope.() -> Unit)? = null,
