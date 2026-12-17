@@ -14,10 +14,14 @@ import io.legado.app.utils.findNS
 import io.legado.app.utils.findNSPrefix
 import io.legado.app.utils.printOnDebug
 import io.legado.app.utils.toRequestBody
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
+import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -31,6 +35,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.MalformedURLException
 import java.net.URL
 import java.net.URLEncoder
@@ -108,6 +113,8 @@ open class WebDav(
             chain.proceed(request)
         }
         okHttpClient.newBuilder().run {
+            // 备份清单、存在性检查与认证校验不能被缓存：缓存命中会在断网或改密码后仍返回旧的成功结果。
+            cache(null)
             callTimeout(0, TimeUnit.SECONDS)
             interceptors().add(0, authInterceptor)
             addNetworkInterceptor(authInterceptor)
@@ -213,9 +220,11 @@ open class WebDav(
         } else {
             String.format(DIR, requestProps.toString() + "\n")
         }
-        val url = httpUrl ?: return null
+        val url = httpUrl ?: throw WebDavInvalidUrlException("WebDav地址无效")
         return webDavClient.newCallResponse {
             url(url)
+            cacheControl(CacheControl.FORCE_NETWORK)
+            header("Cache-Control", "no-cache, no-store")
             addHeader("Depth", depth.toString())
             // 添加RequestBody对象，可以只返回的属性。如果设为null，则会返回全部属性
             // 注意：尽量手动指定需要返回的属性。若返回全部属性，可能后由于Prop.java里没有该属性名，而崩溃。
@@ -297,33 +306,75 @@ open class WebDav(
      * 文件是否存在
      */
     suspend fun exists(): Boolean {
-        val url = httpUrl ?: return false
         return kotlin.runCatching {
-            return webDavClient.newCallResponse {
-                url(url)
-                addHeader("Depth", "0")
-                val requestBody = EXISTS.toRequestBody("application/xml".toMediaType())
-                method("PROPFIND", requestBody)
-            }.use { it.isSuccessful }
+            existsOrThrow()
         }.onFailure {
-            currentCoroutineContext().ensureActive()
+            if (it is CancellationException) throw it
         }.getOrDefault(false)
     }
 
     /**
-     * 检查用户名密码是否有效
+     * 校验远端文件/目录是否存在：2xx 返回 true，404 返回 false，其他 HTTP/网络异常原样抛出。
+     */
+    @Throws(Exception::class)
+    suspend fun existsOrThrow(): Boolean {
+        val url = httpUrl ?: throw WebDavInvalidUrlException("WebDav地址无效")
+        return webDavClient.newCallResponse {
+            url(url)
+            cacheControl(CacheControl.FORCE_NETWORK)
+            header("Cache-Control", "no-cache, no-store")
+            addHeader("Depth", "0")
+            val requestBody = EXISTS.toRequestBody("application/xml".toMediaType())
+            method("PROPFIND", requestBody)
+        }.use { response ->
+            when {
+                response.isSuccessful -> true
+                response.code == 404 -> false
+                else -> throw WebDavHttpException(
+                    response.code,
+                    "${response.code}:${response.message}".trimEnd(':', ' '),
+                )
+            }
+        }
+    }
+
+    /**
+     * 检查用户名密码与服务连通性；网络错误、认证失败、服务拒绝都返回 false
+     * （此前网络异常被当成通过，断网或服务不可用时也显示配置成功）。
      */
     suspend fun check(): Boolean {
         return kotlin.runCatching {
-            webDavClient.newCallResponse {
-                url(url)
-                addHeader("Depth", "0")
-                val requestBody = EXISTS.toRequestBody("application/xml".toMediaType())
-                method("PROPFIND", requestBody)
-            }.use { it.code != 401 }
+            checkOrThrow()
+            true
         }.onFailure {
-            currentCoroutineContext().ensureActive()
-        }.getOrDefault(true)
+            if (it is CancellationException) throw it
+        }.getOrDefault(false)
+    }
+
+    /**
+     * 校验认证与连通性，失败时保留原始网络异常或 HTTP 状态码供上层精确分类。
+     *
+     * 404 视为通过：配置的目录可能尚未创建，随后由 [makeAsDir] 创建；
+     * 401/403 与其他非成功状态一律抛 [WebDavHttpException]。
+     */
+    @Throws(Exception::class)
+    suspend fun checkOrThrow() {
+        val target = httpUrl ?: throw WebDavInvalidUrlException("WebDav地址无效")
+        webDavClient.newCallResponse {
+            url(target)
+            cacheControl(CacheControl.FORCE_NETWORK)
+            header("Cache-Control", "no-cache, no-store")
+            addHeader("Depth", "0")
+            val requestBody = EXISTS.toRequestBody("application/xml".toMediaType())
+            method("PROPFIND", requestBody)
+        }.use { response ->
+            if (!response.isSuccessful && response.code != 404) {
+                throw WebDavHttpException(
+                    response.code,
+                    "${response.code}:${response.message}".trimEnd(':', ' '),
+                )
+            }
+        }
     }
 
     /**
@@ -331,21 +382,26 @@ open class WebDav(
      * @return 是否创建成功
      */
     suspend fun makeAsDir(): Boolean {
-        val url = httpUrl ?: return false
-        //防止报错
         return kotlin.runCatching {
-            if (!exists()) {
-                webDavClient.newCallResponse {
-                    url(url)
-                    method("MKCOL", null)
-                }.use {
-                    checkResult(it)
-                }
-            }
+            makeAsDirOrThrow()
         }.onFailure {
-            currentCoroutineContext().ensureActive()
+            if (it is CancellationException) throw it
             AppLog.put("WebDav创建目录失败\n${it.localizedMessage}", it)
         }.isSuccess
+    }
+
+    /** 创建远端目录并保留原始 HTTP/网络异常，避免 401/断网被吞后误判为服务端故障。 */
+    @Throws(Exception::class)
+    suspend fun makeAsDirOrThrow() {
+        val url = httpUrl ?: throw WebDavInvalidUrlException("WebDav地址无效")
+        if (!existsOrThrow()) {
+            webDavClient.newCallResponse {
+                url(url)
+                method("MKCOL", null)
+            }.use {
+                checkResult(it)
+            }
+        }
     }
 
     /**
@@ -359,10 +415,42 @@ open class WebDav(
         if (file.exists() && !replaceExisting) {
             return
         }
-        downloadInputStream().use { byteStream ->
-            FileOutputStream(file).use {
-                byteStream.copyTo(it)
+        val url = httpUrl ?: throw WebDavInvalidUrlException("WebDav下载出错\nurl为空")
+        var activeCall: Call? = null
+        val response = webDavClient.newCallResponse(onCall = { activeCall = it }) {
+            url(url)
+            cacheControl(CacheControl.FORCE_NETWORK)
+            header("Cache-Control", "no-cache, no-store")
+        }
+        // 流读阶段若协程取消，必须立即 cancel OkHttp Call 并关流打断阻塞 read()。
+        val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+            if (cause != null) {
+                activeCall?.cancel()
+                runCatching { response.close() }
             }
+        }
+        try {
+            response.use { res ->
+                checkResult(res)
+                withContext(IO) {
+                    res.body.byteStream().use { byteStream ->
+                        FileOutputStream(file).use { output ->
+                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val read = byteStream.read(buffer)
+                                if (read < 0) break
+                                output.write(buffer, 0, read)
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
+            throw e
+        } finally {
+            cancelHandle.dispose()
         }
     }
 
@@ -384,14 +472,26 @@ open class WebDav(
         upload(File(localPath), contentType)
     }
 
+    private fun rethrowUploadFailure(error: Throwable): Nothing {
+        AppLog.put("WebDav上传失败\n${error.localizedMessage}", error)
+        when (error) {
+            is CancellationException -> throw error
+            is WebDavHttpException,
+            is WebDavInvalidUrlException,
+            is IOException,
+            is WebDavException -> throw error
+            else -> throw WebDavException("WebDav上传失败\n${error.localizedMessage}", error)
+        }
+    }
+
     @Throws(WebDavException::class)
     suspend fun upload(file: File, contentType: String = DEFAULT_CONTENT_TYPE) {
-        kotlin.runCatching {
+        try {
             withContext(IO) {
                 if (!file.exists()) throw WebDavException("文件不存在")
                 // 务必注意RequestBody不要嵌套，不然上传时内容可能会被追加多余的文件信息
                 val fileBody = file.asRequestBody(contentType.toMediaType())
-                val url = httpUrl ?: throw WebDavException("url不能为空")
+                val url = httpUrl ?: throw WebDavInvalidUrlException("url不能为空")
                 webDavClient.newCallResponse {
                     url(url)
                     put(fileBody)
@@ -399,20 +499,20 @@ open class WebDav(
                     checkResult(it)
                 }
             }
-        }.onFailure {
-            currentCoroutineContext().ensureActive()
-            AppLog.put("WebDav上传失败\n${it.localizedMessage}", it)
-            throw WebDavException("WebDav上传失败\n${it.localizedMessage}")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            rethrowUploadFailure(e)
         }
     }
 
     @Throws(WebDavException::class)
     suspend fun upload(byteArray: ByteArray, contentType: String = DEFAULT_CONTENT_TYPE) {
         // 务必注意RequestBody不要嵌套，不然上传时内容可能会被追加多余的文件信息
-        kotlin.runCatching {
+        try {
             withContext(IO) {
                 val fileBody = byteArray.toRequestBody(contentType.toMediaType())
-                val url = httpUrl ?: throw NoStackTraceException("url不能为空")
+                val url = httpUrl ?: throw WebDavInvalidUrlException("url不能为空")
                 webDavClient.newCallResponse {
                     url(url)
                     put(fileBody)
@@ -420,20 +520,20 @@ open class WebDav(
                     checkResult(it)
                 }
             }
-        }.onFailure {
-            currentCoroutineContext().ensureActive()
-            AppLog.put("WebDav上传失败\n${it.localizedMessage}", it)
-            throw WebDavException("WebDav上传失败\n${it.localizedMessage}")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            rethrowUploadFailure(e)
         }
     }
 
     @Throws(WebDavException::class)
     suspend fun upload(uri: Uri, contentType: String = DEFAULT_CONTENT_TYPE) {
         // 务必注意RequestBody不要嵌套，不然上传时内容可能会被追加多余的文件信息
-        kotlin.runCatching {
+        try {
             withContext(IO) {
                 val fileBody = uri.toRequestBody(contentType.toMediaType())
-                val url = httpUrl ?: throw NoStackTraceException("url不能为空")
+                val url = httpUrl ?: throw WebDavInvalidUrlException("url不能为空")
                 webDavClient.newCallResponse {
                     url(url)
                     put(fileBody)
@@ -441,18 +541,20 @@ open class WebDav(
                     checkResult(it)
                 }
             }
-        }.onFailure {
-            currentCoroutineContext().ensureActive()
-            AppLog.put("WebDav上传失败\n${it.localizedMessage}", it)
-            throw WebDavException("WebDav上传失败\n${it.localizedMessage}")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            rethrowUploadFailure(e)
         }
     }
 
     @Throws(WebDavException::class)
     suspend fun downloadInputStream(): InputStream {
-        val url = httpUrl ?: throw WebDavException("WebDav下载出错\nurl为空")
+        val url = httpUrl ?: throw WebDavInvalidUrlException("WebDav下载出错\nurl为空")
         val byteStream = webDavClient.newCallResponse {
             url(url)
+            cacheControl(CacheControl.FORCE_NETWORK)
+            header("Cache-Control", "no-cache, no-store")
         }.apply {
             checkResult(this)
         }.body.byteStream()
@@ -495,7 +597,10 @@ open class WebDav(
             }
 
             if (response.message.isNotBlank() || body.isBlank()) {
-                throw WebDavException("${url}\n${response.code}:${response.message}")
+                throw WebDavHttpException(
+                    response.code,
+                    "${url}\n${response.code}:${response.message}",
+                )
             }
             val document = Jsoup.parse(body)
             val exception = document.getElementsByTag("s:exception").firstOrNull()?.text()
@@ -505,7 +610,7 @@ open class WebDav(
                     message ?: "$path doesn't exist. code:${response.code}"
                 )
             }
-            throw WebDavException(message ?: "未知错误 code:${response.code}")
+            throw WebDavHttpException(response.code, message ?: "未知错误 code:${response.code}")
         }
     }
 

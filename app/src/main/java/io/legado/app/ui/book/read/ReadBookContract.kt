@@ -1261,7 +1261,6 @@ sealed interface ReadBookEffect {
     data object MenuSettingReplace : ReadBookEffect
     data class MenuTocRegex(val bookUrl: String, val tocRegex: String?) : ReadBookEffect
     data class MenuImageStyleChanged(val style: String) : ReadBookEffect
-    data class SyncBookProgress(val book: Book) : ReadBookEffect
 
     // Text action menu (needs Activity for View operations)
     data class TextActionAloudPosition(val chapterPosition: Int) : ReadBookEffect

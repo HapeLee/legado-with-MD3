@@ -81,6 +81,20 @@ class BubblePackageTreeRestoreTest {
         assertTrue(File(root, "old/bubble.json").isFile)
     }
 
+    @Test
+    fun allowsEmptyTreeWhenExplicitlyRequested() {
+        writePackage(File(root, "old"), "Old")
+        val staging = newStaging()
+
+        val installed = runBlocking {
+            BubblePackageManager.replacePackageTree(staging, root, allowEmpty = true)
+        }
+
+        assertEquals(0, installed)
+        assertFalse(File(root, "old").exists())
+        assertFalse(staging.exists())
+        assertTrue(root.listFiles().orEmpty().isEmpty())
+    }
     private fun newStaging(): File =
         File(root.parentFile, ".bubble-test-staging-${UUID.randomUUID()}").apply { mkdirs() }
 
