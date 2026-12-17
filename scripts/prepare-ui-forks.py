@@ -21,9 +21,58 @@ FORKS = (
 CHECK_ONLY_FORKS = ("miuix",)
 
 
-def android_environment() -> dict[str, str]:
-    """子模块继承根项目的 SDK 路径，不要求 Android Studio 用户另设环境变量。"""
+def normalize_environment_path(value: str | Path | None) -> Path | None:
+    """接受 CLI 或环境变量路径；空值表示交给 Gradle Wrapper 使用默认行为。"""
+    if value is None:
+        return None
+    raw = str(value).strip().strip('"').strip()
+    return Path(raw).expanduser() if raw else None
+
+
+def build_environment(
+    java_home: str | Path | None,
+    gradle_user_home: str | Path | None,
+) -> dict[str, str]:
+    """构建子进程环境；只覆盖显式或非空配置，不修改当前 Python 进程环境。"""
     environment = os.environ.copy()
+
+    java = normalize_environment_path(
+        java_home if java_home is not None else environment.get("JAVA_HOME")
+    )
+    if java is None:
+        environment.pop("JAVA_HOME", None)
+        java_label = "PATH（由 Gradle Wrapper 解析）"
+    else:
+        java_executable = java / "bin" / ("java.exe" if os.name == "nt" else "java")
+        if not java.is_dir() or not java_executable.is_file():
+            raise RuntimeError(f"JDK 路径无效或缺少 Java 可执行文件: {java_executable}")
+        resolved_java = java.resolve()
+        environment["JAVA_HOME"] = str(resolved_java)
+        environment["PATH"] = str(resolved_java / "bin") + os.pathsep + environment.get("PATH", "")
+        java_label = str(resolved_java)
+
+    gradle_home = normalize_environment_path(
+        gradle_user_home
+        if gradle_user_home is not None
+        else environment.get("GRADLE_USER_HOME")
+    )
+    if gradle_home is None:
+        environment.pop("GRADLE_USER_HOME", None)
+        gradle_label = "Gradle Wrapper 默认位置"
+    else:
+        if gradle_home.exists() and not gradle_home.is_dir():
+            raise RuntimeError(f"Gradle 用户目录不是目录: {gradle_home}")
+        resolved_gradle_home = gradle_home.resolve()
+        environment["GRADLE_USER_HOME"] = str(resolved_gradle_home)
+        gradle_label = str(resolved_gradle_home)
+
+    print(f"Java: {java_label}", flush=True)
+    print(f"Gradle user home: {gradle_label}", flush=True)
+    return environment
+
+
+def android_environment(environment: dict[str, str]) -> None:
+    """从根项目配置补齐 Android SDK，并只写入子进程环境。"""
     sdk = None
     properties = ROOT / "local.properties"
     if properties.is_file():
@@ -48,7 +97,6 @@ def android_environment() -> dict[str, str]:
     environment["ANDROID_HOME"] = str(directory)
     environment["ANDROID_SDK_ROOT"] = str(directory)
     print(f"Android SDK: {directory}", flush=True)
-    return environment
 
 
 def validate_fork(name: str, versions: dict[str, str], *, strict_suffix: bool) -> str:
@@ -77,7 +125,11 @@ def validate_fork(name: str, versions: dict[str, str], *, strict_suffix: bool) -
     return commit
 
 
-def prepare(check_only: bool) -> None:
+def prepare(
+    check_only: bool,
+    java_home: str | Path | None = None,
+    gradle_user_home: str | Path | None = None,
+) -> None:
     with (ROOT / "gradle/libs.versions.toml").open("rb") as source:
         versions = tomllib.load(source)["versions"]
 
@@ -111,9 +163,10 @@ def prepare(check_only: bool) -> None:
         print(f"{name}: {commit} -> includeBuild 源码（只校验，不发布 Maven 产物）", flush=True)
 
     print(f"Maven repository: {REPOSITORY}", flush=True)
+    environment = build_environment(java_home, gradle_user_home)
     if check_only:
         return
-    environment = android_environment()
+    android_environment(environment)
     for directory, command, group, artifacts, version in commands:
         subprocess.run(command, cwd=directory, env=environment, check=True)
         # 同时检查元数据，防止只复制 AAR 后遗漏传递依赖。
@@ -127,6 +180,8 @@ def prepare(check_only: bool) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="仅校验子模块和版本，不执行 Gradle")
+    parser.add_argument("--check", action="store_true", help="仅校验子模块、版本及指定的 JDK/Gradle 路径，不执行 Gradle")
+    parser.add_argument("--java-home", help="JDK 21 目录；默认读取 JAVA_HOME，未设置时交给 Gradle Wrapper 从 PATH 解析")
+    parser.add_argument("--gradle-user-home", help="Gradle 用户目录；默认读取 GRADLE_USER_HOME，目录不存在时由 Gradle 创建")
     arguments = parser.parse_args()
-    prepare(arguments.check)
+    prepare(arguments.check, arguments.java_home, arguments.gradle_user_home)
