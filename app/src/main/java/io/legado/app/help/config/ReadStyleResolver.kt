@@ -185,13 +185,16 @@ object ReadStyleResolver {
     }
 }
 
+@Suppress("UNUSED_PARAMETER")
 internal fun resolveReadStyleMode(
     isEInkMode: Boolean,
     isNightTheme: Boolean
 ): ReadStyleResolver.ReadStyleMode {
-    return when {
-        isNightTheme -> ReadStyleResolver.ReadStyleMode.Night
-        isEInkMode -> ReadStyleResolver.ReadStyleMode.EInk
-        else -> ReadStyleResolver.ReadStyleMode.Day
+    // 电纸书模式不再单独维护一套阅读配色，日间/夜间配置直接生效，
+    // 这样「阅读背景」（含背景图）在电纸书模式下同样可用。
+    return if (isNightTheme) {
+        ReadStyleResolver.ReadStyleMode.Night
+    } else {
+        ReadStyleResolver.ReadStyleMode.Day
     }
 }
