@@ -28,7 +28,8 @@ data class AiChatConversationUi(
     val updatedAt: Long,
     val isSelected: Boolean,
     val providerName: String = "",
-    val modelName: String = ""
+    val modelName: String = "",
+    val isReplying: Boolean = false
 )
 
 @Stable
