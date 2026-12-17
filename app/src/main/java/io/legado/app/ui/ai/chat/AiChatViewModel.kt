@@ -81,32 +81,43 @@ class AiChatViewModel(
 
     private fun observeConversations() {
         viewModelScope.launch {
-            combine(
+            val conversationFlow = combine(
                 aiChatGateway.observeConversations(),
                 runManager.deletingConversations
             ) { conversations, deleting ->
                 conversations.filterNot { it.id in deleting }
             }
                 .onEach(::ensureValidConversationSelection)
-                .collect { conversations ->
-                    val selectedId = currentConversationId.value
-                    _uiState.update { current ->
-                        val previousConversations = current.conversations.associateBy { it.id }
-                        current.copy(
-                            conversations = conversations.map {
-                                val previous = previousConversations[it.id]
-                                AiChatConversationUi(
-                                    id = it.id,
-                                    title = it.title,
-                                    updatedAt = it.updatedAt,
-                                    isSelected = it.id == selectedId,
-                                    providerName = previous?.providerName.orEmpty(),
-                                    modelName = previous?.modelName.orEmpty()
-                                )
-                            }.toImmutableList()
-                        )
-                    }
+            val replyingIds = runManager.activeRuns
+                .map { runs ->
+                    runs.values
+                        .filter { it.state is AiChatRunState.Running }
+                        .map { it.conversationId }
+                        .toSet()
                 }
+                .distinctUntilChanged()
+            combine(conversationFlow, replyingIds) { conversations, ids ->
+                conversations to ids
+            }.collect { (conversations, replyingIds) ->
+                val selectedId = currentConversationId.value
+                _uiState.update { current ->
+                    val previousConversations = current.conversations.associateBy { it.id }
+                    current.copy(
+                        conversations = conversations.map {
+                            val previous = previousConversations[it.id]
+                            AiChatConversationUi(
+                                id = it.id,
+                                title = it.title,
+                                updatedAt = it.updatedAt,
+                                isSelected = it.id == selectedId,
+                                providerName = previous?.providerName.orEmpty(),
+                                modelName = previous?.modelName.orEmpty(),
+                                isReplying = it.id in replyingIds
+                            )
+                        }.toImmutableList()
+                    )
+                }
+            }
         }
     }
 
