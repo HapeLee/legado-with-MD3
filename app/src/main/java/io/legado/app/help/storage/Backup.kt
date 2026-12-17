@@ -7,6 +7,8 @@ import androidx.documentfile.provider.DocumentFile
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.repository.HttpTtsRepository
+import io.legado.app.data.repository.ReadAloudBackup
+import io.legado.app.data.repository.ReadAloudBackupRepository
 import io.legado.app.data.appDb
 import io.legado.app.domain.gateway.BackupSettingsGateway
 import io.legado.app.domain.gateway.ReadStyleGateway
@@ -104,7 +106,7 @@ object Backup {
             ThemeConfigStore.configFileName,
             BookCover.configFileName,
             "config.xml"
-        )
+        ) + ReadAloudBackup.allFileNames
     }
 
     private fun getNowZipFileName(): String {
@@ -202,6 +204,9 @@ object Backup {
             writeListToJson(snapshot.sources, "httpTTS.json", backupPath)
             // 空数组也要写出，用来区分旧备份未保存音色与确实没有音色。
             File(backupPath, "httpTtsVoices.json").writeText(GSON.toJson(snapshot.voices))
+        }
+        if (BackupConfig.dbIsNotIgnored("readAloudConfig", true)) {
+            backupReadAloudConfig(backupPath)
         }
         if (BackupConfig.dbIsNotIgnored("keyboardAssists", true)) {
             writeListToJson(appDb.keyboardAssistsDao.all, "keyboardAssists.json", backupPath)
@@ -390,6 +395,38 @@ object Backup {
         }.onFailure { error ->
             AppLog.put("备份段评气泡出错\n${error.localizedMessage}", error)
             FileUtils.delete(target)
+        }
+    }
+
+    /**
+     * 朗读配置十五张表整包写出。
+     *
+     * 每张表都写文件，空表写 `[]`：恢复侧据此区分「旧备份里没有这张表」与「这张表确实空」，
+     * 前者跳过、后者按空处理，才不会把用户已有配置当默认值覆盖掉。
+     */
+    private suspend fun backupReadAloudConfig(path: String) = withContext(IO) {
+        val bundle = GlobalContext.get().get<ReadAloudBackupRepository>().snapshot()
+        val parts = listOf(
+            bundle.engines to ReadAloudBackup.FILE_ENGINES,
+            bundle.voices to ReadAloudBackup.FILE_VOICES,
+            bundle.bindings to ReadAloudBackup.FILE_BINDINGS,
+            bundle.castCharacters to ReadAloudBackup.FILE_CAST_CHARACTERS,
+            bundle.voicePools to ReadAloudBackup.FILE_VOICE_POOLS,
+            bundle.voicePoolGroups to ReadAloudBackup.FILE_VOICE_POOL_GROUPS,
+            bundle.voicePoolMembers to ReadAloudBackup.FILE_VOICE_POOL_MEMBERS,
+            bundle.bgmTracks to ReadAloudBackup.FILE_BGM_TRACKS,
+            bundle.bgmPools to ReadAloudBackup.FILE_BGM_POOLS,
+            bundle.bgmPoolGroups to ReadAloudBackup.FILE_BGM_POOL_GROUPS,
+            bundle.bgmPoolMembers to ReadAloudBackup.FILE_BGM_POOL_MEMBERS,
+            bundle.regexRules to ReadAloudBackup.FILE_REGEX_RULES,
+            bundle.regexGroups to ReadAloudBackup.FILE_REGEX_GROUPS,
+            bundle.voiceEffects to ReadAloudBackup.FILE_VOICE_EFFECTS,
+            bundle.downloads to ReadAloudBackup.FILE_DOWNLOADS,
+        )
+        parts.forEach { (list, fileName) ->
+            currentCoroutineContext().ensureActive()
+            FileUtils.createFileIfNotExist(path + File.separator + fileName)
+                .writeText(GSON.toJson(list))
         }
     }
 

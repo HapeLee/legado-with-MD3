@@ -78,4 +78,8 @@ interface AiArtifactDao {
 
     @Query("delete from ai_artifacts where bookUrl = :bookUrl and taskType = :taskType")
     suspend fun deleteBookArtifacts(bookUrl: String, taskType: String)
+
+    /** 删书级联：连同该书所有任务的产物一起清掉。 */
+    @Query("delete from ai_artifacts where bookUrl = :bookUrl")
+    suspend fun deleteForBook(bookUrl: String)
 }

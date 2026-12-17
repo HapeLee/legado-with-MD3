@@ -1,8 +1,10 @@
 package io.legado.app.data.repository
 
+import androidx.room.withTransaction
 import io.legado.app.data.dao.BookChapterDao
 import io.legado.app.data.dao.BookDao
 import io.legado.app.data.dao.BookSeriesDao
+import io.legado.app.data.AppDatabase
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookSeries
 import io.legado.app.domain.model.BookGroupAssignment
@@ -17,6 +19,8 @@ class BookDomainRepositoryImpl(
     private val bookDao: BookDao,
     private val bookChapterDao: BookChapterDao,
     private val bookSeriesDao: BookSeriesDao,
+    private val database: AppDatabase,
+    private val bookAssetsCleaner: BookAssetsCleaner,
 ) : BookDomainRepository {
 
     override fun flowSeriesCovers(): Flow<Map<String, String>> {
@@ -75,10 +79,19 @@ class BookDomainRepositoryImpl(
         bookDao.removeGroup(groupId)
     }
 
+    /**
+     * 删书：`books` 行与全部书级派生表在同一事务里删完。
+     *
+     * 派生表不能漏——它们的关联键都是 `bookUrl`，漏一张就会在同一 URL 重导入后命中新书。
+     */
     override suspend fun deleteBooks(bookUrls: Set<String>) {
-        val books = getBooks(bookUrls)
-        if (books.isNotEmpty()) {
-            bookDao.delete(*books.toTypedArray())
+        if (bookUrls.isEmpty()) return
+        database.withTransaction {
+            val books = getBooks(bookUrls)
+            if (books.isNotEmpty()) {
+                bookDao.delete(*books.toTypedArray())
+            }
+            bookAssetsCleaner.deleteInTransaction(bookUrls)
         }
     }
 

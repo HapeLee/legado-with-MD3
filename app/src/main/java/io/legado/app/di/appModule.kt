@@ -29,6 +29,7 @@ import io.legado.app.data.repository.AppUiConfigurationRepository
 import io.legado.app.data.repository.BackupRestoreRepository
 import io.legado.app.data.repository.BackupSettingsRepository
 import io.legado.app.data.repository.BookCacheCleanupRepository
+import io.legado.app.data.repository.BookAssetsCleaner
 import io.legado.app.data.repository.OrphanCacheRecoveryRepository
 import io.legado.app.data.repository.BookCacheMaintenanceRepository
 import io.legado.app.data.repository.BookCacheManageRepository
@@ -82,6 +83,7 @@ import io.legado.app.data.repository.OtherSettingsRepository
 import io.legado.app.data.repository.PrivateAccessRepository
 import io.legado.app.data.repository.PrivateContentRepository
 import io.legado.app.data.repository.ReadAloudSettingsRepository
+import io.legado.app.data.repository.ReadAloudBackupRepository
 import io.legado.app.data.repository.ReadAloudVoiceRepository
 import io.legado.app.data.repository.ReadBookStyleConfigRepository
 import io.legado.app.data.repository.ReadRecordRepository
@@ -321,6 +323,7 @@ import io.legado.app.ui.config.translation.TranslationConfigViewModel
 import io.legado.app.ui.dict.DictViewModel
 import io.legado.app.ui.dict.rule.DictRuleViewModel
 import io.legado.app.help.readaloud.cast.AiCastAssignUseCase
+import io.legado.app.help.readaloud.playback.SystemTtsVoiceCatalog
 import io.legado.app.help.readaloud.cast.AiSceneAssignUseCase
 import io.legado.app.ui.book.readaloud.cast.VoiceEffectViewModel
 import io.legado.app.ui.book.readaloud.cast.BgmPoolViewModel
@@ -551,11 +554,15 @@ val appModule = module {
     single<WebDavBackupGateway> { WebDavBackupRepository() }
     single<ReadingProgressGateway> { WebDavReadingProgressRepository() }
     single<HomepageModulesGateway> { HomepageModulesRepository(get(), get()) }
-    single<BookDomainRepository> { BookDomainRepositoryImpl(get(), get(), get()) }
+    single { BookAssetsCleaner(get()) }
+    single { ReadAloudBackupRepository(get()) }
+    single<BookDomainRepository> { BookDomainRepositoryImpl(get(), get(), get(), get(), get()) }
     single<BookContentProcessGateway> { BookContentProcessRepository(get()) }
     single<BookMarkingGateway> { BookMarkingRepository(get()) }
     single<BookKnowledgeGateway> { BookKnowledgeRepository(get()) }
-    single<ReadAloudVoiceGateway> { ReadAloudVoiceRepository(get(), get()) }
+    single<ReadAloudVoiceGateway> {
+        ReadAloudVoiceRepository(get(), get(), SystemTtsVoiceCatalog::isEngineUsable)
+    }
     singleOf(::CloudTtsCredentialCipher)
     single<CloudTtsEngineGateway> { CloudTtsEngineRepository(get(), get()) }
     single<ChapterSpeechGateway> { ChapterSpeechRepository(get()) }

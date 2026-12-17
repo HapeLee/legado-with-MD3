@@ -18,7 +18,7 @@ class HttpTtsSynthesisLimiter {
         val quota = synchronized(quotas) { quotas.getOrPut(sourceId) { Quota() } }
         while (true) {
             val version = synchronized(quota) {
-                if (quota.active < limit.coerceIn(1, 8)) {
+                if (quota.active < limit.coerceIn(1, MAX_CONCURRENCY)) {
                     quota.active++
                     val released = AtomicBoolean()
                     return Closeable {
@@ -35,6 +35,9 @@ class HttpTtsSynthesisLimiter {
     }
 
     companion object {
+        /** 单个引擎的并发上限。8 路实测可跑满（MiMo），留一倍余量给用户手动调高。 */
+        const val MAX_CONCURRENCY = 16
+
         val shared = HttpTtsSynthesisLimiter()
     }
 }

@@ -64,4 +64,12 @@ interface CastCharacterDao {
 
     @Query("DELETE FROM cast_characters WHERE id = :id")
     suspend fun delete(id: String)
+
+    /** 删书级联：角色身份由 (bookUrl, name, poolLabel) 定义，书没了角色即不存在。 */
+    @Query("DELETE FROM cast_characters WHERE bookUrl = :bookUrl")
+    suspend fun deleteForBook(bookUrl: String)
+
+    /** 删音色级联：角色保留（用户建的），只把指向它的音色置空。 */
+    @Query("UPDATE cast_characters SET voiceId = '' WHERE voiceId = :voiceId")
+    suspend fun clearVoiceId(voiceId: String)
 }

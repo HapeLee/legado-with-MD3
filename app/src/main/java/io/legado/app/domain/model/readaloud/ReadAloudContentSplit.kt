@@ -1,6 +1,5 @@
 package io.legado.app.domain.model.readaloud
 
-import io.legado.app.domain.model.readaloud.ContentSplitPolicies.resolve
 import io.legado.app.domain.model.settings.ReadAloudContentSplitMode
 
 /**
@@ -66,11 +65,9 @@ object ContentSplitPolicies {
      *
      * 建章节（`ReaderReadAloudChapter.create`）与取播放单元（`paragraphs(policy)`）必须用
      * 同一个结果：只在一侧解析会让章节切分与播放单元粒度不一致。
+     * 划分方式与多角色朗读相互独立，这里不看多角色开关。
      */
-    fun resolve(
-        mode: ReadAloudContentSplitMode,
-        useMultiSpeaker: Boolean,
-    ): ReadAloudContentSplitMode =
+    fun resolve(mode: ReadAloudContentSplitMode): ReadAloudContentSplitMode =
         if (mode == ReadAloudContentSplitMode.Default) {
             ReadAloudContentSplitMode.Paragraph
         } else {
@@ -173,6 +170,29 @@ enum class ReadAloudSplitSymbol(val symbol: Char, val labelKey: String) {
  */
 object ReadAloudContentSplitter {
 
+    /**
+     * 单个朗读单元的字符上限。
+     *
+     * 现有引擎单请求上限最低的一档在 300–500 字符区间，取 320 留出标点余量，又不至于把
+     * 正常长句切碎。超过上限的单元会被二次切分（次级标点优先，最后才硬切）。
+     */
+    const val MAX_UNIT_CHARS = 320
+
+    /** 二次切分用的次级标点：句内停顿，切在这里比硬切自然。 */
+    private val secondarySymbols: Set<Char> = setOf('，', '、', '；', '：', ',', ';', ':')
+
+    /** 引号配对表：开引号到闭引号。同一张表也用于「收尾引号归前一个单元」。 */
+    private val quotePairs: Map<Char, Char> = mapOf(
+        '“' to '”',
+        '‘' to '’',
+        '「' to '」',
+        '『' to '』',
+        '（' to '）',
+    )
+
+    private val closingQuotes: Set<Char> =
+        (quotePairs.values + setOf('"', '\'')).toSet()
+
     fun splitLines(
         semanticContent: String,
         policy: ContentSplitPolicy,
@@ -186,8 +206,14 @@ object ReadAloudContentSplitter {
         paragraphs: List<ReadAloudSplitUnit>,
         policy: ContentSplitPolicy,
     ): List<ReadAloudSplitUnit> {
-        if (!policy.splitsAtSymbols()) return paragraphs
-        return paragraphs.flatMap { paragraph -> splitAtSymbols(paragraph, policy.symbols) }
+        // 上限对两个出口都生效：不加符号（整段/无标点集）时同样要切长段，
+        // 否则「一个没有句末标点的整章」会整段送进引擎，正是切片 14 要修的原始 bug
+        val units = if (!policy.splitsAtSymbols()) {
+            paragraphs
+        } else {
+            paragraphs.flatMap { paragraph -> splitAtSymbols(paragraph, policy.symbols) }
+        }
+        return units.flatMap { splitTooLong(it) }
     }
 
     /** 章节语义文本按换行切段，不引入额外字符位置。 */
@@ -218,14 +244,30 @@ object ReadAloudContentSplitter {
         val result = mutableListOf<ReadAloudSplitUnit>()
         var start = 0
         var index = 0
+        // 引号深度：>0 表示当前在引号内，句末标点属于台词内部停顿，不能切。
+        var depth = 0
         while (index < text.length) {
-            if (text[index] !in symbols) {
+            val character = text[index]
+            if (quotePairs.containsKey(character)) {
+                depth++
+                index++
+                continue
+            }
+            if (quotePairs.containsValue(character)) {
+                if (depth > 0) depth--
+                index++
+                continue
+            }
+            if (character !in symbols || depth > 0) {
                 index++
                 continue
             }
             // 连续标点视为一个整体，切在同一单元末尾
             var end = index + 1
             while (end < text.length && text[end] in symbols) end++
+            // 收尾引号与随后的空白一并归前，避免把 」 甩到下一个单元开头
+            while (end < text.length && text[end] in closingQuotes) end++
+            while (end < text.length && text[end].isWhitespace()) end++
             result += ReadAloudSplitUnit(
                 text = text.substring(start, end),
                 chapterPosition = paragraph.chapterPosition + start,
@@ -240,5 +282,51 @@ object ReadAloudContentSplitter {
             )
         }
         return result
+    }
+
+    /**
+     * 超过 [MAX_UNIT_CHARS] 的单元二次切分。
+     *
+     * 先在窗口内最后一个次级标点处切（切点落在停顿上，听感自然），窗口内没有次级标点才硬切。
+     * 硬切不切断代理对，否则会切出半个 emoji 让引擎报错。
+     *
+     * internal 是为了让「按符号」「整段」之外的两条独立切分路径
+     * （`CastSpeechOverlay.piecesOf`、`RegexCastSplitter.split`）也能复用同一把上限。
+     */
+    internal fun splitTooLong(unit: ReadAloudSplitUnit): List<ReadAloudSplitUnit> {
+        val text = unit.text
+        if (text.length <= MAX_UNIT_CHARS) return listOf(unit)
+        val result = mutableListOf<ReadAloudSplitUnit>()
+        var start = 0
+        while (start < text.length) {
+            val end = if (text.length - start <= MAX_UNIT_CHARS) {
+                text.length
+            } else {
+                val limit = start + MAX_UNIT_CHARS
+                lastSecondaryCut(text, start, limit) ?: safeHardCut(text, start, limit)
+            }
+            result += ReadAloudSplitUnit(
+                text = text.substring(start, end),
+                chapterPosition = unit.chapterPosition + start,
+            )
+            start = end
+        }
+        return result
+    }
+
+    /** 窗口内最后一个次级标点之后的位置；没有则 null。 */
+    private fun lastSecondaryCut(text: String, start: Int, limit: Int): Int? {
+        for (index in limit - 1 downTo start) {
+            if (text[index] in secondarySymbols) return index + 1
+        }
+        return null
+    }
+
+    private fun safeHardCut(text: String, start: Int, limit: Int): Int {
+        var cut = limit
+        if (cut < text.length && cut - 1 > start && Character.isLowSurrogate(text[cut])) {
+            cut -= 1
+        }
+        return cut
     }
 }

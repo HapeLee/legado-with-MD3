@@ -4,18 +4,24 @@ import androidx.room.withTransaction
 import io.legado.app.data.AppDatabase
 import io.legado.app.data.dao.ReadAloudVoiceDao
 import io.legado.app.data.entities.BookVoiceBindingEntity
+import io.legado.app.data.entities.CloudTtsEngineEntity
+import io.legado.app.data.entities.HttpTTS
 import io.legado.app.data.entities.ReadAloudVoiceEntity
 import io.legado.app.domain.gateway.ReadAloudVoiceGateway
 import io.legado.app.domain.model.readaloud.BookVoiceBinding
 import io.legado.app.domain.model.readaloud.ReadAloudVoice
+import io.legado.app.help.readaloud.playback.ReadAloudVoiceAvailability
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 class ReadAloudVoiceRepository(
     private val dao: ReadAloudVoiceDao,
     private val database: AppDatabase,
+    /** 系统 TTS 引擎包是否仍可用（装着且未停用）；默认视为可用，便于测试与无引擎场景。 */
+    private val systemEngineAvailable: (String) -> Boolean = { true },
 ) : ReadAloudVoiceGateway {
 
     override suspend fun <T> withTransaction(block: suspend () -> T): T = database.withTransaction(block)
@@ -23,16 +29,54 @@ class ReadAloudVoiceRepository(
     override suspend fun countExcludedVoices(): Int = dao.countExcludedVoices()
 
     override fun observeVoices(): Flow<List<ReadAloudVoice>> =
-        dao.observeVoices().map { voices -> voices.map(ReadAloudVoiceEntity::toDomain) }
+        combine(
+            dao.observeVoices(),
+            database.cloudTtsEngineDao.observeAll(),
+            database.httpTTSDao.flowAll(),
+        ) { voices, engines, sources ->
+            filterAvailable(voices, engines, sources)
+        }
 
+    /**
+     * 全部已保存的音色，**不做可用性过滤**。
+     *
+     * 这里是持久态的读取口：同步对账要拿它跟目录做 diff、初始化要判表里是否已有行、
+     * 统计排除数也要看到停用/卸载引擎的音色。若在这里过滤，不在列表里的既有行会被
+     * 同步当成新音色重新插入，把 `excluded/enabled/revision` 冲回默认值。
+     * 展示与选用请走 [observeVoices] / [getEnabledVoices]。
+     */
     override suspend fun getVoices(): List<ReadAloudVoice> = withContext(Dispatchers.IO) {
         dao.getVoices().map(ReadAloudVoiceEntity::toDomain)
     }
 
     override suspend fun getEnabledVoices(): List<ReadAloudVoice> = withContext(Dispatchers.IO) {
-        dao.getEnabledVoices().map(ReadAloudVoiceEntity::toDomain)
+        filterAvailable(
+            dao.getEnabledVoices(),
+            database.cloudTtsEngineDao.getAll(),
+            database.httpTTSDao.getAllSourcesSuspend(),
+        )
     }
 
+    /**
+     * 剔除引擎已不可用的音色。只过滤展示与选用，不删库：引擎重装后音色应恢复可用。
+     */
+    private fun filterAvailable(
+        voices: List<ReadAloudVoiceEntity>,
+        cloudEngines: List<CloudTtsEngineEntity>,
+        httpSources: List<HttpTTS>,
+    ): List<ReadAloudVoice> = ReadAloudVoiceAvailability.filter(
+        voices = voices.map(ReadAloudVoiceEntity::toDomain),
+        cloudEngineIds = cloudEngines.filter { it.enabled }.map { it.id }.toSet(),
+        httpSourceIds = httpSources.map { it.id.toString() }.toSet(),
+        systemEngineAvailable = systemEngineAvailable,
+    )
+
+    /**
+     * 按 id 取单条音色，**不做可用性过滤**：列表/选用入口（[getVoices]/[getEnabledVoices]）
+     * 已把不可用引擎的音色剔除，走到这里的都是显式指名——试听取需要拿到音色才能把
+     * 「引擎不可用」作为可见错误报出来，绑定恢复需要保留选择等引擎重装后自动恢复。
+     * 真到合成时引擎仍不可用，由重试/回落链承接，不在这里静默吞成 null。
+     */
     override suspend fun getVoice(id: String): ReadAloudVoice? = withContext(Dispatchers.IO) {
         dao.getVoice(id)?.toDomain()
     }
@@ -41,15 +85,27 @@ class ReadAloudVoiceRepository(
         database.withTransaction {
             // 目录可能在删除引擎之前已生成草稿；删除之后的迟到同步不能重建孤儿。
             if (voice.engineType == ReadAloudVoice.ENGINE_HTTP &&
-                voice.engineId.toLongOrNull()?.let(database.httpTTSDao::get) == null) {
+                voice.engineId.toLongOrNull()?.let { database.httpTTSDao.getSuspend(it) } == null) {
                 return@withTransaction
             }
             dao.upsertVoice(voice.toEntity())
         }
     }
 
+    /**
+     * 删音色连同它被引用的三处一起清。
+     *
+     * 只删 `read_aloud_voices` 会留下三类悬空引用：池成员抽到不存在的音色、角色 `voiceId`
+     * 指向已删音色、书籍绑定绑着已删音色。三者都在同一事务里处理，避免删一半。
+     * 角色本身保留（用户建的），只把音色置空。
+     */
     override suspend fun deleteVoice(voice: ReadAloudVoice) = withContext(Dispatchers.IO) {
-        dao.deleteVoice(voice.toEntity())
+        database.withTransaction {
+            database.voicePoolDao.deleteMembersByVoiceId(voice.id)
+            database.castCharacterDao.clearVoiceId(voice.id)
+            database.readAloudVoiceDao.deleteBindingsByVoiceId(voice.id)
+            dao.deleteVoice(voice.toEntity())
+        }
     }
 
     override fun observeBindings(bookUrl: String): Flow<List<BookVoiceBinding>> =

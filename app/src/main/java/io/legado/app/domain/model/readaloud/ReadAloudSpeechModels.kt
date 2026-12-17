@@ -143,6 +143,13 @@ data class SpeechSegmentDraft(
     val confidence: Float,
     val emotion: String = "",
     val source: SpeechResolutionSource = SpeechResolutionSource.Rule,
+    /**
+     * 这条判定的依据，供事后解释「为什么这句是角色/这个情绪」。
+     *
+     * 取值是稳定的短标识（见 [SpeechRuleReason]），不是给用户看的文案：
+     * 落库与日志里按它聚合，改文案不会让历史记录失去意义。
+     */
+    val ruleReason: String = "",
 )
 
 /** 配置解析出的声线；不从正文正则覆盖后的片段反推旁白配置。 */
@@ -212,6 +219,35 @@ enum class SpeechRoleType(val storageValue: String) {
         fun fromStorage(value: String): SpeechRoleType =
             entries.firstOrNull { it.storageValue == value } ?: Unknown
     }
+}
+
+/**
+ * 规则判定依据的稳定标识（文本-4 的「判据可查」）。
+ *
+ * 只记「哪条规则把这段判成了什么」，不记正文内容：日志与落库都能按它聚合，
+ * 出问题时能回答「这句为什么是角色/这个情绪」，而规则文案改动不会让历史记录失效。
+ */
+object SpeechRuleReason {
+    /** 引号前窗口命中思维动词。 */
+    const val QUOTE_THOUGHT_CUE = "quote:thought-cue"
+
+    /** 引号未闭合（章末截断），按角色处理。 */
+    const val QUOTE_UNCLOSED = "quote:unclosed"
+
+    /** 引号内够长或含句末标点，判为角色台词。 */
+    const val QUOTE_LONG = "quote:long"
+
+    /** 引号内太短且无句末标点，退回旁白。 */
+    const val QUOTE_SHORT = "quote:short"
+
+    /** 冒号前的说话人提示命中。 */
+    const val COLON_CUE = "colon:cue"
+
+    /** 本段内沿用上一个已识别的角色情绪。 */
+    const val EMOTION_CARRY = "emotion:carry"
+
+    /** 未命中任何线索，兜底旁白 / 中性。 */
+    const val FALLBACK = "fallback"
 }
 
 enum class SpeechResolutionSource(val storageValue: String) {

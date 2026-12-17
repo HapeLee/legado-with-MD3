@@ -22,12 +22,14 @@ class CueSpeechPresetTest {
         characterPitch: Float? = null,
         speechRateSetting: Int = 5,
         effect: VoiceEffectPreset? = null,
+        playbackSpeedCap: Float = 0f,
     ) = cueSpeechPreset(
         followSys = followSys,
         characterRate = characterRate,
         characterPitch = characterPitch,
         speechRateSetting = speechRateSetting,
         effect = effect,
+        playbackSpeedCap = playbackSpeedCap,
     )
 
     @Test
@@ -114,6 +116,24 @@ class CueSpeechPresetTest {
 
         // 3.5 × 1.25 = 4.375，预设倍率与全局语速保持相乘
         assertEquals(4.375f, result.rate!!, 0.0001f)
+    }
+
+    @Test
+    fun playbackSpeedCapClampsGlobalAndCharacterRate() {
+        assertEquals(
+            2f,
+            preset(speechRateSetting = 80, playbackSpeedCap = 2f).rate!!,
+            0.0001f,
+        )
+        assertEquals(
+            1.5f,
+            preset(characterRate = 2.5f, playbackSpeedCap = 1.5f).rate!!,
+            0.0001f,
+        )
+        assertEquals(
+            null,
+            preset(followSys = true, playbackSpeedCap = 2f).rate,
+        )
     }
 
     @Test

@@ -54,12 +54,22 @@ internal class AlibabaCloudTtsProvider : CloudTtsProvider {
             response.requireCloudTtsSuccessful("阿里云百炼 TTS")
             val pcm = ByteArrayOutputStream()
             var audioUrl = ""
+            var badChunks = 0
             response.body.source().use { source ->
                 while (!source.exhausted()) {
                     val line = source.readUtf8Line()?.trim().orEmpty()
                     if (!line.startsWith("data:")) continue
-                    val json = runCatching { JSONObject(line.removePrefix("data:").trim()) }.getOrNull()
-                        ?: continue
+                    val json = try {
+                        JSONObject(line.removePrefix("data:").trim())
+                    } catch (error: Exception) {
+                        // 坏块直接 continue 会在这一句中间留一段空白，且完全无声无息；
+                        // 少量容忍，连续坏块按整句失败处理。
+                        badChunks++
+                        if (badChunks > MAX_BAD_CHUNKS) {
+                            throw TtsContentException("阿里云百炼流式返回 $badChunks 个坏块，音频不完整")
+                        }
+                        null
+                    } ?: continue
                     val audio = json.optJSONObject("output")?.optJSONObject("audio")
                     val data = audio?.optString("data").orEmpty()
                     if (data.isNotBlank()) pcm.write(Base64.decode(data, Base64.DEFAULT))
@@ -83,6 +93,8 @@ internal class AlibabaCloudTtsProvider : CloudTtsProvider {
 
     private companion object {
         const val DEFAULT_ENDPOINT = "https://dashscope.aliyuncs.com/api/v1"
+        /** 单句允许跳过的坏块数，超过即判这一句失败。 */
+        const val MAX_BAD_CHUNKS = 3
         const val SAMPLE_RATE = 24_000
         val JSON_MEDIA_TYPE = "application/json".toMediaType()
         val BUILT_IN_VOICES = listOf(

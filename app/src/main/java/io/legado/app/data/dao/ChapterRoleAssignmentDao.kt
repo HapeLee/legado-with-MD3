@@ -137,6 +137,10 @@ interface ChapterRoleAssignmentDao {
         """
     )
     suspend fun getCastRefsForBook(bookUrl: String): List<CastRef>
+
+    /** 删书级联：残留分配会在同 URL 重导入后命中新书，表现为角色配错音。 */
+    @Query("DELETE FROM chapter_role_assignments WHERE bookUrl = :bookUrl")
+    suspend fun deleteForBook(bookUrl: String)
 }
 
 /** countByCharacter 投影行。 */

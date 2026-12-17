@@ -119,7 +119,8 @@ class MangaReaderActionRepository(
     }
 
     suspend fun removeTemporaryBook(bookUrl: String) {
-        database.bookDao.getBook(bookUrl)?.delete()
+        val book = database.bookDao.getBook(bookUrl) ?: return
+        io.legado.app.data.repository.deleteBooksCompletely(listOf(book))
     }
 
     suspend fun addCurrentBookToShelf(bookUrl: String) {

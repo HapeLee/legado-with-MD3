@@ -1,8 +1,11 @@
 package io.legado.app.help.readaloud.segment
 
+import io.legado.app.constant.AppLog
 import io.legado.app.domain.model.readaloud.CanonicalSpeechParagraph
 import io.legado.app.domain.model.readaloud.ContentSplitPolicy
+import io.legado.app.domain.model.readaloud.SpeechEmotion
 import io.legado.app.domain.model.readaloud.SpeechRoleType
+import io.legado.app.domain.model.readaloud.SpeechRuleReason
 import io.legado.app.domain.model.readaloud.SpeechSegmentDraft
 
 /**
@@ -16,7 +19,23 @@ import io.legado.app.domain.model.readaloud.SpeechSegmentDraft
  */
 object RuleBasedSpeechSegmenter {
 
-    const val VERSION = "rule-segmenter-v3-content-split"
+    const val VERSION = "rule-segmenter-v4-window-emotion"
+
+    /**
+     * 判定依据的汇总出口，默认写 [AppLog]。
+     *
+     * 分段逻辑本身不碰 Android 组件：纯 JVM 单测里 `android.util.Log` 未实现，
+     * 写日志会直接抛，所以测试把这里置 null（见 `RuleBasedSpeechSegmenterTest`）。
+     */
+    internal var reasonSink: ((String) -> Unit)? = { AppLog.put(it) }
+
+    /**
+     * 归属判据的上下文窗口。
+     *
+     * 中文小说的「xxx深吸一口气，缓缓说道：」经常落在 24 字符以外，窗口过窄会把台词判成旁白；
+     * 取 40 是「一句话内」的量级，再长会把上一段的动作描写算进来。
+     */
+    private const val ATTRIBUTION_WINDOW = 40
 
     private val quotePairs = mapOf(
         '“' to '”',
@@ -86,8 +105,8 @@ object RuleBasedSpeechSegmenter {
                 val open = text[openIndex]
                 val closeChar = quotePairs.getValue(open)
                 val closeIndex = text.indexOf(closeChar, openIndex + 1)
-                val roleType = quoteRole(text, openIndex, closeIndex)
-                val context = text.substring((openIndex - 32).coerceAtLeast(0), openIndex)
+                val (roleType, roleReason) = quoteRole(text, openIndex, closeIndex)
+                val context = text.substring((openIndex - ATTRIBUTION_WINDOW).coerceAtLeast(0), openIndex)
                 val spokenText = text.substring(
                     openIndex + 1,
                     if (closeIndex < 0) text.length else closeIndex,
@@ -104,6 +123,7 @@ object RuleBasedSpeechSegmenter {
                         roleType,
                         0.68f,
                         emotion,
+                        roleReason,
                     )
                     openQuote = OpenQuote(closeChar, roleType, emotion)
                     break
@@ -114,12 +134,30 @@ object RuleBasedSpeechSegmenter {
                     roleType,
                     0.72f,
                     emotion,
+                    roleReason,
                 )
                 cursor = closeIndex + 1
             }
         }
 
-        return mergeAdjacent(result)
+        return mergeAdjacent(carryCharacterEmotion(result)).also(::logRuleReasons)
+    }
+
+    /**
+     * 把本章的判定依据汇总成一条日志（文本-4 的「判据可查」）。
+     *
+     * 每章一条、按依据聚合，不逐句写：逐句会在朗读界面刷屏，而聚合后足以回答
+     * 「这章的角色/情绪是靠什么判出来的、有没有大面积落兜底」。
+     */
+    private fun logRuleReasons(segments: List<SpeechSegmentDraft>) {
+        if (segments.isEmpty()) return
+        val sink = reasonSink ?: return
+        val counts = segments.groupingBy { it.ruleReason.ifBlank { SpeechRuleReason.FALLBACK } }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .joinToString("，") { "${it.key}×${it.value}" }
+        sink("朗读角色判定依据（共 ${segments.size} 段）：$counts")
     }
 
     private fun addPlainSegments(
@@ -132,9 +170,12 @@ object RuleBasedSpeechSegmenter {
         val text = paragraph.text
         val colon = (start until end).firstOrNull { text[it] == '：' || text[it] == ':' }
         if (colon != null) {
-            val cue = text.substring(start, colon).trimEnd()
-            if (cue.length in 1..24 && speechCueRegex.containsMatchIn(cue)) {
-                output += paragraph.segment(start, colon + 1, SpeechRoleType.Narrator, 0.9f)
+            val cue = text.substring((colon - ATTRIBUTION_WINDOW).coerceAtLeast(start), colon).trimEnd()
+            if (cue.length in 1..ATTRIBUTION_WINDOW && speechCueRegex.containsMatchIn(cue)) {
+                output += paragraph.segment(
+                    start, colon + 1, SpeechRoleType.Narrator, 0.9f,
+                    ruleReason = SpeechRuleReason.COLON_CUE,
+                )
                 if (colon + 1 < end) {
                     val emotion = SpeechEmotionDetector.detect(
                         text.substring(colon + 1, end),
@@ -146,6 +187,7 @@ object RuleBasedSpeechSegmenter {
                         SpeechRoleType.Character,
                         0.58f,
                         emotion,
+                        SpeechRuleReason.COLON_CUE,
                     )
                 }
                 return
@@ -154,15 +196,24 @@ object RuleBasedSpeechSegmenter {
         output += paragraph.segment(start, end, SpeechRoleType.Narrator, 0.95f)
     }
 
-    private fun quoteRole(text: String, openIndex: Int, closeIndex: Int): SpeechRoleType {
-        val contextBefore = text.substring((openIndex - 24).coerceAtLeast(0), openIndex)
-        if (thoughtCueRegex.containsMatchIn(contextBefore)) return SpeechRoleType.Thought
-        if (closeIndex < 0) return SpeechRoleType.Character
+    /** 引号段的角色判定，同时给出依据（文本-4 的「判据可查」）。 */
+    private fun quoteRole(
+        text: String,
+        openIndex: Int,
+        closeIndex: Int,
+    ): Pair<SpeechRoleType, String> {
+        val contextBefore = text.substring((openIndex - ATTRIBUTION_WINDOW).coerceAtLeast(0), openIndex)
+        if (thoughtCueRegex.containsMatchIn(contextBefore)) {
+            return SpeechRoleType.Thought to SpeechRuleReason.QUOTE_THOUGHT_CUE
+        }
+        if (closeIndex < 0) {
+            return SpeechRoleType.Character to SpeechRuleReason.QUOTE_UNCLOSED
+        }
         val inner = text.substring(openIndex + 1, closeIndex).trim()
         return if (inner.length >= 6 || inner.any(sentencePunctuation::contains)) {
-            SpeechRoleType.Character
+            SpeechRoleType.Character to SpeechRuleReason.QUOTE_LONG
         } else {
-            SpeechRoleType.Narrator
+            SpeechRoleType.Narrator to SpeechRuleReason.QUOTE_SHORT
         }
     }
 
@@ -188,6 +239,7 @@ object RuleBasedSpeechSegmenter {
         roleType: SpeechRoleType,
         confidence: Float,
         emotion: String = "",
+        ruleReason: String = SpeechRuleReason.FALLBACK,
     ) = SpeechSegmentDraft(
         paragraphIndex = index,
         start = start,
@@ -197,7 +249,38 @@ object RuleBasedSpeechSegmenter {
         roleType = roleType,
         confidence = confidence,
         emotion = emotion,
+        ruleReason = ruleReason,
     )
+
+    /**
+     * 同段内的角色情绪延续。
+     *
+     * 朗读的听觉连续性是按「谁在说」组织的：同一段里前一句判成「愤怒」，紧接着一句没命中任何
+     * 情绪线索就掉回中性，听感上像换了个人。所以未命中的角色片段沿用本段最近一个已识别的角色
+     * 情绪；段落边界清空，情绪不跨段传染。
+     */
+    private fun carryCharacterEmotion(
+        segments: List<SpeechSegmentDraft>,
+    ): List<SpeechSegmentDraft> {
+        var currentParagraph = Int.MIN_VALUE
+        var carried = ""
+        return segments.map { segment ->
+            if (segment.paragraphIndex != currentParagraph) {
+                currentParagraph = segment.paragraphIndex
+                carried = ""
+            }
+            if (segment.roleType == SpeechRoleType.Narrator) return@map segment
+            val emotion = segment.emotion
+            if (emotion.isNotBlank() && emotion != SpeechEmotion.Neutral.storageValue) {
+                carried = emotion
+                segment
+            } else if (carried.isEmpty()) {
+                segment
+            } else {
+                segment.copy(emotion = carried, ruleReason = SpeechRuleReason.EMOTION_CARRY)
+            }
+        }
+    }
 
     private fun mergeAdjacent(segments: List<SpeechSegmentDraft>): List<SpeechSegmentDraft> {
         if (segments.size < 2) return segments
@@ -216,12 +299,30 @@ object RuleBasedSpeechSegmenter {
                     end = segment.end,
                     text = previous.text + segment.text,
                     confidence = minOf(previous.confidence, segment.confidence),
+                    // 合并后留「有信息的那一条」：两句都兜底才记兜底，否则说明其中一句判过。
+                    ruleReason = pickReason(previous.ruleReason, segment.ruleReason),
                 )
             } else {
                 result += segment
             }
         }
         return result
+    }
+
+    /**
+     * 合并相邻同角色段时挑依据：兜底最没信息量，优先留真正触发判定的那条。
+     *
+     * 短引号「王」字被判成旁白后会和前后旁白连成一段，这里若留兜底，
+     * 事后就看不出这句其实是被引号规则否掉的。
+     */
+    private fun pickReason(left: String, right: String): String {
+        val l = left.ifBlank { SpeechRuleReason.FALLBACK }
+        val r = right.ifBlank { SpeechRuleReason.FALLBACK }
+        return when {
+            l == SpeechRuleReason.FALLBACK -> r
+            r == SpeechRuleReason.FALLBACK -> l
+            else -> l
+        }
     }
 
     private data class OpenQuote(

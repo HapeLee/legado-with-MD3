@@ -119,6 +119,8 @@ data class CloudTtsEngineEditorUi(
     val model: String = "",
     val optionsJson: String = "{}",
     val customVoicesText: String = "",
+    /** 单引擎并发上限，空串表示不限。 */
+    val maxConcurrency: String = "",
 )
 
 @Stable
@@ -143,6 +145,9 @@ data class TtsVoicePresetEditorUi(
     val format: String = "mp3",
     val formatOptions: ImmutableList<String> = persistentListOf(),
     val supportsInstructions: Boolean = true,
+    val supportsSpeed: Boolean = true,
+    val supportsPitch: Boolean = true,
+    val supportsVolume: Boolean = true,
     val supportsMultiVoiceInput: Boolean = false,
 )
 

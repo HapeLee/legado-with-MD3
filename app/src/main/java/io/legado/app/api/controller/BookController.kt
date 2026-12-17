@@ -15,6 +15,7 @@ import io.legado.app.help.readaloud.cast.CastAssignmentStore
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookProgress
+import io.legado.app.data.repository.deleteBooksCompletely
 import io.legado.app.data.entities.BookSource
 import io.legado.app.help.AppWebDav
 import io.legado.app.help.CacheManager
@@ -269,7 +270,7 @@ object BookController {
     fun deleteBook(postData: String?): ReturnData {
         val returnData = ReturnData()
         GSON.fromJsonObject<Book>(postData).getOrNull()?.let { book ->
-            book.delete()
+            runBlocking { deleteBooksCompletely(listOf(book)) }
             return returnData.setData("")
         }
         return returnData.setErrorMsg("格式不对")

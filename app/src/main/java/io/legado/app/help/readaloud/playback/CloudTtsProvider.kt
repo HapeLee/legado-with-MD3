@@ -5,11 +5,11 @@ import io.legado.app.domain.model.readaloud.CloudTtsEngine
 import io.legado.app.domain.model.readaloud.CloudTtsProviderType
 import io.legado.app.domain.model.readaloud.CloudTtsSynthesisRequest
 import io.legado.app.domain.model.readaloud.CloudTtsVoiceDescriptor
+import io.legado.app.domain.model.readaloud.profile
 import io.legado.app.help.http.okHttpClient
 import okhttp3.OkHttpClient
 import okhttp3.Response
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 internal interface CloudTtsProvider {
@@ -30,6 +30,23 @@ internal interface CloudTtsProvider {
     }
     fun synthesize(engine: CloudTtsEngine, request: CloudTtsSynthesisRequest): CloudTtsAudio
 
+    /**
+     * 直接把 WAV 边收边写进 [output]；返回 false 表示不支持，调用方回落 [synthesize]。
+     * 只有目标格式为 wav 时才会被调用。写入方负责在异常时清掉半截文件。
+     *
+     * 预留的扩展点：内置 provider 目前均未覆盖，统一返回 false，
+     * 合成仍走 [synthesize] 整段拿到音频后落盘，起播要等整段合成完成。
+     */
+    fun streamTo(
+        engine: CloudTtsEngine,
+        request: CloudTtsSynthesisRequest,
+        output: File,
+    ): Boolean = false
+
+    /**
+     * 挂起式合成入口：给需要自行调度线程、超时与重试的 provider 留的扩展点。
+     * 默认直接转 [synthesize]，存量 provider 不需要改。
+     */
     suspend fun synthesizeSuspend(
         engine: CloudTtsEngine,
         request: CloudTtsSynthesisRequest,
@@ -59,6 +76,27 @@ internal val cloudTtsHttpClient: OkHttpClient by lazy {
     okHttpClient.newBuilder()
         .readTimeout(120, TimeUnit.SECONDS)
         .build()
+}
+
+/**
+ * 把旧配置里残留的、当前引擎吃不下的值归一到中性值。
+ * 界面已按能力位隐藏控件，但历史配置与导入数据仍可能带着这些值。
+ */
+internal fun CloudTtsSynthesisRequest.normalizedFor(
+    provider: CloudTtsProviderType,
+): CloudTtsSynthesisRequest {
+    val profile = provider.profile
+    val controls = profile.controls
+    val format = format.lowercase()
+        .takeIf { it.isNotBlank() && it in profile.audioFormats }
+        ?: profile.audioFormats.first()
+    return copy(
+        format = format,
+        speed = if (controls.speed) speed.coerceIn(profile.speedRange) else 1f,
+        pitch = if (controls.pitch) pitch else 1f,
+        volume = if (controls.volume) volume else 1f,
+        instructions = if (controls.instructions) instructions else "",
+    )
 }
 
 /**
@@ -95,8 +133,13 @@ internal fun Response.requireCloudTtsSuccessful(providerName: String): Response 
     if (isSuccessful) return this
     val rawBody = runCatching { body.string() }.getOrDefault("")
     val detail = CloudTtsErrorSanitizer.sanitize(rawBody)
-    val suffix = detail.takeIf(String::isNotBlank)?.let { "：$it" }.orEmpty()
-    error("$providerName 请求失败：HTTP $code$suffix")
+    // 保留状态码与 Retry-After，交给 TtsFailure / TtsRetryPolicy 分类：
+    // 压成一句普通字符串的话，429 退避、鉴权/参数错误不重试、审核拦截都会失效。
+    throw TtsHttpStatusException(
+        code = code,
+        retryAfterSeconds = parseRetryAfterSeconds(header("Retry-After")),
+        bodyHead = listOf(providerName, detail).filter { it.isNotBlank() }.joinToString("："),
+    )
 }
 
 internal fun String.escapeXml(): String = buildString(length) {
@@ -113,12 +156,9 @@ internal fun String.escapeXml(): String = buildString(length) {
 }
 
 internal fun pcm16MonoToWav(pcm: ByteArray, sampleRate: Int): ByteArray {
-    val output = ByteBuffer.allocate(WAV_HEADER_SIZE + pcm.size).order(ByteOrder.LITTLE_ENDIAN)
-    output.put("RIFF".toByteArray()).putInt(36 + pcm.size).put("WAVE".toByteArray())
-    output.put("fmt ".toByteArray()).putInt(16).putShort(1.toShort()).putShort(1.toShort())
-    output.putInt(sampleRate).putInt(sampleRate * 2).putShort(2.toShort()).putShort(16.toShort())
-    output.put("data".toByteArray()).putInt(pcm.size).put(pcm)
-    return output.array()
+    val header = wavHeader(pcm.size, sampleRate)
+    return ByteArray(header.size + pcm.size).also { output ->
+        System.arraycopy(header, 0, output, 0, header.size)
+        System.arraycopy(pcm, 0, output, header.size, pcm.size)
+    }
 }
-
-private const val WAV_HEADER_SIZE = 44

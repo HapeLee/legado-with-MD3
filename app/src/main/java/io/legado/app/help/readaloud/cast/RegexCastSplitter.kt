@@ -1,5 +1,7 @@
 package io.legado.app.help.readaloud.cast
 
+import io.legado.app.domain.model.readaloud.SpeechTimingEstimator
+
 /**
  * 把一段朗读文字按 [RegexCastEffect] 切开。
  *
@@ -83,13 +85,14 @@ object RegexCastSplitter {
                 blockStart = -1
                 return
             }
-            val length = spoken.length.coerceAtLeast(1)
             parts += Part(
                 start = base + blockStart,
                 text = spoken,
                 voiceId = null,
                 sound = pending.joinToString(SOUND_SEPARATOR) { (path, at) ->
-                    val permille = ((at - blockStart) * 1000 / length).coerceIn(0, 1000)
+                    // 按估算时长加权，不按字符个数：中英混排与长数字串下，字符占比与
+                    // 实际发音进度差得很远，音效会在错误的时机响。
+                    val permille = SpeechTimingEstimator.permilleAt(spoken, at - blockStart)
                     if (permille > 0) "$path$OFFSET_SEPARATOR$permille" else path
                 },
             )

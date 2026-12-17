@@ -95,4 +95,16 @@ interface ReadAloudVoiceDao {
 
     @Delete
     suspend fun deleteBinding(binding: BookVoiceBindingEntity)
+
+    /** 删书级联：音色绑定表达「这本书用这个音色」，书没了绑定失去主体。 */
+    @Query("delete from book_voice_bindings where bookUrl = :bookUrl")
+    suspend fun deleteBindingsForBook(bookUrl: String)
+
+    /** 备份用：绑定是全表快照，与按书删除的分支互不影响。 */
+    @Query("select * from book_voice_bindings")
+    suspend fun getAllBindings(): List<BookVoiceBindingEntity>
+
+    /** 删音色级联：绑定里的 voiceId 直接删，留着只会在读取时反复回落。 */
+    @Query("delete from book_voice_bindings where voiceId = :voiceId")
+    suspend fun deleteBindingsByVoiceId(voiceId: String)
 }
