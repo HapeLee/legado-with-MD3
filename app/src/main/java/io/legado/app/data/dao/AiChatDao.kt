@@ -26,6 +26,9 @@ interface AiChatDao {
     @Query("SELECT * FROM ai_chat_messages WHERE conversationId = :conversationId AND isSelected = 1 ORDER BY createdAt ASC")
     fun observeSelectedMessages(conversationId: String): Flow<List<AiChatMessage>>
 
+    @Query("SELECT * FROM ai_chat_messages WHERE conversationId = :conversationId AND isSelected = 1 ORDER BY createdAt ASC")
+    suspend fun getSelectedMessages(conversationId: String): List<AiChatMessage>
+
     /** Count branches for a given parent message (for regenerate UI) */
     @Query("SELECT COUNT(*) FROM ai_chat_messages WHERE parentMessageId = :parentMessageId")
     suspend fun countBranches(parentMessageId: String): Int

@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -84,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
+import io.legado.app.domain.model.AiChatReadingContext
 import io.legado.app.domain.model.AiMessageRole
 import io.legado.app.domain.model.AiReasoningLevel
 import io.legado.app.ui.ai.AiReasoningLevelButton
@@ -108,7 +110,7 @@ import java.util.concurrent.TimeUnit
 
 @Composable
 fun AiChatRouteScreen(
-    readingContext: AiReadingContext? = null,
+    readingContext: AiChatReadingContext? = null,
     onBackClick: () -> Unit,
     onOpenBookInfo: (AiChatBookResultUi) -> Unit,
     viewModel: AiChatViewModel = koinViewModel()
@@ -345,10 +347,13 @@ fun AiChatScreen(
                                     )
                                 }
                             },
-                            onRegenerate = if (message.role == AiMessageRole.ASSISTANT && message.parentMessageId != null) {
+                            onRegenerate = if (!state.isRunActive &&
+                                message.role == AiMessageRole.ASSISTANT &&
+                                message.parentMessageId != null
+                            ) {
                                 { onIntent(AiChatIntent.RegenerateMessage(message.id)) }
                             } else null,
-                            onSwitchBranch = if (message.totalBranches > 1) { direction ->
+                            onSwitchBranch = if (!state.isRunActive && message.totalBranches > 1) { direction ->
                                 val siblings = state.messages.filter {
                                     it.parentMessageId == message.parentMessageId && it.role == message.role
                                 }
@@ -369,7 +374,7 @@ fun AiChatScreen(
                     // Streaming message
                     val streaming = state.streamingMessage
                     if (streaming != null) {
-                        item(key = "streaming") {
+                        item(key = streaming.id) {
                             ChatMessageItem(
                                 message = streaming,
                                 isStreaming = true,
@@ -467,10 +472,10 @@ fun AiChatScreen(
                                 PendingToolConfirmationCard(
                                     confirmation = confirmation,
                                     onConfirm = {
-                                        onIntent(AiChatIntent.ConfirmPendingTool)
+                                        onIntent(AiChatIntent.ConfirmPendingTool(confirmation.runId))
                                     },
                                     onReject = {
-                                        onIntent(AiChatIntent.RejectPendingTool)
+                                        onIntent(AiChatIntent.RejectPendingTool(confirmation.runId))
                                     }
                                 )
                             }
@@ -483,6 +488,7 @@ fun AiChatScreen(
                             ChatInputBar(
                                 value = draft,
                                 isSending = state.isSending,
+                                isLocked = state.isRunActive || state.currentConversationId == null,
                                 reasoningLevel = state.reasoningLevel,
                                 onValueChange = { draft = it },
                                 onSend = {
@@ -490,7 +496,11 @@ fun AiChatScreen(
                                     draft = ""
                                     onIntent(AiChatIntent.SendMessage(text))
                                 },
-                                onStop = { onIntent(AiChatIntent.StopGenerating) },
+                                onStop = {
+                                    state.activeRunId?.let {
+                                        onIntent(AiChatIntent.StopGenerating(it))
+                                    }
+                                },
                                 onUpdateReasoningLevel = {
                                     onIntent(AiChatIntent.UpdateReasoningLevel(it))
                                 }
@@ -751,11 +761,29 @@ private fun RecentChatsDrawer(
                             }
                         )
                         Spacer(modifier = Modifier.height(2.dp))
-                        AppText(
-                            text = formatRelativeTime(conversation.updatedAt),
-                            style = LegadoTheme.typography.labelSmall,
-                            color = LegadoTheme.colorScheme.outline
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AppText(
+                                text = formatRelativeTime(conversation.updatedAt),
+                                style = LegadoTheme.typography.labelSmall,
+                                color = LegadoTheme.colorScheme.outline,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box(
+                                modifier = Modifier.size(16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (conversation.isReplying) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        color = LegadoTheme.colorScheme.primary,
+                                        strokeWidth = 2.dp
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -851,7 +879,7 @@ private fun ChatMessageItem(
 
 @Composable
 private fun ReadingContextBar(
-    context: AiReadingContext,
+    context: AiChatReadingContext,
     onClear: () -> Unit
 ) {
     val isKeyboardVisible =
@@ -921,6 +949,7 @@ private fun ReadingContextBar(
 private fun ChatInputBar(
     value: String,
     isSending: Boolean,
+    isLocked: Boolean,
     reasoningLevel: AiReasoningLevel,
     onValueChange: (String) -> Unit,
     onSend: () -> Unit,
@@ -962,7 +991,7 @@ private fun ChatInputBar(
             // Thinking mode button
             AiReasoningLevelButton(
                 level = reasoningLevel,
-                enabled = !isSending,
+                enabled = !isLocked,
                 onLevelChange = onUpdateReasoningLevel,
             )
 
@@ -970,7 +999,7 @@ private fun ChatInputBar(
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
-                enabled = !isSending,
+                enabled = !isLocked,
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 36.dp, max = 160.dp),
@@ -1008,7 +1037,7 @@ private fun ChatInputBar(
                 MediumTonalButton(
                     onClick = onSend,
                     icon = Icons.AutoMirrored.Filled.Send,
-                    enabled = value.isNotBlank(),
+                    enabled = value.isNotBlank() && !isLocked,
                     contentDescription = stringResource(R.string.ai_send)
                 )
             }
