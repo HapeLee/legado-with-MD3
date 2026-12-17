@@ -578,12 +578,16 @@ class HttpReadAloudService : BaseReadAloudService(),
         val bookUrl = bookSession.book?.bookUrl
         val generation = playbackGeneration
         paragraphResumeJob = execute(executeContext = IO) {
-            val downloaded = downloadedSpeechItem(bookUrl, synthesis)
-            if (downloaded == null && !stream && !awaitSpeakFile(synthesis.fileName)) {
-                // 合成任务已经不在这句话上了（本章循环跑完或出错）：退回完整重播，不能让朗读停死
-                launch(Main) { if (index == nowSpeak && !pause) play() }
-                return@execute
-            }
+            val downloaded = downloadedSpeechItem(bookUrl, synthesis, index)
+            val resumeFileName = if (downloaded == null && !stream) {
+                val resolved = awaitResumeFile(index, synthesis, httpTts)
+                if (resolved == null) {
+                    // 合成任务已经不在这句话上了（本章循环跑完或出错）：退回完整重播，不能让朗读停死
+                    launch(Main) { if (index == nowSpeak && !pause) play() }
+                    return@execute
+                }
+                resolved
+            } else null
             launch(Main) {
                 if (generation != playbackGeneration || index != nowSpeak || pause ||
                     exoPlayer.mediaItemCount != 0
@@ -597,7 +601,8 @@ class HttpReadAloudService : BaseReadAloudService(),
                     exoPlayer.setMediaSource(createMediaSource(factory, synthesis.fileName, synthesis.position))
                 } else {
                     exoPlayer.setMediaItem(
-                        MediaItem.Builder().setUri(Uri.fromFile(speakFileForPlay(synthesis.fileName)))
+                        MediaItem.Builder()
+                            .setUri(Uri.fromFile(speakFileForPlay(requireNotNull(resumeFileName))))
                             .setTag(synthesis.position).build()
                     )
                 }
@@ -609,25 +614,55 @@ class HttpReadAloudService : BaseReadAloudService(),
     }
 
     /**
-     * 等到这一格**有音频可播**。就绪只看正式名非空，不看 [hasSpeakFile]：无可发音字符的那一格
-     * （空行、只剩角色标记、`——`/`……` 这类纯符号段）不请求引擎，循环给它的只有
-     * [createSilentSound] 那份占位，而 [hasSpeakFile] 有意不把占位算成命中（占位是空壳，认了等于
-     * 把这一句永久静音）。两边共用 hasSpeakFile 的话这一格永远不就绪，续播要白等满
-     * [SPEAK_FILE_WAIT_MILLIS] 才退回 [play]，那段时间播放停死、引擎侧一个请求也没有，
-     * 退回后整章重新请求一遍。
+     * 续播时按主循环记录的回落音色重算回落键。主循环把回落产物写进回落键
+     * （见 [synthesizeFileWithRetry]），续播若只认原始路由键会干等到超时。
+     * 未回落或回落音色已不可解析时返回 null。
+     */
+    private fun fallbackFileNameFor(
+        index: Int,
+        synthesis: CueSynthesis,
+        httpTts: HttpTTS,
+    ): String? {
+        val voice = playbackFallbackVoices[index] ?: return null
+        return runCatching {
+            md5SpeakFileName(
+                synthesis.text,
+                sourceKey = sourceKeyForCue(voice, synthesis.cue, httpTts),
+            )
+        }.getOrNull()
+    }
+
+    /**
+     * 等到这一格**有音频可播**：原始路由键或已记录的回落键任一就绪即可。
+     *
+     * 就绪只看正式名非空，不看 [hasSpeakFile]：无可发音字符的那一格（空行、只剩角色标记、
+     * `——`/`……` 这类纯符号段）不请求引擎，循环给它的只有 [createSilentSound] 那份占位，
+     * 而 [hasSpeakFile] 有意不把占位算成命中（占位是空壳，认了等于把这一句永久静音）。
+     * 两边共用 hasSpeakFile 的话这一格永远不就绪，续播要白等满 [SPEAK_FILE_WAIT_MILLIS]
+     * 才退回 [play]，那段时间播放停死、引擎侧一个请求也没有，退回后整章重新请求一遍。
      *
      * 只看正式名非空不会认下半截文件：占位与真人声都由 [commitSpeakPart] 改名落成正式名，
      * 写完之前挂的是 `.part` 那个名字。
      */
-    private suspend fun awaitSpeakFile(fileName: String): Boolean {
+    private suspend fun awaitResumeFile(
+        index: Int,
+        synthesis: CueSynthesis,
+        httpTts: HttpTTS,
+    ): String? {
+        fun readyFile(): String? {
+            if (speakFileForPlay(synthesis.fileName).length() > 0L) return synthesis.fileName
+            val fallbackName = fallbackFileNameFor(index, synthesis, httpTts) ?: return null
+            return fallbackName.takeIf { speakFileForPlay(it).length() > 0L }
+        }
         var waitedMillis = 0L
-        while (speakFileForPlay(fileName).length() <= 0L) {
+        while (true) {
+            readyFile()?.let { return it }
             if (downloadTask?.isActive != true) break
             if (waitedMillis >= SPEAK_FILE_WAIT_MILLIS) break
             delay(SPEAK_FILE_POLL_MILLIS)
             waitedMillis += SPEAK_FILE_POLL_MILLIS
         }
-        return speakFileForPlay(fileName).length() > 0L
+        return readyFile()
     }
 
     /**
@@ -1059,7 +1094,7 @@ class HttpReadAloudService : BaseReadAloudService(),
                     if (index < nowSpeak) return@forEachIndexed
                     val synthesis = cueSynthesisFor(index, httpTts, stream = false)
                         ?: return@forEachIndexed
-                    val downloaded = downloadedSpeechItem(bookUrl, synthesis)
+                    val downloaded = downloadedSpeechItem(bookUrl, synthesis, index)
                     val routedVoice = synthesis.voice
                     val cue = synthesis.cue
                     val fileName = synthesis.fileName
@@ -1524,7 +1559,7 @@ class HttpReadAloudService : BaseReadAloudService(),
                     if (index < nowSpeak) return@forEachIndexed
                     val synthesis = cueSynthesisFor(index, httpTts, stream = true)
                         ?: return@forEachIndexed
-                    val downloaded = downloadedSpeechItem(bookUrl, synthesis)
+                    val downloaded = downloadedSpeechItem(bookUrl, synthesis, index)
                     val mediaSource = if (downloaded != null) {
                         DefaultMediaSourceFactory(this@HttpReadAloudService).createMediaSource(downloaded)
                     } else {
@@ -1881,8 +1916,52 @@ class HttpReadAloudService : BaseReadAloudService(),
         )
     }
 
-    private fun downloadedSpeechItem(bookUrl: String?, synthesis: CueSynthesis): MediaItem? {
-        val file = ReadAloudAudioStore.downloadedFile(bookUrl, synthesis.downloadedFileName) ?: return null
+    /**
+     * 下载时首路失败走过回落，下载区副本按回落音色键保存；回放按路由键找不到时，
+     * 在当前章确实有下载记录的前提下，按库里保存过的音色逐个重算下载文件名并核对。
+     * 回落音色后来被停用/不可用时也能命中本地副本，且返回实际音色用于倍速补偿。
+     */
+    private suspend fun fallbackDownloadedFile(
+        bookUrl: String?,
+        synthesis: CueSynthesis,
+    ): Pair<File, ReadAloudVoice>? {
+        if (bookUrl.isNullOrEmpty()) return null
+        if (!ReadAloudAudioStore.hasDownload(bookUrl, bookSession.chapterIndex)) return null
+        val routedEngineKey = SpeechFallbackChain.engineKey(synthesis.voice)
+        val voices = runCatching { readAloudVoiceGateway.getVoices() }.getOrNull()
+            ?.sortedBy { voice ->
+                if (voice.enabled && voice.available && !voice.excluded) 0 else 1
+            }
+            .orEmpty()
+        val fullText = synthesis.position.spoken.text
+        for (voice in voices) {
+            if (SpeechFallbackChain.engineKey(voice) == routedEngineKey) continue
+            val sourceKey = runCatching {
+                sourceKeyForCue(voice, synthesis.cue, synthesis.httpTts)
+            }.getOrNull() ?: continue
+            val fileName = md5SpeakFileName(fullText, sourceKey = sourceKey)
+            val file = ReadAloudAudioStore.downloadedFile(bookUrl, fileName)
+            if (file != null) return file to voice
+        }
+        return null
+    }
+
+    private suspend fun downloadedSpeechItem(
+        bookUrl: String?,
+        synthesis: CueSynthesis,
+        index: Int,
+    ): MediaItem? {
+        var file = ReadAloudAudioStore.downloadedFile(bookUrl, synthesis.downloadedFileName)
+        if (file != null) {
+            playbackFallbackVoices.remove(index)
+        } else {
+            val fallback = fallbackDownloadedFile(bookUrl, synthesis)
+            if (fallback != null) {
+                file = fallback.first
+                playbackFallbackVoices[index] = fallback.second
+            }
+        }
+        if (file == null) return null
         val item = MediaItem.Builder().setUri(Uri.fromFile(file)).setTag(synthesis.position)
         if (synthesis.position.startFraction > 0.0) {
             // 下载区保存整段。句中续听按正文比例裁去已读部分，进度仍以剩余音频为准。

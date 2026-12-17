@@ -98,6 +98,31 @@ class ReadAloudAudioStoreReconcileTest {
     }
 
     @Test
+    fun `下载进行中对账不删孤儿和半截文件`() {
+        val app = RuntimeEnvironment.getApplication().also { it.injectAsAppCtx() }
+        InMemoryAppDatabaseFixture(app).use { fixture ->
+            val dir = dirOf(app)
+            File(dir, "s1.mp3").writeBytes(ByteArray(500))
+            File(dir, "orphan.mp3").writeBytes(ByteArray(700))
+            File(dir, "half.part").writeBytes(ByteArray(120))
+            runBlocking { fixture.database.readAloudAudioDownloadDao.upsert(recordOf(0, "s1", 1)) }
+
+            ReadAloudAudioStore.updateProgress { it.copy(running = true) }
+            try {
+                val result = runBlocking { ReadAloudAudioStore.reconcile(bookUrl, orphanGraceMs = 0L) }
+
+                assertEquals(0, result.orphanFiles)
+                assertEquals(0, result.partFiles)
+                assertTrue(File(dir, "orphan.mp3").isFile)
+                assertTrue(File(dir, "half.part").isFile)
+                assertTrue(File(dir, "s1.mp3").isFile)
+            } finally {
+                ReadAloudAudioStore.finishProgress()
+            }
+        }
+    }
+
+    @Test
     fun `半截文件一律删掉，不管保留期设置`() {
         val app = RuntimeEnvironment.getApplication().also { it.injectAsAppCtx() }
         InMemoryAppDatabaseFixture(app).use { fixture ->

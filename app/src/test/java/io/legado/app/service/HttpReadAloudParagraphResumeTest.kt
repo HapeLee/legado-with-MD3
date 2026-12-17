@@ -5,12 +5,16 @@ import android.support.v4.media.session.MediaSessionCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
+import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.HttpTTS
+import io.legado.app.data.entities.ReadAloudAudioDownload
 import io.legado.app.data.repository.HttpTtsRepository
 import io.legado.app.data.repository.ReadAloudVoiceRepository
 import io.legado.app.domain.gateway.OtherSettingsGateway
 import io.legado.app.domain.gateway.ReadAloudSettingsGateway
+import io.legado.app.domain.gateway.ReadAloudVoiceGateway
 import io.legado.app.domain.gateway.ReadSettingsGateway
+import io.legado.app.domain.model.readaloud.ReadAloudVoice
 import io.legado.app.domain.model.settings.OtherSettings
 import io.legado.app.domain.model.settings.ReadAloudSettings
 import io.legado.app.domain.model.settings.ReadSettings
@@ -20,7 +24,9 @@ import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.model.ReadAloud
 import io.legado.app.model.ReadAloudSessionStore
 import io.legado.app.model.ReadBook
+import io.legado.app.service.readaloud.ReadAloudBookSession
 import io.legado.app.support.InMemoryAppDatabaseFixture
+import io.legado.app.utils.MD5Utils
 import java.io.File
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +34,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -52,6 +59,7 @@ class HttpReadAloudParagraphResumeTest {
     private val dispatcher = StandardTestDispatcher()
     private lateinit var fixture: InMemoryAppDatabaseFixture
     private lateinit var service: HttpReadAloudService
+    private lateinit var voiceRepository: ReadAloudVoiceRepository
     private val items = mutableListOf<MediaItem>()
     private var prepareCount = 0
     private var playCount = 0
@@ -66,8 +74,10 @@ class HttpReadAloudParagraphResumeTest {
         fixture = InMemoryAppDatabaseFixture(app)
         val db = fixture.database
         val voices = ReadAloudVoiceRepository(db.readAloudVoiceDao, db)
+        voiceRepository = voices
         startKoin { modules(module {
             single { ReadAloudSessionStore() }
+            single<ReadAloudVoiceGateway> { voices }
             single { HttpTtsRepository(db.httpTTSDao, db,
                 SyncHttpTtsCatalogUseCase(SyncReadAloudVoicesUseCase(voices))) }
             single<ReadAloudSettingsGateway> { object : ReadAloudSettingsGateway {
@@ -137,6 +147,7 @@ class HttpReadAloudParagraphResumeTest {
             }
         }
         ReadAloud.httpTTS = null
+        ReadAloud.bookSession.adopt(ReadAloudBookSession.Snapshot())
         BaseReadAloudService.requestStop()
         ReadBook.stopAutoSaveSession()
         fixture.close()
@@ -202,6 +213,117 @@ class HttpReadAloudParagraphResumeTest {
         assertEquals(1, playCount)
         assertEquals(0, prepareCount)
     }
+
+    @Test
+    fun resumePlaysRecordedFallbackVoiceFileWithoutWaitingForRoutedKey() {
+        val synthesis = cueSynthesis()
+        val routedName = getDeclaredString(synthesis, "fileName")
+        val position = getDeclared(synthesis, "position")!!
+        val spoken = position.javaClass.getMethod("getSpoken").invoke(position)
+        val spokenText = spoken.javaClass.getMethod("getText").invoke(spoken) as String
+        val fallbackVoice = ReadAloudVoice(
+            id = "sys-fallback",
+            engineType = ReadAloudVoice.ENGINE_SYSTEM,
+            engineId = "sys-1",
+            speakerId = "speaker-2",
+            displayName = "fallback",
+        )
+        val map = getField("playbackFallbackVoices") as MutableMap<Int, ReadAloudVoice>
+        map[0] = fallbackVoice
+        val sourceKey = "system:${fallbackVoice.id}:${fallbackVoice.revision}:" +
+            "${fallbackVoice.engineId}:${fallbackVoice.speakerId}"
+        val fallbackName = invokeMd5SpeakFileName(spokenText, sourceKey)
+        assertNotEquals(routedName, fallbackName)
+        File(cacheDirectory, "$fallbackName.mp3").writeBytes(byteArrayOf(1, 2, 3))
+        val download = pendingJob()
+        setField("downloadTask", download)
+        setStatic("pause", true)
+
+        service.resumeReadAloud()
+        drainUntil { items.isNotEmpty() }
+
+        assertEquals(1, items.size)
+        assertEquals(1, prepareCount)
+        assertTrue(
+            "Should play the fallback-keyed file",
+            items.single().localConfiguration?.uri?.path?.endsWith("$fallbackName.mp3") == true,
+        )
+        assertTrue("Synthesis must not be restarted", download.isActive)
+    }
+
+    @Test
+    fun resumeFindsFallbackKeyedDownloadWhenRoutedKeyMissing() {
+        val bookUrl = "local:fallback-download"
+        val synthesis = cueSynthesis()
+        val position = getDeclared(synthesis, "position")!!
+        val spoken = position.javaClass.getMethod("getSpoken").invoke(position)
+        val spokenText = spoken.javaClass.getMethod("getText").invoke(spoken) as String
+        val fallbackVoice = ReadAloudVoice(
+            id = "sys-download-fallback",
+            engineType = ReadAloudVoice.ENGINE_SYSTEM,
+            engineId = "sys-1",
+            speakerId = "speaker-2",
+            displayName = "fallback",
+            enabled = false,
+            available = false,
+        )
+        val sourceKey = "system:${fallbackVoice.id}:${fallbackVoice.revision}:" +
+            "${fallbackVoice.engineId}:${fallbackVoice.speakerId}"
+        val fallbackName = invokeMd5SpeakFileName(spokenText, sourceKey)
+        runBlocking {
+            voiceRepository.upsertVoice(fallbackVoice)
+            fixture.database.readAloudAudioDownloadDao.upsert(
+                ReadAloudAudioDownload(
+                    bookUrl = bookUrl,
+                    chapterIndex = 0,
+                    title = "第一章",
+                    files = fallbackName,
+                    expectedSentenceCount = 1,
+                    totalBytes = 3,
+                )
+            )
+        }
+        val app = RuntimeEnvironment.getApplication()
+        val dir = File(app.filesDir, "readAloudAudio" + File.separator + MD5Utils.md5Encode16(bookUrl))
+            .apply { mkdirs() }
+        File(dir, "$fallbackName.mp3").writeBytes(byteArrayOf(1, 2, 3))
+        ReadAloud.bookSession.adopt(
+            ReadAloudBookSession.Snapshot(
+                book = Book(bookUrl = bookUrl, name = "test"),
+                chapterIndex = 0,
+            )
+        )
+        setStatic("pause", false)
+
+        invokeNextParagraph()
+        drainUntil { items.isNotEmpty() }
+
+        assertEquals(1, items.size)
+        assertTrue(
+            "Should play fallback-keyed downloaded file",
+            items.single().localConfiguration?.uri?.path?.endsWith("$fallbackName.mp3") == true,
+        )
+        val map = getField("playbackFallbackVoices") as MutableMap<Int, ReadAloudVoice>
+        assertEquals(fallbackVoice.id, map[0]?.id)
+    }
+
+    private fun cueSynthesis(): Any =
+        HttpReadAloudService::class.java.getDeclaredMethod(
+            "cueSynthesisFor", Int::class.javaPrimitiveType, HttpTTS::class.java,
+            Boolean::class.javaPrimitiveType,
+        ).apply { isAccessible = true }.invoke(service, 0, ReadAloud.httpTTS, false)!!
+
+    private fun getDeclared(target: Any, name: String): Any? =
+        target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target)
+
+    private fun getDeclaredString(target: Any, name: String): String =
+        getDeclared(target, name) as String
+
+    private fun invokeMd5SpeakFileName(content: String, sourceKey: String): String =
+        HttpReadAloudService::class.java.getDeclaredMethod(
+            "md5SpeakFileName", String::class.java, String::class.java,
+            HttpTTS::class.java, String::class.java,
+        ).apply { isAccessible = true }.invoke(service, content, "", ReadAloud.httpTTS, sourceKey) as String
 
     private fun pendingJob() = service.execute(context = dispatcher) { awaitCancellation() }
 

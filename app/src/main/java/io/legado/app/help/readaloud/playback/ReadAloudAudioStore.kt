@@ -122,6 +122,10 @@ object ReadAloudAudioStore {
         return file.takeIf { it.isFile && it.length() > 0L && !isSilentPlaceholder(it) }
     }
 
+    /** 当前章是否有下载记录；回放只在确有本地副本可查时才探测回落音色键。 */
+    suspend fun hasDownload(bookUrl: String?, chapterIndex: Int): Boolean =
+        !bookUrl.isNullOrEmpty() && appDb.readAloudAudioDownloadDao.getOne(bookUrl, chapterIndex) != null
+
     /** 把合成在缓存目录里的那份复制进下载区（缓存会被清，下载区不会）。 */
     fun saveFrom(bookUrl: String, fileName: String, source: File): File? {
         val dir = dirOf(bookUrl)
@@ -266,6 +270,8 @@ object ReadAloudAudioStore {
      * [orphanGraceMs]：刚落盘、还没来得及写记录的文件不能被当成孤儿删掉，所以只清「安静超过这个时长」的。
      */
     suspend fun reconcile(bookUrl: String, orphanGraceMs: Long = 60_000L): ReconcileResult {
+        // 下载进行中不碰下载区：新落盘的文件要等整章结束才写记录，孤儿判定会误删。
+        if (progress.value.running) return ReconcileResult()
         val dir = dirOf(bookUrl)
         val rows = appDb.readAloudAudioDownloadDao.getForBook(bookUrl)
         if (!dir.isDirectory) {
@@ -311,19 +317,23 @@ object ReadAloudAudioStore {
         var orphan = 0
         var parts = 0
         val now = System.currentTimeMillis()
-        dir.listFiles()?.forEach { file ->
-            if (!file.isFile) return@forEach
-            when {
-                file.name.endsWith(".part") -> {
-                    if (file.delete()) parts++
-                }
-                file.name.endsWith(".mp3") && file.name.removeSuffix(".mp3") !in referenced -> {
-                    // 刚提交、记录还没写回的文件不能删，否则下载与对账打架
-                    if (now - file.lastModified() < orphanGraceMs) return@forEach
-                    val size = file.length()
-                    if (file.delete()) {
-                        orphan++
-                        removedBytes += size
+        // 调用方在进入前查过一次 running，这里再查一次：对账途中若用户刚开始听书下载，
+        // 跳过孤儿/半截清理，避免把尚未写入记录的新文件或正在 copy 的 .part 删掉。
+        if (!progress.value.running) {
+            dir.listFiles()?.forEach { file ->
+                if (!file.isFile) return@forEach
+                when {
+                    file.name.endsWith(".part") -> {
+                        if (file.delete()) parts++
+                    }
+                    file.name.endsWith(".mp3") && file.name.removeSuffix(".mp3") !in referenced -> {
+                        // 刚提交、记录还没写回的文件不能删，否则下载与对账打架
+                        if (now - file.lastModified() < orphanGraceMs) return@forEach
+                        val size = file.length()
+                        if (file.delete()) {
+                            orphan++
+                            removedBytes += size
+                        }
                     }
                 }
             }
