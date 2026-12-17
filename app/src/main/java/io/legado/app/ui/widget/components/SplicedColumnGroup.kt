@@ -72,9 +72,7 @@ fun SplicedColumnGroup(
     items: @Composable ColumnScope.() -> Unit,
 ) {
     val composeEngine = LegadoTheme.composeEngine
-    val uiConfig = LocalAppUiConfiguration.current
-    val themeSettings = uiConfig.theme
-    val isEInkTheme = uiConfig.isEInkTheme
+    val themeSettings = LocalAppUiConfiguration.current.theme
     val enableItemDivider = themeSettings.enableItemDivider
     val cornerRadius = when {
         themeSettings.disableSplicedColumnGroupCornerRadius -> 0.dp
@@ -92,13 +90,6 @@ fun SplicedColumnGroup(
             themeSettings.baseCardBorderWidth.dp,
             configuredColor.takeIf { it != 0 }?.let(::Color)
                 ?: LegadoTheme.colorScheme.outlineVariant
-        )
-    } else if (isEInkTheme) {
-        BorderStroke(
-            1.dp,
-            LegadoTheme.colorScheme.outlineVariant.copy(
-                alpha = if (LegadoTheme.isDark) 0.55f else 0.25f
-            )
         )
     } else {
         null
@@ -216,13 +207,11 @@ fun SplicedColumnGroup(
                     }
                 }
                 ComposeEngine.Oxygen, ComposeEngine.Material, ComposeEngine.Mochi, ComposeEngine.Coui -> {
-                    val shape = RoundedCornerShape(cornerRadius)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .animateContentSize()
-                            .clip(shape)
-                            .then(border?.let { Modifier.border(it, shape) } ?: Modifier)
+                            .clip(RoundedCornerShape(cornerRadius))
                     ) {
                         Spacer(
                             modifier = Modifier
