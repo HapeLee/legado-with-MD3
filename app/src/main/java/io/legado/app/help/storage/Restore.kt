@@ -64,6 +64,7 @@ import io.legado.app.utils.GSON
 import io.legado.app.utils.LogUtils
 import io.legado.app.utils.compress.ZipUtils
 import io.legado.app.utils.fromJsonArray
+import io.legado.app.utils.fromJsonObject
 import io.legado.app.utils.getPrefString
 import io.legado.app.utils.isContentScheme
 import io.legado.app.utils.isJsonArray
@@ -350,60 +351,7 @@ object Restore : KoinComponent {
         }?.onFailure {
             AppLog.put("恢复直链上传出错\n${it.localizedMessage}", it)
         }
-        //恢复主题配置
-        if (!BackupConfig.ignoreThemeConfig) {
-            File(path, ThemeConfigStore.configFileName).takeIf {
-                it.exists()
-            }?.runCatching {
-                FileUtils.copyFileAtomic(this, ThemeConfigStore.configFilePath)
-                ThemeConfigStore.upConfig()
-            }?.onFailure {
-                AppLog.put("恢复主题出错\n${it.localizedMessage}", it)
-            }
-        }
-        File(path, BookCover.configFileName).takeIf {
-            it.exists() && !BackupConfig.ignoreCoverConfig
-        }?.runCatching {
-            val json = readText()
-            BookCover.saveCoverRule(json)
-        }?.onFailure {
-            AppLog.put("恢复封面规则出错\n${it.localizedMessage}", it)
-        }
-        if (!BackupConfig.ignoreReadConfig) {
-            //恢复阅读界面配置：先校验备份文件内容可解析且非空，避免损坏文件覆盖本地已有配置
-            File(path, ReadBookConfig.configFileName).takeIf {
-                it.exists()
-            }?.runCatching {
-                validateReadStyleConfigListForRestore(GSON, readText()).getOrThrow()
-                FileUtils.copyFileAtomic(this, ReadBookConfig.configFilePath)
-            }?.onFailure {
-                AppLog.put("恢复阅读界面出错\n${it.localizedMessage}", it)
-            }
-            File(path, ReadBookConfig.shareConfigFileName).takeIf {
-                it.exists()
-            }?.runCatching {
-                parseReadStyleConfig(GSON, readText()).getOrThrow()
-                FileUtils.copyFileAtomic(this, ReadBookConfig.shareConfigFilePath)
-            }?.onFailure {
-                AppLog.put("恢复阅读界面出错\n${it.localizedMessage}", it)
-            }
-        }
-        // 恢复段评气泡包：新版备份是整棵 bubblePackages/ 目录，走目录事务整体替换；
-        // 旧版备份（bubblePackages.zip）仍按逐包原子安装合并，老备份不能失效。
-        val bubbleDir = File(path, Backup.bubblePackagesDirName)
-        if (bubbleDir.isDirectory) {
-            runCatching { restoreBubblePackageTree(bubbleDir) }.onFailure {
-                if (it is CancellationException) throw it
-                AppLog.put("恢复段评气泡出错\n${it.localizedMessage}", it)
-            }
-        } else {
-            File(path, Backup.legacyBubblePackagesFileName).takeIf { it.exists() }?.runCatching {
-                restoreBubblePackages(this)
-            }?.onFailure {
-                if (it is CancellationException) throw it
-                AppLog.put("恢复段评气泡出错\n${it.localizedMessage}", it)
-            }
-        }
+        val failedItems = restoreAppearance(File(path))
 
         config?.let { applyConfigMap(it, aes) }
         if (!BackupConfig.ignoreReadConfig) {
@@ -431,6 +379,66 @@ object Restore : KoinComponent {
             }
             ThemeConfigStore.applyDayNight(appCtx)
         }
+        // 先完成其余设置的应用和刷新，再向所有恢复入口报告未恢复的项目。
+        check(failedItems.isEmpty()) {
+            appCtx.getString(R.string.restore_incomplete, failedItems.joinToString { appCtx.getString(it) })
+        }
+    }
+
+    /** 旧备份可缺少这些文件。某一项损坏时保留原配置，继续恢复其他项目。 */
+    internal suspend fun restoreAppearance(root: File): Set<Int> {
+        val failures = mutableSetOf<Int>()
+
+        suspend fun restoreItem(name: String, label: Int, apply: suspend File.() -> Unit) {
+            currentCoroutineContext().ensureActive()
+            val file = File(root, name)
+            if (!file.exists()) return
+            try {
+                file.apply()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failures += label
+                AppLog.put("恢复 $name 出错\n${e.localizedMessage}", e)
+            }
+        }
+
+        if (!BackupConfig.ignoreThemeConfig) {
+            restoreItem(ThemeConfigStore.configFileName, R.string.theme_config) {
+                val themes = GSON.fromJsonArray<ThemeConfigStore.Config>(readText()).getOrThrow()
+                require(themes.all { !it.themeName.isNullOrBlank() && ThemeConfigStore.validateConfig(it) })
+                FileUtils.copyFileAtomic(this, ThemeConfigStore.configFilePath)
+                ThemeConfigStore.upConfig()
+            }
+        }
+        if (!BackupConfig.ignoreCoverConfig) {
+            restoreItem(BookCover.configFileName, R.string.cover_rule) {
+                val json = readText()
+                val rule = GSON.fromJsonObject<BookCover.CoverRule>(json).getOrThrow()
+                require(!rule.searchUrl.isNullOrBlank() && !rule.coverRule.isNullOrBlank())
+                BookCover.saveCoverRule(json)
+            }
+        }
+        if (!BackupConfig.ignoreReadConfig) {
+            restoreItem(ReadBookConfig.configFileName, R.string.read_config) {
+                validateReadStyleConfigListForRestore(GSON, readText()).getOrThrow()
+                FileUtils.copyFileAtomic(this, ReadBookConfig.configFilePath)
+            }
+            restoreItem(ReadBookConfig.shareConfigFileName, R.string.read_config) {
+                parseReadStyleConfig(GSON, readText()).getOrThrow()
+                FileUtils.copyFileAtomic(this, ReadBookConfig.shareConfigFilePath)
+            }
+        }
+        if (File(root, Backup.bubblePackagesDirName).isDirectory) {
+            restoreItem(Backup.bubblePackagesDirName, R.string.bubble_config) {
+                restoreBubblePackageTree(this)
+            }
+        } else {
+            restoreItem(Backup.legacyBubblePackagesFileName, R.string.bubble_config) {
+                restoreBubblePackages(this)
+            }
+        }
+        return failures
     }
 
     /**
@@ -452,10 +460,7 @@ object Restore : KoinComponent {
                         "failed to stage ${dir.name}"
                     }
                 }
-            if (staging.listFiles().isNullOrEmpty()) {
-                AppLog.put("恢复段评气泡：备份里没有可恢复的包")
-                return@withContext
-            }
+            // 交给整树校验拒绝空目录，避免损坏的包被当作缺失。
             BubblePackageManager.replacePackageTree(staging)
         } finally {
             staging.deleteRecursively()
@@ -464,25 +469,31 @@ object Restore : KoinComponent {
 
     /**
      * 旧版备份（`bubblePackages.zip`）的恢复：解压到 rootDir 下的隐藏暂存目录（同分区才能走原子
-     * move），再逐个包校验清单后原子安装；坏包只记日志，不影响其余备份项。
+     * move），再逐个包校验清单后原子安装；坏包不影响后续安装，最后统一报告。
      */
-    private suspend fun restoreBubblePackages(zipFile: File) = withContext(IO) {
+    private suspend fun restoreBubblePackages(zipFile: File): Unit = withContext(IO) {
         val rootDir = BubblePackageManager.rootDir.apply { mkdirs() }
         val stagingRoot = File(rootDir, ".restore-${UUID.randomUUID()}").apply { mkdirs() }
         try {
             ZipUtils.unZipToPath(zipFile, stagingRoot)
             val container = File(stagingRoot, "bubblePackages").takeIf { it.isDirectory }
                 ?: stagingRoot
-            container.listFiles()
-                ?.filter { it.isDirectory && !it.name.startsWith('.') }
-                ?.forEach { staged ->
-                    runCatching { BubblePackageManager.installStagedPackage(staged) }
-                        .onFailure {
-                            if (it is CancellationException) throw it
-                            AppLog.put("恢复气泡包失败：${staged.name}\n${it.localizedMessage}", it)
-                        }
+            val packages = container.listFiles().orEmpty()
+                .filter { it.isDirectory && !it.name.startsWith('.') }
+            require(packages.isNotEmpty()) { "备份里没有可恢复的气泡包" }
+            var firstFailure: Exception? = null
+            for (staged in packages) {
+                try {
+                    BubblePackageManager.installStagedPackage(staged)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (firstFailure == null) firstFailure = e
+                    AppLog.put("恢复气泡包失败：${staged.name}\n${e.localizedMessage}", e)
                 }
+            }
             BubblePackageManager.invalidateCurrentEntry()
+            if (firstFailure != null) throw firstFailure
         } finally {
             stagingRoot.deleteRecursively()
         }

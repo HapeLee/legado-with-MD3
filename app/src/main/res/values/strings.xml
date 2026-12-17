@@ -210,6 +210,7 @@
     <string name="backup_fail">Backup failed\n%s</string>
     <string name="on_restore">Restoring</string>
     <string name="restore_success">Restore succeed</string>
+    <string name="restore_incomplete">Some items could not be restored: %1$s. See the log for details.</string>
     <string name="restore_fail">Backup failed</string>
     <string name="restore_fail_with_error">Restore failed: %1$s</string>
     <string name="restore_from_local">Restore from Local</string>

@@ -129,6 +129,7 @@
     <string name="backup_fail">備份失敗\n%s</string>
     <string name="on_restore">正在復原</string>
     <string name="restore_success">復原成功</string>
+    <string name="restore_incomplete">以下項目未能完整復原：%1$s。詳情請查看日誌。</string>
     <string name="restore_fail">復原失敗</string>
     <string name="screen_direction">螢幕方向</string>
     <string name="screen_sensor">跟隨感測器</string>
