@@ -63,7 +63,12 @@ class BackupConfigViewModel(
             is BackupConfigIntent.SetBackupSyncMode ->
                 update { it.copy(backupSyncMode = intent.value) }
             is BackupConfigIntent.OpenSheet -> _uiState.update { it.copy(activeSheet = intent.sheet) }
-            BackupConfigIntent.DismissSheet -> _uiState.update { it.copy(activeSheet = null) }
+            BackupConfigIntent.DismissSheet -> {
+                if (_uiState.value.activeSheet == BackupConfigSheet.ChooseBackupAndRun) {
+                    pendingBackupMode = null
+                }
+                _uiState.update { it.copy(activeSheet = null) }
+            }
             BackupConfigIntent.OpenWebDavAuth -> openWebDavAuth()
             is BackupConfigIntent.EditWebDavAccount -> updateAuth { it.copy(account = intent.value) }
             is BackupConfigIntent.EditWebDavPassword -> updateAuth { it.copy(password = intent.value) }
@@ -95,6 +100,7 @@ class BackupConfigViewModel(
             BackupConfigIntent.DismissDialog -> _uiState.update { it.copy(activeDialog = null) }
             BackupConfigIntent.SelectBackupDirectory -> launchDirectoryPicker(runBackup = false)
             BackupConfigIntent.SelectBackupAndRunDirectory -> launchDirectoryPicker(runBackup = true)
+            BackupConfigIntent.BackupDirectorySelectionCancelled -> pendingBackupMode = null
             is BackupConfigIntent.BackupDirectorySelected -> saveBackupPath(intent.path, intent.runBackup)
             is BackupConfigIntent.RequestBackup -> requestBackup(intent.mode)
             is BackupConfigIntent.PerformBackup -> performBackup(intent.path, intent.mode)
