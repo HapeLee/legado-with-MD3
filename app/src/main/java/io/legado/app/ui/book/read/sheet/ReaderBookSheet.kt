@@ -849,6 +849,7 @@ private fun ReaderSheetChapterList(
     onChapterClick: (Int) -> Unit,
     currentChapterIndex: Int?,
 ) {
+    val isSearching = state.action.searchKey.isNotBlank()
     FastScrollLazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
@@ -863,8 +864,10 @@ private fun ReaderSheetChapterList(
             if (item.isVolume) {
                 ReaderSheetVolumeItem(
                     item = item,
-                    collapsed = item.id in state.collapsedVolumes,
-                    onClick = { onIntent(TocIntent.ToggleVolume(item.id)) },
+                    collapsed = !isSearching && item.id in state.collapsedVolumes,
+                    onClick = if (isSearching) null else ({
+                        onIntent(TocIntent.ToggleVolume(item.id))
+                    }),
                     modifier = Modifier.animateItem(),
                 )
             } else {
@@ -894,7 +897,7 @@ private fun ReaderSheetChapterList(
 private fun ReaderSheetVolumeItem(
     item: TocItemUi,
     collapsed: Boolean,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     NormalCard(
@@ -909,18 +912,20 @@ private fun ReaderSheetVolumeItem(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AppIcon(
-                imageVector = Icons.Default.ExpandMore,
-                contentDescription = null,
-                modifier = Modifier
-                    .size(18.dp)
-                    .rotate(if (collapsed) -90f else 0f),
-                tint = LegadoTheme.colorScheme.primary,
-            )
+            if (onClick != null) {
+                AppIcon(
+                    imageVector = Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .rotate(if (collapsed) -90f else 0f),
+                    tint = LegadoTheme.colorScheme.primary,
+                )
+            }
             AppText(
                 text = item.title,
                 style = LegadoTheme.typography.labelLargeEmphasized,
-                modifier = Modifier.padding(start = 8.dp),
+                modifier = Modifier.padding(start = if (onClick != null) 8.dp else 0.dp),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1120,12 +1125,13 @@ private enum class ReaderBookTocMenuAction(val id: String, @StringRes val labelR
 @Composable
 private fun readerBookTocMenuGroups(state: TocUiState): ImmutableList<AppActionGroup> {
     val book = state.book
+    val isSearching = state.action.searchKey.isNotBlank()
     val hasVolume = state.action.items.any { it.isVolume }
     val actions = ReaderBookTocMenuAction.entries.mapNotNull { action ->
         when (action) {
             ReaderBookTocMenuAction.ExpandAllVolumes,
             ReaderBookTocMenuAction.CollapseAllVolumes,
-            -> if (!hasVolume) return@mapNotNull null
+            -> if (isSearching || !hasVolume) return@mapNotNull null
             ReaderBookTocMenuAction.TxtTocRule ->
                 if (book?.isLocal != true || !book.isLocalTxt) return@mapNotNull null
             ReaderBookTocMenuAction.ToggleSplitLongChapter ->

@@ -50,11 +50,90 @@ internal fun filterCollapsedToc(
 }
 
 /**
+ * 搜索目录时只保留直接命中的条目及其祖先路径，隐藏无关分支；空白查询返回原列表。
+ *
+ * 层级判定与 [filterCollapsedToc] 保持一致：
+ * 1. 扁平 TXT 分卷：卷拥有其后的非卷章节，直到下一个卷；卷名命中时只保留卷本身。
+ * 2. 多层级目录：用层级栈记录祖先，命中深层条目时一并保留祖先链。
+ */
+internal fun filterSearchedToc(
+    items: List<TocDomainItem>,
+    query: String,
+): List<TocDomainItem> {
+    if (items.isEmpty()) return emptyList()
+    if (query.isBlank()) return items
+    val included = BooleanArray(items.size)
+    if (items.none { it.chapter.tocLevel > 0 }) {
+        var currentVolumeIndex = -1
+        for (index in items.indices) {
+            val item = items[index]
+            if (item.chapter.isVolume) {
+                currentVolumeIndex = index
+                if (item.displayTitle.contains(query, ignoreCase = true)) {
+                    included[index] = true
+                }
+            } else if (item.displayTitle.contains(query, ignoreCase = true)) {
+                included[index] = true
+                if (currentVolumeIndex >= 0) {
+                    included[currentVolumeIndex] = true
+                }
+            }
+        }
+    } else {
+        val ancestorIndices = ArrayDeque<Int>()
+        for (index in items.indices) {
+            val item = items[index]
+            val level = item.chapter.tocLevel
+            while (ancestorIndices.lastOrNull()?.let {
+                    items[it].chapter.tocLevel >= level
+                } == true
+            ) {
+                ancestorIndices.removeLast()
+            }
+            if (item.displayTitle.contains(query, ignoreCase = true)) {
+                included[index] = true
+                for (ancestorIndex in ancestorIndices) {
+                    included[ancestorIndex] = true
+                }
+            }
+            ancestorIndices.addLast(index)
+        }
+    }
+    if (included.none { it }) return emptyList()
+    return items.filterIndexed { index, _ -> included[index] }
+}
+
+/**
+ * 为扁平分卷目录补齐有效层级：首个卷之前的非卷项保持 0，卷头为 0，
+ * 卷后的非卷项提升到 1。已有多层 tocLevel 或没有卷头的目录原样返回。
+ */
+internal fun List<BookChapter>.normalizeFlatTocLevels(): List<BookChapter> {
+    if (any { it.tocLevel > 0 } || none { it.isVolume }) return this
+    var afterVolume = false
+    var changed = false
+    val result = map { chapter ->
+        when {
+            chapter.isVolume -> {
+                afterVolume = true
+                chapter
+            }
+            afterVolume -> {
+                changed = true
+                chapter.copy(tocLevel = 1)
+            }
+            else -> chapter
+        }
+    }
+    return if (changed) result else this
+}
+
+/**
  * 反转目录层级：在每个层级内反转兄弟节点顺序，保持父节点在子节点之前。
  * 根据 tocLevel 重建树结构，递归反转后扁平化输出。
  */
 internal fun List<BookChapter>.reverseTocHierarchy(): List<BookChapter> {
     if (size < 2) return this
+    val normalized = normalizeFlatTocLevels()
 
     data class TocNode(
         val chapter: BookChapter,
@@ -64,7 +143,7 @@ internal fun List<BookChapter>.reverseTocHierarchy(): List<BookChapter> {
     // 根据 tocLevel 重建树：ancestors 栈深度对应当前层级
     val roots = mutableListOf<TocNode>()
     val ancestors = ArrayDeque<TocNode>()
-    for (chapter in this) {
+    for (chapter in normalized) {
         // 弹出栈直到栈深度 == 当前 tocLevel，使当前节点挂到正确的父节点下
         while (ancestors.size > chapter.tocLevel) {
             ancestors.removeLast()

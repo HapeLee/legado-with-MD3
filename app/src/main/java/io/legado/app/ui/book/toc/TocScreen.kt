@@ -142,18 +142,23 @@ private const val VolumeJumpIdPrefix = "jump_volume_"
  * 卷管理菜单：整卷命令一组，卷跳转项一组（组间自动补分段线）。
  *
  * @param volumes 卷标题与它在 `state.items` 中的下标；跳转按下标滚动。
+ * @param showExpandCollapse 搜索态不提供折叠命令。
  */
 @Composable
-private fun volumeMenuGroups(volumes: List<Pair<Int, String>>): ImmutableList<AppActionGroup> {
-    val groups = mutableListOf(
-        AppActionGroup(
+private fun volumeMenuGroups(
+    volumes: List<Pair<Int, String>>,
+    showExpandCollapse: Boolean,
+): ImmutableList<AppActionGroup> {
+    val groups = mutableListOf<AppActionGroup>()
+    if (showExpandCollapse) {
+        groups += AppActionGroup(
             id = "toc_volume_commands",
             actions = persistentListOf(
                 AppAction(VolumeMenuAction.ExpandAll.id, stringResource(R.string.expand_volume)),
                 AppAction(VolumeMenuAction.CollapseAll.id, stringResource(R.string.coll_volume)),
             ),
-        ),
-    )
+        )
+    }
     if (volumes.isNotEmpty()) {
         groups += AppActionGroup(
             id = "toc_volume_jump",
@@ -316,7 +321,8 @@ fun TocScreen(
 
     val isOnTocPage = pagerState.currentPage == 0
     val collapsedVolumes = uiState.collapsedVolumes
-    val stickyVolume by remember(state.items, collapsedVolumes, isOnTocPage, listState) {
+    val isSearching = state.searchKey.isNotBlank()
+    val stickyVolume by remember(state.items, collapsedVolumes, isOnTocPage, isSearching, listState) {
         derivedStateOf {
             if (!isOnTocPage || state.items.isEmpty()) return@derivedStateOf null
             val firstVisibleIndex = listState.firstVisibleItemIndex
@@ -332,7 +338,7 @@ fun TocScreen(
                 }
             } ?: return@derivedStateOf null
             val volumeItem = state.items[volumeIndex]
-            val isCollapsed = collapsedVolumes.contains(volumeItem.id)
+            val isCollapsed = !isSearching && collapsedVolumes.contains(volumeItem.id)
             val shouldStick =
                 firstVisibleIndex > volumeIndex || listState.firstVisibleItemScrollOffset > 24
 
@@ -628,6 +634,7 @@ fun TocScreen(
                                                 }
                                             }
                                         },
+                                        showExpandCollapse = !isSearching,
                                     ),
                                     onAction = { id ->
                                         volumeMenuActionFor(
@@ -802,6 +809,7 @@ fun ChapterListContent(
     contentPadding: PaddingValues
 ) {
 
+    val isSearching = state.searchKey.isNotBlank()
     FastScrollLazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
@@ -818,8 +826,11 @@ fun ChapterListContent(
                             .animateItem()
                             .adaptiveHorizontalPadding(),
                         title = uiItem.title,
-                        isCollapsed = collapsedVolumes.contains(uiItem.id),
-                        onToggle = { onIntent(TocIntent.ToggleVolume(uiItem.id)) },
+                        showIcon = !isSearching,
+                        isCollapsed = !isSearching && collapsedVolumes.contains(uiItem.id),
+                        onToggle = if (isSearching) null else ({
+                            onIntent(TocIntent.ToggleVolume(uiItem.id))
+                        }),
                         leadingContent = {
                             repeat(uiItem.tocLevel.coerceIn(0, 6) + 1) {
                                 Box(
