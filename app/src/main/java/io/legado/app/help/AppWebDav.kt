@@ -137,12 +137,12 @@ object AppWebDav {
             kotlin.runCatching {
                 val mAuthorization = Authorization(config.account, config.password)
                 val root = rootUrl(config.url, config.dir)
+                val rootBooksUrl = "${root}books/"
                 checkAuthorization(mAuthorization, root)
                 WebDav(root, mAuthorization).makeAsDir()
                 WebDav("${root}bookProgress/", mAuthorization).makeAsDir()
-                WebDav("${root}exports/", mAuthorization).makeAsDir()
+                WebDav(rootBooksUrl, mAuthorization).makeAsDir()
                 WebDav("${root}background/", mAuthorization).makeAsDir()
-                val rootBooksUrl = "${root}books/"
                 defaultBookWebDav = RemoteBookWebDav(rootBooksUrl, mAuthorization)
                 authorization = mAuthorization
                 _configState.value = WebDavConfigState.Ready
