@@ -154,7 +154,6 @@ class BackupConfigViewModel(
             settingsGateway.update {
                 it.copy(webDavAccount = dialog.account, webDavPassword = dialog.password)
             }
-            // testWebDav() 内部会调 upConfig() 重建 authorization，故这里不需要额外触发。
             testWebDav()
         }
     }
@@ -162,9 +161,7 @@ class BackupConfigViewModel(
     private fun testWebDav() {
         _uiState.update { it.copy(activeDialog = BackupConfigDialog.Loading(R.string.test_sync_loading_text)) }
         viewModelScope.launch {
-            val success = withContext(Dispatchers.IO) {
-                runCatching { webDavBackupUseCase.test() }.getOrDefault(false)
-            }
+            val success = webDavBackupUseCase.test()
             _uiState.update { it.copy(activeDialog = null) }
             _effects.tryEmit(
                 BackupConfigEffect.ShowMessage(

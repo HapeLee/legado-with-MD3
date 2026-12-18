@@ -26,7 +26,6 @@ import io.legado.app.utils.compress.ZipUtils
 import io.legado.app.utils.fromJsonObject
 import io.legado.app.utils.isJson
 import io.legado.app.utils.normalizeFileName
-import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -113,9 +112,11 @@ object AppWebDav {
         applyConfig()
     }
 
-    private suspend fun applyConfig(): AppliedWebDavConfig? = configMutex.withLock {
+    private suspend fun applyConfig(force: Boolean = false): AppliedWebDavConfig? = configMutex.withLock {
         val config = currentConfig()
-        appliedConfig?.let { if (it == config) return@withLock it }
+        if (!force) {
+            appliedConfig?.let { if (it == config) return@withLock it }
+        }
 
         session = null
         if (!config.isConfigured) {
@@ -125,13 +126,11 @@ object AppWebDav {
 
         _configState.value = WebDavConfigState.Preparing
         try {
-            val root = config.root()
-            checkAuthorization(root)
-            root.makeAsDir()
-            config.progress().makeAsDir()
+            config.root().ensureDirectory()
+            config.progress().ensureDirectory()
             val books = config.books()
-            books.makeAsDir()
-            config.background().makeAsDir()
+            books.ensureDirectory()
+            config.background().ensureDirectory()
             val remoteBooks = RemoteBookWebDav(books.path, books.authorization)
             currentCoroutineContext().ensureActive()
             // 初始化耗时较长，期间已改过配置时，交给设置监听重新初始化。
@@ -185,14 +184,6 @@ object AppWebDav {
         fun books(name: String = "") = root("books/$name")
         fun progress(name: String = "") = root("bookProgress/$name")
         fun background(name: String = "") = root("background/$name")
-    }
-
-    @Throws(WebDavException::class)
-    private suspend fun checkAuthorization(root: WebDav) {
-        if (!root.check()) {
-            appCtx.toastOnUi(R.string.webdav_application_authorization_error)
-            throw WebDavException(appCtx.getString(R.string.webdav_application_authorization_error))
-        }
     }
 
     @Throws(Exception::class)
@@ -252,27 +243,9 @@ object AppWebDav {
     }
 
     suspend fun testWebDav(): Boolean {
-        return kotlin.runCatching {
-            val config = currentConfig()
-            if (!config.isConfigured) {
-                appCtx.toastOnUi("账号或密码为空")
-                return false
-            }
-            checkAuthorization(config.root())
-            // 测试期间若用户又编辑了配置，不能把旧账号的校验结果当作新配置的成功结果。
-            if (applyConfig() != config) return false
-
-            appCtx.toastOnUi("WebDAV 服务可用")
-            true
-        }.getOrElse {
-            if (it is CancellationException) throw it
-            currentCoroutineContext().ensureActive()
-            it.printStackTrace()
-            if (it !is WebDavException) {
-                appCtx.toastOnUi(it.message ?: "未知错误")
-            }
-            false
-        }
+        // 手动测试不能复用上一次的就绪状态，也不能用切换后的账号替原账号报成功。
+        val expected = currentConfig()
+        return applyConfig(force = true) == expected
     }
 
     /**
@@ -284,8 +257,13 @@ object AppWebDav {
         if (!NetworkUtils.isAvailable()) {
             throw NoStackTraceException(appCtx.getString(R.string.network_connection_unavailable))
         }
-        val config = applyConfig()
-            ?: throw NoStackTraceException(appCtx.getString(R.string.webdav_application_authorization_error))
+        val config = applyConfig() ?: run {
+            // 连接或建目录失败时保留具体原因，避免把网络错误一律报成验证失败。
+            val failure = _configState.value as? WebDavConfigState.Failed
+            throw NoStackTraceException(
+                failure?.message ?: appCtx.getString(R.string.webdav_application_authorization_error)
+            )
+        }
         currentCoroutineContext().ensureActive()
         // 自动备份会用压缩包是否存在判断当天是否已上传，所以最后才上传压缩包。
         if (backgrounds.isNotEmpty()) upBgs(backgrounds, config)

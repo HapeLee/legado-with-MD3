@@ -1,10 +1,12 @@
 package io.legado.app.help
 
 import io.legado.app.help.AppWebDav.AppliedWebDavConfig
+import io.legado.app.lib.webdav.isWebDavCollection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppWebDavConfigTest {
@@ -71,4 +73,39 @@ class AppWebDavConfigTest {
         assertFalse(config.copy(account = "   ").isConfigured)
         assertFalse(config.copy(password = "").isConfigured)
     }
+
+    @Test
+    fun `目录探测兼容前缀和默认命名空间`() {
+        assertTrue(isWebDavCollection(directoryResponse))
+        val unprefixed = directoryResponse.replace("xmlns:d", "xmlns").replace("d:", "")
+        assertTrue(isWebDavCollection(unprefixed))
+    }
+
+    @Test
+    fun `登录页和空响应不能当作有效目录`() {
+        assertFalse(isWebDavCollection(""))
+        assertFalse(isWebDavCollection("<html><body>Login</body></html>"))
+        assertFalse(isWebDavCollection(directoryResponse.replace("DAV:", "other")))
+        assertFalse(isWebDavCollection(directoryResponse.replace("<d:collection/>", "")))
+    }
+
+    @Test
+    fun `多状态响应必须在成功的属性组内返回目录类型`() {
+        val denied = directoryResponse.replace("200 OK", "403 Forbidden")
+        assertFalse(isWebDavCollection(denied))
+        val unrelated = "<d:propstat><d:prop/><d:status>HTTP/1.1 200 OK</d:status></d:propstat>"
+        assertFalse(isWebDavCollection(denied.replace("</d:response>", unrelated + "</d:response>")))
+    }
+
+    private val directoryResponse = """
+        <d:multistatus xmlns:d="DAV:">
+          <d:response>
+            <d:href>/legado/</d:href>
+            <d:propstat>
+              <d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop>
+              <d:status>HTTP/1.1 200 OK</d:status>
+            </d:propstat>
+          </d:response>
+        </d:multistatus>
+    """.trimIndent()
 }
