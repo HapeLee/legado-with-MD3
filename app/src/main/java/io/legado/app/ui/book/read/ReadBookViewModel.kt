@@ -699,6 +699,11 @@ class ReadBookViewModel(
         }
     }
 
+    internal fun onReaderThemeApplied() {
+        // 系统换色不会写入排版偏好，需在阅读会话采用新模式后刷新朗读高亮和设置快照。
+        readBookStyleConfigRepository.notifyModeChanged()
+    }
+
     private fun rebuildReadConfigSnapshots() {
         _uiState.update {
             it.copy(
