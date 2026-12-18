@@ -172,7 +172,7 @@ abstract class BaseActivity<VB : ViewBinding>(
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         val previous = lastPlatformConfiguration
-        appUiConfigurationGateway.synchronizeSystemDarkTheme(newConfig.isNightMode)
+        appUiConfigurationGateway.synchronizeSystemDarkTheme(sysConfiguration.isNightMode)
         super.onConfigurationChanged(newConfig)
         lastPlatformConfiguration = Configuration(newConfig)
         // 窗口尺寸变化会重置 resources 配置里的字体缩放，需要重新应用。

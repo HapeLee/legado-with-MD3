@@ -173,6 +173,7 @@ class ReadBookController(
     private val readerImageRefreshMutex = Mutex()
     private var readerChapterInputPublishJob: Job? = null
     private val themeRefresh = ReaderThemeRefresh(activity.lifecycleScope)
+    private var inlineImageRefreshJob: Job? = null
 
     /**
      * 图片缓存容量上限，取堆上限的四分之一（并夹在固定上限内）。
@@ -329,9 +330,10 @@ class ReadBookController(
     }
 
     private fun refreshInlineImagesThenReload() {
-        activity.lifecycleScope.launch {
+        inlineImageRefreshJob?.cancel()
+        inlineImageRefreshJob = activity.lifecycleScope.launch {
             refreshVisibleInlineImages()
-            if (viewModel.isInitFinish) ReadBook.loadContent(resetPageOffset = false)
+            if (viewModel.isInitFinish) ReadBook.relayoutContent()
         }
     }
 
@@ -645,6 +647,9 @@ class ReadBookController(
 
     fun onComposeRendererDetached() {
         themeRefresh.cancel()
+        inlineImageRefreshJob?.cancel()
+        readerBackgroundLoadJob?.cancel()
+        readerBackgroundLoadGeneration++
         ReadBook.unregisterRender(this)
         readerChapterInputPublishJob?.cancel()
         readerChapterInputPublishJob = null
@@ -1918,6 +1923,8 @@ class ReadBookController(
         appliedDarkTheme = isDarkTheme
         appliedReadTheme = currentReadTheme
         ReadSessionState.isDarkThemeOverride = isDarkTheme
+        // 系统换色不会写入排版偏好，需在阅读会话采用新模式后刷新朗读高亮和设置快照。
+        viewModel.onReaderThemeApplied()
         val newTextColor = ReadBookConfig.textColor
         val newTitleColor = ReadBookConfig.resolvedTitleColor.takeIf { it != 0 } ?: newTextColor
         val newShadowColor = ReadBookConfig.textShadowColor
@@ -1939,7 +1946,12 @@ class ReadBookController(
             }) {
             val salt = 31L * isDarkTheme.hashCode() + colorChange.hashCode()
             directReaderPages = directReaderPages.map { it.remapThemeColors(colorChange, salt) }
-            directReaderPageIndex?.let(::publishDirectReaderWindow)
+        }
+        // 页眉页脚及高亮规则可以独立换色，即使正文同色也要重发页面。
+        directReaderPageIndex?.let(::publishDirectReaderWindow)
+        if (directReaderPaginationEnvironmentKey != null) {
+            // 首次附着时视口也可能先于主题就绪，已启动的分页需按新配色校验。
+            publishReaderPageWindow()
         }
         layoutController.viewport.value?.let { viewport ->
             updateComposeReaderBackground(viewport.widthPx, viewport.heightPx)
