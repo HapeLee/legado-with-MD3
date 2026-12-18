@@ -4,6 +4,7 @@ import android.app.Application
 import io.legado.app.constant.Status
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
+import io.legado.app.data.entities.BookSource
 import io.legado.app.domain.model.PlaybackCapsuleSource
 import io.legado.app.help.config.AppConfigStore
 import io.legado.app.model.AudioPlay
@@ -148,6 +149,56 @@ class PlaybackCapsuleGatewayAdapterTest {
         assertEquals("audio-b", gateway.state.value.bookUrl)
         assertEquals(PlaybackCapsuleSource.AudioBook, gateway.state.value.source)
         assertTrue(gateway.state.value.isPaused)
+    }
+
+    @Test
+    fun pausedSourceChangeRebindsChapterAndClearsOldMedia() = runTest(dispatcher) {
+        val previousSource = AudioPlay.bookSource
+        val previousSize = AudioPlay.chapterSize
+        val previousSimulatedSize = AudioPlay.simulatedChapterSize
+        val previousPosition = AudioPlay.durChapterPos
+        val previousAudioSize = AudioPlay.durAudioSize
+        val previousUrl = AudioPlay.durPlayUrl
+        val previousLyric = AudioPlay.durLyric
+        val previousPlayMode = AudioPlay.playMode
+        try {
+            AudioPlay.status = Status.PAUSE
+            AudioPlay.durPlayUrl = "https://old.example/audio"
+            AudioPlay.durLyric = "旧歌词"
+            val book = Book(bookUrl = "audio-b", durChapterIndex = 1, durChapterPos = 123)
+            val source = BookSource(bookSourceUrl = "https://new.example")
+            val chapters = List(2) { index ->
+                BookChapter(bookUrl = book.bookUrl, index = index, title = "新章$index", end = 456L)
+            }
+
+            AudioPlay.changeSource(book, source, chapters)
+            val gateway = gateway()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { gateway.state.collect { } }
+            gateway.prepareAudioBook(book.bookUrl)
+            runCurrent()
+
+            assertEquals(Status.PAUSE, AudioPlay.status)
+            assertEquals(source, AudioPlay.bookSource)
+            assertEquals(2, AudioPlay.chapterSize)
+            assertEquals(2, AudioPlay.simulatedChapterSize)
+            assertEquals(123, AudioPlay.durChapterPos)
+            assertEquals(456, AudioPlay.durAudioSize)
+            assertEquals("", AudioPlay.durPlayUrl)
+            assertNull(AudioPlay.durLyric)
+            assertEquals(book.bookUrl, gateway.state.value.bookUrl)
+            assertEquals(1, gateway.state.value.chapterIndex)
+            assertEquals("新章1", gateway.state.value.chapterTitle)
+            assertTrue(gateway.state.value.isPaused)
+        } finally {
+            AudioPlay.bookSource = previousSource
+            AudioPlay.chapterSize = previousSize
+            AudioPlay.simulatedChapterSize = previousSimulatedSize
+            AudioPlay.durChapterPos = previousPosition
+            AudioPlay.durAudioSize = previousAudioSize
+            AudioPlay.durPlayUrl = previousUrl
+            AudioPlay.durLyric = previousLyric
+            AudioPlay.playMode = previousPlayMode
+        }
     }
 
     @Test

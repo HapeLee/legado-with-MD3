@@ -139,8 +139,9 @@ class AudioPlayService : BaseService(),
     private var notificationUpdateJob: Job? = null
     private var playSpeed: Float = 1f
     private var loudnessEnhancer: LoudnessEnhancer? = null
-    private var cover: Bitmap =
+    private val defaultCover: Bitmap =
         BitmapFactory.decodeResource(appCtx.resources, R.drawable.ic_launcher)!!
+    private var cover = defaultCover
 
     private var capsuleOverlayWindow: ReadAloudOverlayWindow? = null
 
@@ -167,18 +168,36 @@ class AudioPlayService : BaseService(),
                 .collect { upAudioPlayNotification() }
         }
         doDs()
+        loadCover()
+    }
+
+    private fun loadCover() {
+        val coverPath = AudioPlay.book?.getDisplayCover()
         execute {
             ImageLoader
-                .loadBitmap(this@AudioPlayService, AudioPlay.book?.getDisplayCover())
+                .loadBitmap(this@AudioPlayService, coverPath)
                 .submit()
                 .get()
         }.onSuccess {
-            if (it.width > 16 && it.height > 16) {
+            if (coverPath == AudioPlay.book?.getDisplayCover() && it.width > 16 && it.height > 16) {
                 cover = it
                 upMediaMetadata()
                 upAudioPlayNotification()
             }
         }
+    }
+
+    /** 在主线程同步丢弃旧源的播放器、地址和封面，避免旧服务稍后销毁新会话。 */
+    internal fun onSourceChanged() {
+        resetPlayback(keepPaused = AudioPlay.status == Status.PAUSE)
+        abandonFocus()
+        position = AudioPlay.durChapterPos
+        url = ""
+        cover = defaultCover
+        upMediaMetadata()
+        upMediaSessionPlaybackState()
+        upAudioPlayNotification()
+        loadCover()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -225,6 +244,7 @@ class AudioPlayService : BaseService(),
         super.onDestroy()
         releasePlaybackLocks()
         isRun = false
+        url = ""
         pause = true
         abandonFocus()
         exoPlayer.removeListener(this)
@@ -244,6 +264,8 @@ class AudioPlayService : BaseService(),
      * 播放音频
      */
     private fun play(startPosition: Int) {
+        // 旧源发出的播放命令可能在换源完成后才送达。
+        if (AudioPlay.durPlayUrl.isEmpty()) return
         resetPlayback()
         position = startPosition
         url = AudioPlay.durPlayUrl
@@ -283,7 +305,7 @@ class AudioPlayService : BaseService(),
         }
     }
 
-    private fun resetPlayback() {
+    private fun resetPlayback(keepPaused: Boolean = false) {
         prepareJob?.cancel()
         preparingMedia = false
         playbackChapter = null
@@ -295,7 +317,7 @@ class AudioPlayService : BaseService(),
         exoPlayer.pause()
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
-        if (AudioPlay.status != Status.STOP) {
+        if (!keepPaused && AudioPlay.status != Status.STOP) {
             AudioPlay.status = Status.STOP
             postEvent(EventBus.AUDIO_STATE, Status.STOP)
         }
