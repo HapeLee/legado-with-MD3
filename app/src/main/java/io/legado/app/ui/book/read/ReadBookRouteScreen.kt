@@ -519,8 +519,10 @@ fun ReadBookRouteScreen(
 
     // ── System UI sync ────────────────────────────────────────────────
 
-    LaunchedEffect(state.menuVisible) {
-        host.upSystemUiVisibility(host.isInMultiWindowModeCompat, !state.menuVisible)
+    LaunchedEffect(isTopRoute, state.menuVisible) {
+        if (isTopRoute) {
+            host.upSystemUiVisibility(host.isInMultiWindowModeCompat, !state.menuVisible)
+        }
     }
 
     // ── Search result collection (from Navigation3 search route) ──────

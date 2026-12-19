@@ -199,7 +199,6 @@ import io.legado.app.utils.openUrl
 import io.legado.app.utils.sendToClip
 import io.legado.app.utils.startActivityForBook
 import io.legado.app.utils.toastOnUi
-import io.legado.app.utils.toggleSystemBar
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.flow.collectLatest
@@ -946,6 +945,7 @@ fun MainActivity.mainEntryProvider(
                     // 画布在首次组合就会请求分页，本路由要开哪本书必须随构造就位：
                     // 那期间 ReadBook 单例里可能还是上一本书的章节。
                     routeBookUrl = route.bookUrl,
+                    canControlSystemBars = ::isForegroundReadBookHost,
                 )
             }
             ReaderPerfTrace.marker("nav.controller.ready")
@@ -1106,10 +1106,16 @@ fun MainActivity.mainEntryProvider(
                 },
             )
 
+            DisposableEffect(route, controller) {
+                registerReadBookHost(route, controller)
+                onDispose {
+                    unregisterReadBookHost(route, controller)
+                    navRouteTracker.onBackStackChanged(backStack)
+                    setupSystemBar()
+                }
+            }
+
             DisposableEffect(controller, lifecycleOwner, route.readAloud) {
-                activeReadBookInputHandler = controller
-                activeReadBookRoute = route
-                MainActivity.hasActiveReadBookRoute = true
                 controller.onClose = { onNavigateBack() }
                 controller.onStartContentLoadFinish = {
                     if (route.readAloud) {
@@ -1132,16 +1138,8 @@ fun MainActivity.mainEntryProvider(
                     pauseReader()
                     readBookViewModel.onIntent(ReadBookIntent.OnDispose)
                     lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
-                    if (activeReadBookInputHandler === controller) {
-                        activeReadBookInputHandler = null
-                    }
-                    if (activeReadBookRoute == route) {
-                        activeReadBookRoute = null
-                    }
-                    MainActivity.hasActiveReadBookRoute = false
                     controller.onClose = null
                     controller.clearTts()
-                    this@mainEntryProvider.toggleSystemBar(configuration.appShell.showStatusBar)
                 }
             }
 
