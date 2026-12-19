@@ -115,6 +115,8 @@ import io.legado.app.ui.welcome.WelcomeActivity
 import io.legado.app.ui.widget.components.navigation.shouldUseRail
 import io.legado.app.ui.widget.components.privacy.PrivateAppStartGate
 import io.legado.app.utils.LogUtils
+import io.legado.app.utils.applyAppSystemBarAppearance
+import io.legado.app.utils.applyAppSystemBars
 import io.legado.app.utils.eventBus.FlowEventBus
 import io.legado.app.utils.showDialogFragment
 import io.legado.app.utils.startActivity
@@ -404,17 +406,46 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
     }
     private var shouldApplyDefaultToRead = true
     private var restoredReadBookRoute: MainRouteReadBook? = null
-    internal var activeReadBookInputHandler: ReadBookInputHandler? = null
-    internal var activeReadBookRoute: MainRouteReadBook? = null
+    private val readBookHostRegistry = ReadBookHostRegistry()
     internal var activeMangaKeyHandler: ((Int) -> Boolean)? = null
 
     /** 听书/朗读浮层及其退场动画期间，由浮层接管窗口交互。 */
     private var isPlaybackOverlayVisible = false
 
+    internal val activeReadBookRoute: MainRouteReadBook?
+        get() = readBookHostRegistry.lastActiveRoute
+
+    internal fun registerReadBookHost(
+        route: MainRouteReadBook,
+        handler: ReadBookInputHandler,
+    ) {
+        readBookHostRegistry.register(route, handler)
+        hasActiveReadBookRoute = readBookHostRegistry.hasActive
+    }
+
+    internal fun unregisterReadBookHost(
+        route: MainRouteReadBook,
+        handler: ReadBookInputHandler,
+    ) {
+        readBookHostRegistry.unregister(route, handler)
+        hasActiveReadBookRoute = readBookHostRegistry.hasActive
+    }
+
+    internal fun isForegroundReadBookHost(host: ReadBookRouteHost): Boolean =
+        readBookHostRegistry.isForeground(
+            host = host,
+            currentRoute = navRouteTracker.currentRoute,
+            isPlaybackOverlayVisible = isPlaybackOverlayVisible,
+        )
+
     private val foregroundReadBookInputHandler: ReadBookInputHandler?
-        get() = activeReadBookInputHandler?.takeIf {
-            !isPlaybackOverlayVisible && activeReadBookRoute == navRouteTracker.currentRoute
-        }
+        get() = readBookHostRegistry.foregroundHandler(
+            currentRoute = navRouteTracker.currentRoute,
+            isPlaybackOverlayVisible = isPlaybackOverlayVisible,
+        )
+
+    private val foregroundReadBookRouteHost: ReadBookRouteHost?
+        get() = foregroundReadBookInputHandler as? ReadBookRouteHost
 
     override fun onPictureInPictureModeChanged(
         isInPictureInPictureMode: Boolean,
@@ -505,10 +536,9 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
         super.onResume()
         requestLocalNetworkPermissionIfBlocked()
         if (isPlaybackOverlayVisible) {
-            // 阅读器在 ON_RESUME 里会按自己的菜单状态重设系统栏（可能重新隐藏），
-            // 播放浮层盖在它上面，晚一帧再把系统栏抢回来。
+            // 播放浮层盖在顶层时，回到前台确保系统栏可见且图标色跟随应用主题。
             window.decorView.post {
-                if (isPlaybackOverlayVisible) toggleSystemBar(true)
+                if (isPlaybackOverlayVisible) setupSystemBar()
             }
         }
     }
@@ -734,34 +764,43 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
 
         /**
          * 听书/朗读播放页是全屏浮层而不是导航栈上的页面：从阅读器进来时系统栏可能已被
-         * 阅读器按设置收起（见 ReadBookController.upSystemUiVisibility），浮层不会触发
-         * Activity 重建或阅读器重新布局，必须自己把系统栏叫回来；收起时再还原进入前的
-         * 可见性，否则阅读器不会因为浮层消失重新执行自己的系统栏逻辑。
+         * 阅读器按设置收起或改写图标色（见 ReadBookController.upSystemUiVisibility），浮层不会触发
+         * Activity 重建或阅读器重新布局，必须主动切回应用主题图标色并显示系统栏；收起时再按
+         * 当前栈顶路由还原，避免离场后残留阅读器的白色图标或隐藏态。
          */
         var systemBarsBeforePlayer by remember { mutableStateOf<Boolean?>(null) }
+        var routeBeforePlayer by remember { mutableStateOf<NavKey?>(null) }
+        LaunchedEffect(activeRoute) {
+            if (!isPlaybackOverlayVisible) {
+                setupSystemBar()
+            }
+        }
         LaunchedEffect(playerVisible, morphPresent) {
             if (playerVisible) {
                 if (systemBarsBeforePlayer == null) {
                     systemBarsBeforePlayer = ViewCompat.getRootWindowInsets(window.decorView)
                         ?.isVisible(WindowInsetsCompat.Type.systemBars()) ?: true
+                    routeBeforePlayer = activeRoute
                 }
-                toggleSystemBar(true)
+                applyAppSystemBars(
+                    isLightBar = !isAppDarkTheme(),
+                    showSystemBars = true,
+                )
                 return@LaunchedEffect
             }
             if (morphPresent) return@LaunchedEffect
             val restoreVisible = systemBarsBeforePlayer ?: return@LaunchedEffect
+            val capturedRoute = routeBeforePlayer
             // 收起动画也可能是「听书 ⇄ 朗读」切换的中转（先收起再展开），
             // 短暂不可见时先缓一缓，交由随后的展开取消这次还原。
             delay(SYSTEM_BARS_RESTORE_DELAY_MILLIS)
             systemBarsBeforePlayer = null
-            if (playerVisible) return@LaunchedEffect
-            // 阅读页能按当前菜单状态算出权威结果，交给它；其他页面按进入前的可见性还原。
-            val readBookHost = activeReadBookInputHandler as? ReadBookRouteHost
-            if (readBookHost != null) {
-                readBookHost.upSystemUiVisibility()
-            } else {
-                toggleSystemBar(restoreVisible)
-            }
+            routeBeforePlayer = null
+            if (isPlaybackOverlayVisible) return@LaunchedEffect
+            restoreSystemBarsAfterPlaybackOverlay(
+                capturedRoute = capturedRoute,
+                restoreVisible = restoreVisible,
+            )
         }
         val matchingCapsule = !playerVisible || capsuleMatchesPlayer(
             playbackCapsuleState, playerSource, audioPlayerBookUrl,
@@ -1324,18 +1363,52 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
         return super.onKeyUp(keyCode, event)
     }
 
-    override fun setupSystemBar() {
-        if (isPlaybackOverlayVisible) {
-            // 配置变化重建窗口后阅读器会重新按自己的策略藏栏，播放浮层要保持在最上面。
-            super.setupSystemBar()
-            toggleSystemBar(true)
-            return
+    private fun restoreSystemBarsAfterPlaybackOverlay(
+        capturedRoute: NavKey?,
+        restoreVisible: Boolean,
+    ) {
+        when (
+            resolvePlaybackOverlayRestoreAction(
+                currentRoute = navRouteTracker.currentRoute,
+                capturedRoute = capturedRoute,
+                isPlaybackOverlayVisible = isPlaybackOverlayVisible,
+            )
+        ) {
+            PlaybackOverlayRestoreAction.Skip -> Unit
+            PlaybackOverlayRestoreAction.RestoreCapturedVisibility -> {
+                applyAppSystemBarAppearance(isLightBar = !isAppDarkTheme())
+                toggleSystemBar(restoreVisible)
+            }
+            PlaybackOverlayRestoreAction.SyncCurrentRoute -> setupSystemBar()
         }
-        val host = activeReadBookInputHandler as? ReadBookRouteHost
-        if (host != null) {
-            host.upSystemUiVisibility()
-        } else {
-            super.setupSystemBar()
+    }
+
+    override fun setupSystemBar() {
+        when (
+            resolveMainSystemBarMode(
+                currentRoute = navRouteTracker.currentRoute,
+                isPlaybackOverlayVisible = isPlaybackOverlayVisible,
+                hasForegroundReadBookHost = foregroundReadBookRouteHost != null,
+            )
+        ) {
+            MainSystemBarMode.PlaybackOverlay -> {
+                applyAppSystemBars(
+                    isLightBar = !isAppDarkTheme(),
+                    showSystemBars = true,
+                )
+            }
+            MainSystemBarMode.ReadBook -> {
+                foregroundReadBookRouteHost?.upSystemUiVisibility()
+            }
+            MainSystemBarMode.SelfManagedVisibility -> {
+                // 仅同步图标明暗，避免从自定义状态栏图标色的文本阅读页切入漫画/视频页时残留旧颜色；
+                // 系统栏显隐分别由 MangaReaderRouteScreen 与 VideoPlayerScreen 单点控制，
+                // 也避免全屏视频旋转触发 onConfigurationChanged 时被强行拉出系统栏。
+                applyAppSystemBarAppearance(isLightBar = !isAppDarkTheme())
+            }
+            MainSystemBarMode.AppShell -> {
+                super.setupSystemBar()
+            }
         }
     }
 
@@ -1363,6 +1436,81 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
         // 歌词暂不在界面展示
     }
 
+}
+
+internal class ReadBookHostRegistry {
+    private val hosts = LinkedHashMap<MainRouteReadBook, ReadBookInputHandler>()
+
+    val hasActive: Boolean
+        get() = hosts.isNotEmpty()
+
+    val lastActiveRoute: MainRouteReadBook?
+        get() = hosts.keys.lastOrNull()
+
+    fun register(route: MainRouteReadBook, handler: ReadBookInputHandler) {
+        hosts[route] = handler
+    }
+
+    fun unregister(route: MainRouteReadBook, handler: ReadBookInputHandler) {
+        if (hosts[route] === handler) {
+            hosts.remove(route)
+        }
+    }
+
+    fun foregroundHandler(
+        currentRoute: NavKey?,
+        isPlaybackOverlayVisible: Boolean,
+    ): ReadBookInputHandler? {
+        if (isPlaybackOverlayVisible) return null
+        val topRoute = currentRoute as? MainRouteReadBook ?: return null
+        return hosts[topRoute]
+    }
+
+    fun isForeground(
+        host: ReadBookRouteHost,
+        currentRoute: NavKey?,
+        isPlaybackOverlayVisible: Boolean,
+    ): Boolean = foregroundHandler(currentRoute, isPlaybackOverlayVisible) === host
+}
+
+internal enum class MainSystemBarMode {
+    PlaybackOverlay,
+    ReadBook,
+    SelfManagedVisibility,
+    AppShell,
+}
+
+internal fun resolveMainSystemBarMode(
+    currentRoute: NavKey?,
+    isPlaybackOverlayVisible: Boolean,
+    hasForegroundReadBookHost: Boolean,
+): MainSystemBarMode = when {
+    isPlaybackOverlayVisible -> MainSystemBarMode.PlaybackOverlay
+    currentRoute is MainRouteReadBook && hasForegroundReadBookHost -> MainSystemBarMode.ReadBook
+    currentRoute is MainRouteReadManga || currentRoute is MainRouteVideoPlay ->
+        MainSystemBarMode.SelfManagedVisibility
+    else -> MainSystemBarMode.AppShell
+}
+
+internal enum class PlaybackOverlayRestoreAction {
+    Skip,
+    RestoreCapturedVisibility,
+    SyncCurrentRoute,
+}
+
+internal fun resolvePlaybackOverlayRestoreAction(
+    currentRoute: NavKey?,
+    capturedRoute: NavKey?,
+    isPlaybackOverlayVisible: Boolean,
+): PlaybackOverlayRestoreAction = when {
+    isPlaybackOverlayVisible -> PlaybackOverlayRestoreAction.Skip
+    currentRoute != null &&
+        currentRoute == capturedRoute &&
+        (currentRoute is MainRouteReadManga ||
+            currentRoute is MainRouteVideoPlay ||
+            currentRoute is io.legado.app.ui.rss.read.MainRouteRssRead) ->
+        PlaybackOverlayRestoreAction.RestoreCapturedVisibility
+    else -> PlaybackOverlayRestoreAction.SyncCurrentRoute
 }
 
 data class TextSheetData(
