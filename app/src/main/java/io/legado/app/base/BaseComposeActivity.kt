@@ -50,6 +50,7 @@ import io.legado.app.utils.disableAutoFill
 import io.legado.app.utils.isNightMode
 import io.legado.app.utils.observeEvent
 import io.legado.app.utils.setStatusBarColorAuto
+import io.legado.app.utils.sysConfiguration
 import io.legado.app.utils.themeColor
 import io.legado.app.utils.toggleSystemBar
 import io.legado.app.utils.windowSize
@@ -76,6 +77,7 @@ abstract class BaseComposeActivity(
         AppContextWrapper.applyFont(this)
 
         super.onCreate(savedInstanceState)
+        appUiConfigurationGateway.synchronizeSystemDarkTheme(sysConfiguration.isNightMode)
         lastUiConfiguration = appUiConfigurationGateway.currentConfiguration
         // Prevent ViewRootImpl from falling back to SOFT_INPUT_ADJUST_PAN on top of Compose IME insets.
         @Suppress("DEPRECATION")
@@ -140,8 +142,14 @@ abstract class BaseComposeActivity(
         traceConfiguration("onCreate")
     }
 
+    override fun onStart() {
+        // 息屏或退到后台时可能错过配置回调，在 Compose 恢复收集前校准系统模式。
+        appUiConfigurationGateway.synchronizeSystemDarkTheme(sysConfiguration.isNightMode)
+        super.onStart()
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
-        appUiConfigurationGateway.synchronizeSystemDarkTheme(newConfig.isNightMode)
+        appUiConfigurationGateway.synchronizeSystemDarkTheme(sysConfiguration.isNightMode)
         super.onConfigurationChanged(newConfig)
         // manifest 声明 locale/layoutDirection/screenLayout/uiMode configChanges 后，Compose 主壳
         // 可直接响应语言与深浅色变化，无需销毁 Activity。AppCompat 手动回调本方法时
