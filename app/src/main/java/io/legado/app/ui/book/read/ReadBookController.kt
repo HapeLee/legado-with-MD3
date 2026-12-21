@@ -99,7 +99,6 @@ import io.legado.app.utils.isAbsUrl
 import io.legado.app.utils.longToastOnUi
 import io.legado.app.utils.printOnDebug
 import io.legado.app.utils.sendToClip
-import io.legado.app.utils.setLightStatusBar
 import io.legado.app.utils.share
 import io.legado.app.utils.sysScreenOffTime
 import io.legado.app.utils.throttle
@@ -3536,10 +3535,11 @@ data class SelectionMenuConfigItem(
 )
 
 /**
- * 将阅读器系统栏显隐与状态栏图标明暗应用到宿主窗口。
+ * 将阅读器系统栏显隐与状态栏/导航栏图标明暗应用到宿主窗口。
  *
  * API 30+ 仅走 [WindowInsetsControllerCompat]，不再回写已废弃的 `decorView.systemUiVisibility`，
  * 避免在 edge-to-edge 窗口上残留 `IMMERSIVE_STICKY` 或覆盖 `APPEARANCE_LIGHT_STATUS_BARS`。
+ * 阅读器按当前阅读背景计算同一图标明暗，并同时应用到状态栏与导航栏，避免导航栏残留外壳图标色。
  */
 internal fun applyReaderSystemBars(
     activity: Activity,
@@ -3569,6 +3569,7 @@ internal fun applyReaderSystemBars(
             controller.show(WindowInsetsCompat.Type.statusBars())
         }
         controller.isAppearanceLightStatusBars = lightStatusBar
+        controller.isAppearanceLightNavigationBars = lightStatusBar
         return
     }
 
@@ -3589,10 +3590,10 @@ internal fun applyReaderSystemBars(
         if (hideStatusBar && toolBarHide) {
             flag = flag or View.SYSTEM_UI_FLAG_FULLSCREEN
         }
-        if (lightStatusBar) {
-            flag = flag or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-        }
         window.decorView.systemUiVisibility = flag
     }
-    activity.setLightStatusBar(lightStatusBar)
+    WindowCompat.getInsetsController(window, window.decorView).run {
+        isAppearanceLightStatusBars = lightStatusBar
+        isAppearanceLightNavigationBars = lightStatusBar
+    }
 }

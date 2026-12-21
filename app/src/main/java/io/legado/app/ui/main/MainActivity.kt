@@ -107,6 +107,7 @@ import io.legado.app.ui.book.readaloud.morph.LocalReadAloudMorph
 import io.legado.app.ui.book.readaloud.morph.rememberReadAloudMorphState
 import io.legado.app.ui.book.readaloud.player.ReadAloudPlayerViewModel
 import io.legado.app.ui.main.bookshelf.BookshelfCoverPreloader
+import io.legado.app.ui.rss.read.MainRouteRssRead
 import io.legado.app.ui.theme.ComposeEngine
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.LocalAppUiConfiguration
@@ -407,6 +408,8 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
     private var shouldApplyDefaultToRead = true
     private var restoredReadBookRoute: MainRouteReadBook? = null
     private val readBookHostRegistry = ReadBookHostRegistry()
+    /** RSS 阅读页 WebView 自定义全屏视频的宿主状态；仅在对应路由位于栈顶时参与统一系统栏策略。 */
+    private var rssReadFullscreenRoute: MainRouteRssRead? = null
     internal var activeMangaKeyHandler: ((Int) -> Boolean)? = null
 
     /** 听书/朗读浮层及其退场动画期间，由浮层接管窗口交互。 */
@@ -437,6 +440,24 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
             currentRoute = navRouteTracker.currentRoute,
             isPlaybackOverlayVisible = isPlaybackOverlayVisible,
         )
+
+    private val isRssReadFullscreen: Boolean
+        get() = rssReadFullscreenRoute != null &&
+            rssReadFullscreenRoute == navRouteTracker.currentRoute
+
+    internal fun updateRssReadFullscreen(route: MainRouteRssRead, fullscreen: Boolean) {
+        val previous = rssReadFullscreenRoute
+        val next = when {
+            fullscreen -> route
+            previous == route -> null
+            else -> previous
+        }
+        if (previous == next) return
+        rssReadFullscreenRoute = next
+        if (navRouteTracker.currentRoute == route) {
+            setupSystemBar()
+        }
+    }
 
     private val foregroundReadBookInputHandler: ReadBookInputHandler?
         get() = readBookHostRegistry.foregroundHandler(
@@ -668,7 +689,7 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
         val activeRoute = backStack.lastOrNull()
         val fullScreenContent =
             activeRoute is MainRouteReadBook || activeRoute is MainRouteReadManga ||
-                    activeRoute is MainRouteWebView || activeRoute is io.legado.app.ui.rss.read.MainRouteRssRead ||
+                    activeRoute is MainRouteWebView || activeRoute is MainRouteRssRead ||
                     activeRoute is MainRouteAudioPlay || activeRoute is MainRouteVideoPlay ||
                     activeRoute == MainRouteReadAloudPlayer
         val singleRegion = if (!hasAdaptivePair && !fullScreenContent &&
@@ -1372,6 +1393,7 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
                 currentRoute = navRouteTracker.currentRoute,
                 capturedRoute = capturedRoute,
                 isPlaybackOverlayVisible = isPlaybackOverlayVisible,
+                isRssReadFullscreen = isRssReadFullscreen,
             )
         ) {
             PlaybackOverlayRestoreAction.Skip -> Unit
@@ -1389,6 +1411,7 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
                 currentRoute = navRouteTracker.currentRoute,
                 isPlaybackOverlayVisible = isPlaybackOverlayVisible,
                 hasForegroundReadBookHost = foregroundReadBookRouteHost != null,
+                isRssReadFullscreen = isRssReadFullscreen,
             )
         ) {
             MainSystemBarMode.PlaybackOverlay -> {
@@ -1402,8 +1425,8 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
             }
             MainSystemBarMode.SelfManagedVisibility -> {
                 // 仅同步图标明暗，避免从自定义状态栏图标色的文本阅读页切入漫画/视频页时残留旧颜色；
-                // 系统栏显隐分别由 MangaReaderRouteScreen 与 VideoPlayerScreen 单点控制，
-                // 也避免全屏视频旋转触发 onConfigurationChanged 时被强行拉出系统栏。
+                // 系统栏显隐分别由 MangaReaderRouteScreen、VideoPlayerScreen 与 RSS 全屏自定义视图
+                // 单点控制，也避免全屏视频旋转触发 onConfigurationChanged 时被强行拉出系统栏。
                 applyAppSystemBarAppearance(isLightBar = !isAppDarkTheme())
             }
             MainSystemBarMode.AppShell -> {
@@ -1484,13 +1507,21 @@ internal fun resolveMainSystemBarMode(
     currentRoute: NavKey?,
     isPlaybackOverlayVisible: Boolean,
     hasForegroundReadBookHost: Boolean,
+    isRssReadFullscreen: Boolean,
 ): MainSystemBarMode = when {
     isPlaybackOverlayVisible -> MainSystemBarMode.PlaybackOverlay
     currentRoute is MainRouteReadBook && hasForegroundReadBookHost -> MainSystemBarMode.ReadBook
-    currentRoute is MainRouteReadManga || currentRoute is MainRouteVideoPlay ->
+    isSelfManagedSystemBarVisibility(currentRoute, isRssReadFullscreen) ->
         MainSystemBarMode.SelfManagedVisibility
     else -> MainSystemBarMode.AppShell
 }
+
+internal fun isSelfManagedSystemBarVisibility(
+    currentRoute: NavKey?,
+    isRssReadFullscreen: Boolean,
+): Boolean = currentRoute is MainRouteReadManga ||
+    currentRoute is MainRouteVideoPlay ||
+    (currentRoute is MainRouteRssRead && isRssReadFullscreen)
 
 internal enum class PlaybackOverlayRestoreAction {
     Skip,
@@ -1502,13 +1533,12 @@ internal fun resolvePlaybackOverlayRestoreAction(
     currentRoute: NavKey?,
     capturedRoute: NavKey?,
     isPlaybackOverlayVisible: Boolean,
+    isRssReadFullscreen: Boolean,
 ): PlaybackOverlayRestoreAction = when {
     isPlaybackOverlayVisible -> PlaybackOverlayRestoreAction.Skip
     currentRoute != null &&
         currentRoute == capturedRoute &&
-        (currentRoute is MainRouteReadManga ||
-            currentRoute is MainRouteVideoPlay ||
-            currentRoute is io.legado.app.ui.rss.read.MainRouteRssRead) ->
+        isSelfManagedSystemBarVisibility(currentRoute, isRssReadFullscreen) ->
         PlaybackOverlayRestoreAction.RestoreCapturedVisibility
     else -> PlaybackOverlayRestoreAction.SyncCurrentRoute
 }

@@ -34,6 +34,7 @@ class MainSystemBarPolicyTest {
                 currentRoute = readBookRouteA,
                 isPlaybackOverlayVisible = true,
                 hasForegroundReadBookHost = true,
+                isRssReadFullscreen = false,
             ),
         )
         assertEquals(
@@ -42,6 +43,7 @@ class MainSystemBarPolicyTest {
                 currentRoute = mangaRoute,
                 isPlaybackOverlayVisible = true,
                 hasForegroundReadBookHost = false,
+                isRssReadFullscreen = false,
             ),
         )
     }
@@ -54,6 +56,7 @@ class MainSystemBarPolicyTest {
                 currentRoute = readBookRouteA,
                 isPlaybackOverlayVisible = false,
                 hasForegroundReadBookHost = true,
+                isRssReadFullscreen = false,
             ),
         )
         assertEquals(
@@ -62,6 +65,7 @@ class MainSystemBarPolicyTest {
                 currentRoute = readBookRouteA,
                 isPlaybackOverlayVisible = false,
                 hasForegroundReadBookHost = false,
+                isRssReadFullscreen = false,
             ),
         )
     }
@@ -74,6 +78,7 @@ class MainSystemBarPolicyTest {
                 currentRoute = MainRouteHome,
                 isPlaybackOverlayVisible = false,
                 hasForegroundReadBookHost = false,
+                isRssReadFullscreen = false,
             ),
         )
         assertEquals(
@@ -82,6 +87,7 @@ class MainSystemBarPolicyTest {
                 currentRoute = MainRouteToc(bookUrl = "book://a"),
                 isPlaybackOverlayVisible = false,
                 hasForegroundReadBookHost = false,
+                isRssReadFullscreen = false,
             ),
         )
         assertEquals(
@@ -94,6 +100,7 @@ class MainSystemBarPolicyTest {
                 ),
                 isPlaybackOverlayVisible = false,
                 hasForegroundReadBookHost = false,
+                isRssReadFullscreen = false,
             ),
         )
     }
@@ -106,6 +113,7 @@ class MainSystemBarPolicyTest {
                 currentRoute = mangaRoute,
                 isPlaybackOverlayVisible = false,
                 hasForegroundReadBookHost = false,
+                isRssReadFullscreen = false,
             ),
         )
         assertEquals(
@@ -114,6 +122,39 @@ class MainSystemBarPolicyTest {
                 currentRoute = videoRoute,
                 isPlaybackOverlayVisible = false,
                 hasForegroundReadBookHost = false,
+                isRssReadFullscreen = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `rss read route joins self-managed visibility only while embedded video is fullscreen`() {
+        assertEquals(
+            MainSystemBarMode.AppShell,
+            resolveMainSystemBarMode(
+                currentRoute = rssRoute,
+                isPlaybackOverlayVisible = false,
+                hasForegroundReadBookHost = false,
+                isRssReadFullscreen = false,
+            ),
+        )
+        assertEquals(
+            MainSystemBarMode.SelfManagedVisibility,
+            resolveMainSystemBarMode(
+                currentRoute = rssRoute,
+                isPlaybackOverlayVisible = false,
+                hasForegroundReadBookHost = false,
+                isRssReadFullscreen = true,
+            ),
+        )
+        // 栈顶已不是 RSS 时，即使残留全屏标记也不能影响其它路由分类
+        assertEquals(
+            MainSystemBarMode.AppShell,
+            resolveMainSystemBarMode(
+                currentRoute = MainRouteHome,
+                isPlaybackOverlayVisible = false,
+                hasForegroundReadBookHost = false,
+                isRssReadFullscreen = true,
             ),
         )
     }
@@ -126,6 +167,7 @@ class MainSystemBarPolicyTest {
                 currentRoute = readBookRouteA,
                 capturedRoute = readBookRouteA,
                 isPlaybackOverlayVisible = true,
+                isRssReadFullscreen = false,
             ),
         )
     }
@@ -138,6 +180,7 @@ class MainSystemBarPolicyTest {
                 currentRoute = readBookRouteA,
                 capturedRoute = readBookRouteA,
                 isPlaybackOverlayVisible = false,
+                isRssReadFullscreen = false,
             ),
         )
         assertEquals(
@@ -146,28 +189,51 @@ class MainSystemBarPolicyTest {
                 currentRoute = MainRouteHome,
                 capturedRoute = readBookRouteA,
                 isPlaybackOverlayVisible = false,
+                isRssReadFullscreen = false,
             ),
         )
     }
 
     @Test
-    fun `playback overlay restore preserves captured visibility only when staying on immersive non-reader route`() {
-        for (route in listOf(mangaRoute, videoRoute, rssRoute)) {
+    fun `playback overlay restore preserves captured visibility only for self-managed non-reader routes`() {
+        for (route in listOf(mangaRoute, videoRoute)) {
             assertEquals(
                 PlaybackOverlayRestoreAction.RestoreCapturedVisibility,
                 resolvePlaybackOverlayRestoreAction(
                     currentRoute = route,
                     capturedRoute = route,
                     isPlaybackOverlayVisible = false,
+                    isRssReadFullscreen = false,
                 ),
             )
         }
+        // RSS 全屏视频与宿主统一分类一致，退出播放浮层后按捕获的隐藏态还原
+        assertEquals(
+            PlaybackOverlayRestoreAction.RestoreCapturedVisibility,
+            resolvePlaybackOverlayRestoreAction(
+                currentRoute = rssRoute,
+                capturedRoute = rssRoute,
+                isPlaybackOverlayVisible = false,
+                isRssReadFullscreen = true,
+            ),
+        )
+        // 普通 RSS 页面由 AppShell 管理显隐，不应走自管理路由的捕获态还原
+        assertEquals(
+            PlaybackOverlayRestoreAction.SyncCurrentRoute,
+            resolvePlaybackOverlayRestoreAction(
+                currentRoute = rssRoute,
+                capturedRoute = rssRoute,
+                isPlaybackOverlayVisible = false,
+                isRssReadFullscreen = false,
+            ),
+        )
         assertEquals(
             PlaybackOverlayRestoreAction.SyncCurrentRoute,
             resolvePlaybackOverlayRestoreAction(
                 currentRoute = mangaRoute,
                 capturedRoute = readBookRouteA,
                 isPlaybackOverlayVisible = false,
+                isRssReadFullscreen = false,
             ),
         )
     }

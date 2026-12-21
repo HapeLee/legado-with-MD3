@@ -255,11 +255,8 @@ fun VideoPlayerScreen(
         view.keepScreenOn = true
         onDispose {
             view.keepScreenOn = previousKeepScreenOn
-            activity?.window?.let { window ->
-                WindowCompat.getInsetsController(window, window.decorView)
-                    .show(WindowInsetsCompat.Type.systemBars())
-                activity.requestedOrientation = restoreOrientation
-            }
+            // 系统栏显隐由 MainActivity 按当前路由统一恢复，避免退出视频页时覆盖 AppShell 的隐藏配置。
+            activity?.requestedOrientation = restoreOrientation
         }
     }
 

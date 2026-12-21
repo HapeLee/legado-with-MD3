@@ -1438,6 +1438,9 @@ fun MainActivity.mainEntryProvider(
                     )
                 )
             },
+            onFullscreenChanged = { fullscreen ->
+                updateRssReadFullscreen(route, fullscreen)
+            },
         )
     }
 

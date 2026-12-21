@@ -42,6 +42,7 @@ class ReaderSystemBarsWindowTest {
             lightStatusBar = false,
         )
         assertFalse(insetsController.isAppearanceLightStatusBars)
+        assertFalse(insetsController.isAppearanceLightNavigationBars)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             @Suppress("DEPRECATION")
             val vis = activity.window.decorView.systemUiVisibility
@@ -119,6 +120,7 @@ class ReaderSystemBarsWindowTest {
             lightStatusBar = true,
         )
         assertTrue(insetsController.isAppearanceLightStatusBars)
+        assertTrue(insetsController.isAppearanceLightNavigationBars)
 
         activity.applyAppSystemBars(isLightBar = false, showSystemBars = true)
         assertFalse(insetsController.isAppearanceLightStatusBars)
@@ -143,6 +145,7 @@ class ReaderSystemBarsWindowTest {
             lightStatusBar = false,
         )
         assertFalse(insetsController.isAppearanceLightStatusBars)
+        assertFalse(insetsController.isAppearanceLightNavigationBars)
 
         activity.applyAppSystemBarAppearance(isLightBar = true)
         assertTrue(insetsController.isAppearanceLightStatusBars)
@@ -167,6 +170,7 @@ class ReaderSystemBarsWindowTest {
             lightStatusBar = false,
         )
         assertFalse(insetsController.isAppearanceLightStatusBars)
+        assertFalse(insetsController.isAppearanceLightNavigationBars)
 
         activity.applyAppSystemBars(isLightBar = true, showSystemBars = false)
         assertTrue(insetsController.isAppearanceLightStatusBars)
@@ -226,6 +230,7 @@ class ReaderSystemBarsWindowTest {
             hideNavigationBar = true,
             lightStatusBar = false,
         )
+        assertFalse(insetsController.isAppearanceLightNavigationBars)
         applyReaderSystemBars(
             activity = activity,
             isInMultiWindow = false,
@@ -235,6 +240,7 @@ class ReaderSystemBarsWindowTest {
             lightStatusBar = true,
         )
         assertTrue(insetsController.isAppearanceLightStatusBars)
+        assertTrue(insetsController.isAppearanceLightNavigationBars)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             assertEquals(
                 WindowInsetsControllerCompat.BEHAVIOR_DEFAULT,
