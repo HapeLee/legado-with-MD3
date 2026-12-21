@@ -3,6 +3,8 @@ package io.legado.app.base
 import android.animation.ValueAnimator
 import android.content.ContentResolver
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.drawable.LayerDrawable
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -17,6 +19,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.compositionContext
 import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
@@ -38,9 +41,10 @@ import io.legado.app.domain.model.settings.diffFrom
 import io.legado.app.help.config.ThemeConfigStore
 import io.legado.app.ui.book.read.eyeProtectionColorFilter
 import io.legado.app.ui.book.read.rememberEyeProtectionActive
-import io.legado.app.ui.theme.ComposeEngine
 import io.legado.app.ui.theme.AppTheme
+import io.legado.app.ui.theme.ComposeEngine
 import io.legado.app.ui.theme.LegadoTheme
+import io.legado.app.ui.theme.rememberOpaqueColorScheme
 import io.legado.app.utils.LogUtils
 import io.legado.app.utils.disableAutoFill
 import io.legado.app.utils.isNightMode
@@ -171,24 +175,37 @@ abstract class BaseComposeActivity(
         toggleSystemBar(appUiConfigurationGateway.currentConfiguration.appShell.showStatusBar)
     }
 
+    private var windowBgImage: Bitmap? = null
+    private var windowBgColor: Int? = null
+
     open fun upBackgroundImage() {
-        try {
-            val background = ThemeConfigStore.getBgImage(this, windowManager.windowSize)
-            if (background != null) {
-                hasWindowBgImage = true
-                window.setBackgroundDrawable(background.toDrawable(resources))
-            } else if (hasWindowBgImage) {
-                hasWindowBgImage = false
-                lastWindowBgColor = null
-                window.setBackgroundDrawable(
-                    themeColor(com.google.android.material.R.attr.colorSurface).toDrawable()
-                )
-            }
-        } catch (_: Exception) {}
+        val image = try {
+            ThemeConfigStore.getBgImage(this, windowManager.windowSize)
+        } catch (e: Exception) {
+            LogUtils.e("UiConfiguration", "加载窗口背景图失败：${e.message}")
+            null
+        }
+        // 从未设置背景图时保留原窗口背景；移除旧图或加载失败时仍需清除旧图。
+        if (image == null && windowBgImage == null) return
+        windowBgImage = image
+        applyWindowBackground()
     }
 
-    protected var hasWindowBgImage = false
-    private var lastWindowBgColor: Int? = null
+    private fun applyWindowBackground() {
+        val image = windowBgImage
+        fun colorDrawable() =
+            (windowBgColor ?: themeColor(com.google.android.material.R.attr.colorSurface)).toDrawable()
+
+        val background = when (resolveWindowBackgroundMode(transparent, image?.hasAlpha())) {
+            WindowBackgroundMode.Transparent -> Color.Transparent.toArgb().toDrawable()
+            WindowBackgroundMode.Color -> colorDrawable()
+            WindowBackgroundMode.Image -> checkNotNull(image).toDrawable(resources)
+            WindowBackgroundMode.ImageOnColor -> LayerDrawable(
+                arrayOf(colorDrawable(), checkNotNull(image).toDrawable(resources))
+            )
+        }
+        window.setBackgroundDrawable(background)
+    }
 
     /**
      * 窗口背景色与 Compose 主题背景色同步。
@@ -198,21 +215,11 @@ abstract class BaseComposeActivity(
     @Composable
     private fun SyncWindowBackground() {
         if (transparent) return
-        val backgroundColor = when (LegadoTheme.composeEngine) {
-            ComposeEngine.Miuix -> {
-                MiuixTheme.colorScheme.surface
-            }
-            ComposeEngine.Oxygen, ComposeEngine.Material, ComposeEngine.Mochi, ComposeEngine.Coui -> {
-                LegadoTheme.colorScheme.background
-            }
-        }
+        val color = windowBackgroundColor().toArgb()
         SideEffect {
-            if (!hasWindowBgImage) {
-                val colorInt = backgroundColor.toArgb()
-                if (lastWindowBgColor != colorInt) {
-                    window.setBackgroundDrawable(colorInt.toDrawable())
-                    lastWindowBgColor = colorInt
-                }
+            if (windowBgColor != color) {
+                windowBgColor = color
+                applyWindowBackground()
             }
         }
     }
@@ -304,4 +311,31 @@ abstract class BaseComposeActivity(
             }
     }
 
+}
+
+internal enum class WindowBackgroundMode { Transparent, Color, Image, ImageOnColor }
+
+/** [imageHasAlpha] 为 null 表示没有可用的背景图。 */
+internal fun resolveWindowBackgroundMode(
+    transparent: Boolean,
+    imageHasAlpha: Boolean?,
+): WindowBackgroundMode = when {
+    imageHasAlpha == null -> if (transparent) WindowBackgroundMode.Transparent else WindowBackgroundMode.Color
+    transparent || !imageHasAlpha -> WindowBackgroundMode.Image
+    else -> WindowBackgroundMode.ImageOnColor
+}
+
+@Composable
+internal fun windowBackgroundColor(): Color {
+    val background = when (LegadoTheme.composeEngine) {
+        ComposeEngine.Miuix -> MiuixTheme.colorScheme.surface
+        ComposeEngine.Oxygen, ComposeEngine.Material, ComposeEngine.Mochi, ComposeEngine.Coui ->
+            LegadoTheme.colorScheme.background
+    }
+    // 透明主题只让内容透出背景图，普通窗口需有不透明底色，避免滚动时残留上一帧。
+    return if (background.alpha < 1f) {
+        rememberOpaqueColorScheme().background.copy(alpha = 1f)
+    } else {
+        background
+    }
 }
