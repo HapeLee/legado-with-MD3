@@ -46,6 +46,14 @@ Design 3 风格重构版本。
 python scripts/prepare-ui-forks.py
 ```
 
+如果 JDK 或 Gradle 用户目录不在默认位置，可显式指定且无需修改全局环境：
+
+```powershell
+python scripts/prepare-ui-forks.py --java-home '<JDK 目录>' --gradle-user-home '<Gradle 用户目录>'
+```
+
+未传参数时，脚本分别回退到 `JAVA_HOME`、`GRADLE_USER_HOME`；对应变量缺失或为空时，由 Gradle Wrapper 使用 `PATH` 和默认 Gradle 用户目录。
+
 这会将固定提交的 COUI、Mochi 构建到本项目 `build/ui-forks/maven`，随后可照常运行 Gradle；Miuix 继续通过 `includeBuild` 编译。GitHub 的验证、Release 和手动 APK 工作流自动执行相同步骤，不需要 Maven 发布凭据。具体更新流程见 [UI fork 构建说明](docs/dev/ui-fork-builds.md)。
 
 ## 💬 交流

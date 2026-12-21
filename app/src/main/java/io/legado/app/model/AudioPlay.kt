@@ -69,7 +69,7 @@ object AudioPlay : CoroutineScope by MainScope() {
     var speed = 1f  // 播放倍速（进程内记忆，AUDIO_SPEED 事件回写）
     var status = Status.STOP
     private var activityContext: Context? = null
-    private var serviceContext: Context? = null
+    private var serviceContext: AudioPlayService? = null
     private val context: Context get() = activityContext ?: serviceContext ?: appCtx
     var callback: CallBack? = null
     var book: Book? = null
@@ -119,24 +119,44 @@ object AudioPlay : CoroutineScope by MainScope() {
 
     fun resetData(book: Book) {
         stop()
+        bindBook(
+            book, book.getBookSource(),
+            appDb.bookChapterDao.getChapterCount(book.bookUrl),
+            appDb.bookChapterDao.getChapter(book.bookUrl, book.durChapterIndex),
+        )
+    }
+
+    /** 换源保留正在运行的服务及其定时器；暂停时等下一次播放再解析新地址。 */
+    fun changeSource(book: Book, source: BookSource, chapters: List<BookChapter>) {
+        val resumePlayback = status != Status.PAUSE &&
+            (chapterLoad != null || status == Status.PLAY || (AudioPlayService.isRun && !AudioPlayService.pause))
+        cancelChapterLoad()
+        bindBook(book, source, chapters.size, chapters[book.durChapterIndex])
+        serviceContext?.onSourceChanged()
+        if (resumePlayback) loadPlayUrl()
+    }
+
+    private fun bindBook(book: Book, source: BookSource?, count: Int, chapter: BookChapter?) {
+        seekSaveJob?.cancel()
         AudioPlay.book = book
-        chapterSize = appDb.bookChapterDao.getChapterCount(book.bookUrl)
+        chapterSize = count
         simulatedChapterSize = if (book.readSimulating()) {
             book.simulatedTotalChapterNum()
         } else {
             chapterSize
         }
-        bookSource = book.getBookSource()
+        bookSource = source
         durChapterIndex = book.durChapterIndex
         durChapterPos = book.durChapterPos
         durPlayUrl = ""
-        durAudioSize = 0
+        durLyric = null
+        callback?.upLyric(null)
         // 恢复本书记忆的播放模式
         PlayMode.entries.getOrNull(book.getPlayMode())?.let {
             playMode = it
             postEvent(EventBus.PLAY_MODE_CHANGED, it)
         }
-        upDurChapter()
+        upDurChapter(chapter)
         SourceCallBack.callBackBook(SourceCallBack.START_READ, bookSource, book, durChapter)
         postEvent(EventBus.AUDIO_BUFFER_PROGRESS, 0)
     }
@@ -437,8 +457,8 @@ object AudioPlay : CoroutineScope by MainScope() {
      */
     fun saveDurChapter(audioSize: Long) {
         val chapter = durChapter ?: return
+        durAudioSize = audioSize.toInt()
         Coroutine.async {
-            durAudioSize = audioSize.toInt()
             chapter.end = audioSize
             appDb.bookChapterDao.update(chapter)
         }
@@ -488,7 +508,7 @@ object AudioPlay : CoroutineScope by MainScope() {
         }
     }
 
-    fun registerService(context: Context) {
+    fun registerService(context: AudioPlayService) {
         serviceContext = context
     }
 

@@ -256,6 +256,17 @@ class BookRepository(
         }
     }
 
+    /** 换源时书籍与目录一起提交，写入失败时旧书及其级联删除的目录一起回滚。 */
+    suspend fun replaceWithChapters(oldBook: Book, newBook: Book, chapters: List<BookChapter>) {
+        appDb.withTransaction {
+            require(chapters.isNotEmpty() && chapters.all { it.bookUrl == newBook.bookUrl })
+            bookDao.replace(oldBook, newBook)
+            bookChapterDao.insert(*chapters.toTypedArray())
+            // 目录按地址和序号去重，发生覆盖时不可用不完整的目录替换原书。
+            check(bookChapterDao.getChapterCount(newBook.bookUrl) == chapters.size)
+        }
+    }
+
     suspend fun delete(vararg book: Book) {
         withContext(Dispatchers.IO) {
             bookDao.delete(*book)

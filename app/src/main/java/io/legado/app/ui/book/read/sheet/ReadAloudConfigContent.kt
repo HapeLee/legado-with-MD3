@@ -250,8 +250,13 @@ fun ReadAloudConfigContent(
                     )
                     TinySwitchSettingItem(
                         title = stringResource(R.string.read_aloud_loudness_balance),
-                        description = stringResource(R.string.read_aloud_loudness_balance_summary),
-                        checked = state.readAloudLoudnessBalance,
+                        description = if (playerState.supportsLoudnessBalance) {
+                            stringResource(R.string.read_aloud_loudness_balance_summary)
+                        } else {
+                            stringResource(R.string.read_aloud_loudness_balance_unavailable)
+                        },
+                        enabled = playerState.supportsLoudnessBalance,
+                        checked = playerState.supportsLoudnessBalance && state.readAloudLoudnessBalance,
                         onCheckedChange = {
                             onIntent(ReadBookIntent.SetReadAloudLoudnessBalance(it))
                         },

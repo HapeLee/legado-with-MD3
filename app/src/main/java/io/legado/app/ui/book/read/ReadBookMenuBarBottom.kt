@@ -93,13 +93,19 @@ internal fun MenuBottomBar(
         progressTotal,
     )
 
+    // 按页预览已经执行跳页，松手、轨道点击和无障碍提交共享同一个去重判断。
+    fun skipToPageIfChanged(target: Int) {
+        if (target == previewPageIndex) return
+        previewPageIndex = target
+        onIntent(ReadBookIntent.SkipToPage(target))
+    }
+
     fun commitSliderValue(value: Float) {
         val target = value.roundToInt().coerceIn(0, seekMax)
         sliderDragging = false
         sliderValue = target.toFloat()
-        previewPageIndex = target
         if (progressBarBehavior == "page") {
-            onIntent(ReadBookIntent.SkipToPage(target))
+            skipToPageIfChanged(target)
         } else {
             onIntent(ReadBookIntent.SeekToChapter(target))
         }
@@ -110,18 +116,15 @@ internal fun MenuBottomBar(
         sliderDragging = true
         sliderValue = coercedValue
         if (progressBarBehavior == "page") {
-            val target = coercedValue.roundToInt().coerceIn(0, seekMax)
-            if (target != previewPageIndex) {
-                previewPageIndex = target
-                onIntent(ReadBookIntent.SkipToPage(target))
-            }
+            skipToPageIfChanged(coercedValue.roundToInt().coerceIn(0, seekMax))
         }
     }
 
     LaunchedEffect(seek.seekProgress, seekMax, progressBarBehavior) {
-        val progress = seek.seekProgress.coerceIn(0, seekMax)
-        previewPageIndex = progress
-        if (progressBarBehavior == "page" || !sliderDragging) {
+        // 阅读器会延迟回报页码，拖动期间不要用较早的回报覆盖刚预览的目标。
+        if (!sliderDragging) {
+            val progress = seek.seekProgress.coerceIn(0, seekMax)
+            previewPageIndex = progress
             sliderValue = progress.toFloat()
         }
     }
@@ -184,6 +187,12 @@ internal fun MenuBottomBar(
                         commitSliderValue(sliderValue)
                     },
                     onValueCommit = ::commitSliderValue,
+                    onDragCancel = {
+                        sliderDragging = false
+                        val progress = seek.seekProgress.coerceIn(0, seekMax)
+                        previewPageIndex = progress
+                        sliderValue = progress.toFloat()
+                    },
                     valueRange = 0f..sliderMax,
                     steps = (seekMax - 1).coerceAtLeast(0),
                     enabled = seekMax > 0,
@@ -445,6 +454,11 @@ internal fun BrightnessBar(
                     commitSliderValue(sliderValue)
                 },
                 onValueCommit = ::commitSliderValue,
+                onDragCancel = {
+                    sliderDragging = false
+                    sliderValue = brightness.toFloat()
+                    if (!brightnessAuto) onBrightnessPreview(brightness)
+                },
                 valueRange = 0f..100f,
                 enabled = !brightnessAuto,
                 backdrop = backdrop,

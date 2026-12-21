@@ -296,6 +296,7 @@ class ReadAloudPlayerViewModel(
             speed = source.speed,
             ttsFollowSys = source.ttsFollowSys,
             maxPlaybackSpeed = source.maxPlaybackSpeed,
+            supportsLoudnessBalance = source.supportsLoudnessBalance,
             timerMinutes = source.timerMinutes,
             timerMode = source.timerMode,
             timerChapters = source.timerChapters,

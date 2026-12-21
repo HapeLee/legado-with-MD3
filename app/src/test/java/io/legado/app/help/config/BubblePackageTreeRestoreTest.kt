@@ -1,6 +1,11 @@
 package io.legado.app.help.config
 
 import android.app.Application
+import io.legado.app.R
+import io.legado.app.help.storage.Backup
+import io.legado.app.help.storage.Restore
+import io.legado.app.model.BookCover
+import io.legado.app.utils.compress.ZipUtils
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,7 +16,9 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import splitties.init.injectAsAppCtx
 import java.io.File
 import java.util.UUID
 
@@ -33,6 +40,7 @@ class BubblePackageTreeRestoreTest {
 
     @Before
     fun setUp() {
+        RuntimeEnvironment.getApplication().injectAsAppCtx()
         root = folder.newFolder("bubblePackages")
     }
 
@@ -79,6 +87,67 @@ class BubblePackageTreeRestoreTest {
 
         assertTrue(error is IllegalArgumentException)
         assertTrue(File(root, "old/bubble.json").isFile)
+    }
+
+    @Test
+    fun rejectsUnrecognizedAndEmptyFilesBeforeRestoring() = runBlocking {
+        val backup = folder.newFolder("backup")
+        File(backup, "unrelated.json").writeText("[]")
+        File(backup, "bookshelf.json").createNewFile()
+        File(backup, "bubblePackages/demo").mkdirs()
+        File(backup, "bubblePackages/demo/bubble.json").createNewFile()
+
+        val error = runCatching { Restore.restoreUnzipped(backup.absolutePath) }.exceptionOrNull()
+
+        assertTrue(error is IllegalArgumentException)
+        assertEquals(RuntimeEnvironment.getApplication().getString(R.string.invalid_format), error?.message)
+    }
+
+    @Test
+    fun missingAppearanceFilesAreOptionalButDamagedItemsAreReportedTogether() = runBlocking {
+        val backup = folder.newFolder("backup")
+        assertTrue(Restore.restoreAppearance(backup).isEmpty())
+        val original = File(ThemeConfigStore.configFilePath).apply { writeText("[]") }
+        File(backup, ThemeConfigStore.configFileName).writeText("[{}]")
+        File(backup, BookCover.configFileName).writeText("{}")
+        File(backup, ReadBookConfig.configFileName).writeText("[]")
+        File(backup, ReadBookConfig.shareConfigFileName).writeText("broken")
+        File(backup, Backup.bubblePackagesDirName + "/demo").mkdirs()
+
+        val failed = Restore.restoreAppearance(backup)
+
+        assertEquals(
+            setOf(R.string.theme_config, R.string.cover_rule, R.string.read_config, R.string.bubble_config),
+            failed
+        )
+        assertEquals("[]", original.readText())
+    }
+
+    @Test
+    fun rejectsDamagedLegacyZipAndUnstructuredBubbleDirectory() = runBlocking {
+        val legacy = folder.newFolder("legacy")
+        File(legacy, Backup.legacyBubblePackagesFileName).writeText("broken")
+        assertEquals(setOf(R.string.bubble_config), Restore.restoreAppearance(legacy))
+
+        val current = folder.newFolder("current")
+        val tree = File(current, Backup.bubblePackagesDirName).apply { mkdirs() }
+        File(tree, "stray.txt").writeText("broken")
+        assertEquals(setOf(R.string.bubble_config), Restore.restoreAppearance(current))
+    }
+
+    @Test
+    fun legacyZipStillInstallsValidPackagesWhenOneManifestIsBroken() = runBlocking {
+        val backup = folder.newFolder("legacy")
+        val archive = File(backup, Backup.legacyBubblePackagesFileName)
+        val broken = folder.newFolder("broken")
+        File(broken, "bubble.json").writeText("broken")
+        val valid = folder.newFolder("valid")
+        writePackage(valid, "Valid")
+        assertTrue(ZipUtils.zipFiles(listOf(broken.absolutePath, valid.absolutePath), archive.absolutePath))
+
+        assertEquals(setOf(R.string.bubble_config), Restore.restoreAppearance(backup))
+        assertTrue(File(BubblePackageManager.rootDir, "valid/bubble.json").isFile)
+        assertFalse(File(BubblePackageManager.rootDir, "broken").exists())
     }
 
     private fun newStaging(): File =

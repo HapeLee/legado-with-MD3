@@ -136,11 +136,13 @@ class ReadMenuSliderInteractionTest {
         val value = mutableStateOf(50f)
         val changes = mutableListOf<Float>()
         val commits = mutableListOf<Float>()
+        var cancellations = 0
         show {
             ReadMenuSlider(
                 value = value.value,
                 onValueChange = { changes += it; value.value = it },
                 onValueCommit = { commits += it },
+                onDragCancel = { cancellations++ },
                 enabled = enabled.value,
                 valueRange = 0f..100f,
                 modifier = Modifier.width(240.dp),
@@ -153,6 +155,7 @@ class ReadMenuSliderInteractionTest {
         startDrag(slider)
         compose.runOnIdle { enabled.value = false }
         slider.assertIsNotEnabled()
+        compose.runOnIdle { assertEquals(1, cancellations) }
         val previewCount = changes.size
         slider.performTouchInput { up() }
         slider.performSemanticsAction(SemanticsActions.SetProgress) { setProgress ->
@@ -160,6 +163,7 @@ class ReadMenuSliderInteractionTest {
         }
         compose.runOnIdle {
             assertEquals(previewCount, changes.size)
+            assertEquals(1, cancellations)
             assertTrue("Disabling must not commit a cancelled drag", commits.isEmpty())
         }
     }
@@ -280,12 +284,15 @@ class ReadMenuSliderInteractionTest {
         val value = mutableStateOf(50f)
         val changes = mutableListOf<Float>()
         val commits = mutableListOf<Float>()
+        val cancelledRanges = mutableListOf<Float>()
         show {
+            val rangeEnd = maximum.value
             ReadMenuSlider(
                 value = value.value,
                 onValueChange = { changes += it; value.value = it },
                 onValueCommit = { commits += it },
-                valueRange = 0f..maximum.value,
+                onDragCancel = { cancelledRanges += rangeEnd },
+                valueRange = 0f..rangeEnd,
                 modifier = Modifier.width(240.dp),
                 backdrop = rememberLayerBackdrop(),
                 glassThumbEnabled = true,
@@ -303,6 +310,7 @@ class ReadMenuSliderInteractionTest {
             value.value = 100f
         }
         compose.runOnIdle {
+            assertEquals(listOf(200f), cancelledRanges)
             assertEquals("Cancelling the old thumb must not preview its value", previewCount, changes.size)
             assertEquals(100f, value.value, 1f)
             assertTrue("Replacing the animation must not commit the old chapter's value", commits.isEmpty())
@@ -316,6 +324,7 @@ class ReadMenuSliderInteractionTest {
         startDrag(slider)
         slider.performTouchInput { up() }
         compose.runOnIdle {
+            assertEquals(listOf(200f), cancelledRanges)
             assertEquals(1, commits.size)
             assertEquals(140f, commits.single(), 1f)
             assertEquals(140f, value.value, 1f)
