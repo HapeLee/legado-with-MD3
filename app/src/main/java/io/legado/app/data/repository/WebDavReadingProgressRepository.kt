@@ -4,9 +4,11 @@ import io.legado.app.data.entities.BookProgress
 import io.legado.app.domain.gateway.ReadingProgressGateway
 import io.legado.app.domain.model.ReadingProgress
 import io.legado.app.help.AppWebDav
-import io.legado.app.help.WebDavConfigState
+import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 class WebDavReadingProgressRepository : ReadingProgressGateway {
 
@@ -20,40 +22,47 @@ class WebDavReadingProgressRepository : ReadingProgressGateway {
         get() = AppWebDav.isConfigured
 
     override val isConfiguredFlow: Flow<Boolean> = AppWebDav.configState
-        .map { it == WebDavConfigState.Ready }
+        .map { AppWebDav.isConfigured }
+        .distinctUntilChanged()
 
     override suspend fun ensureConfigured() {
-        AppWebDav.ensureConfigured()
-    }
-
-    override suspend fun getProgress(name: String, author: String): ReadingProgress? {
-        AppWebDav.ensureConfigured()
-        return AppWebDav.getBookProgress(name, author)?.let {
-            ReadingProgress(
-                name = it.name,
-                author = it.author,
-                durChapterIndex = it.durChapterIndex,
-                durChapterPos = it.durChapterPos,
-                durChapterTime = it.durChapterTime,
-                durChapterTitle = it.durChapterTitle
-            )
+        withContext(IO) {
+            AppWebDav.ensureConfigured()
         }
     }
 
-    override suspend fun uploadProgress(progress: ReadingProgress): Long? {
-        // 与 getProgress 同理：菜单可见性只证明「配了账号」，真正读写前补一次初始化。
-        AppWebDav.ensureConfigured()
-        val uploadTime = System.currentTimeMillis()
-        val uploaded = AppWebDav.uploadBookProgress(
-            BookProgress(
-                name = progress.name,
-                author = progress.author,
-                durChapterIndex = progress.durChapterIndex,
-                durChapterPos = progress.durChapterPos,
-                durChapterTime = progress.durChapterTime,
-                durChapterTitle = progress.durChapterTitle
+    override suspend fun getProgress(name: String, author: String): ReadingProgress? =
+        withContext(IO) {
+            AppWebDav.getBookProgress(name, author)?.toDomain()
+        }
+
+    override suspend fun pullProgress(name: String, author: String): Result<ReadingProgress?> =
+        withContext(IO) {
+            AppWebDav.getBookProgressResult(name, author).map { it?.toDomain() }
+        }
+
+    override suspend fun uploadProgress(progress: ReadingProgress): Long? =
+        withContext(IO) {
+            val uploadTime = System.currentTimeMillis()
+            val uploaded = AppWebDav.uploadBookProgress(
+                BookProgress(
+                    name = progress.name,
+                    author = progress.author,
+                    durChapterIndex = progress.durChapterIndex,
+                    durChapterPos = progress.durChapterPos,
+                    durChapterTime = progress.durChapterTime,
+                    durChapterTitle = progress.durChapterTitle
+                )
             )
-        )
-        return if (uploaded) uploadTime else null
-    }
+            if (uploaded) uploadTime else null
+        }
+
+    private fun BookProgress.toDomain(): ReadingProgress = ReadingProgress(
+        name = name,
+        author = author,
+        durChapterIndex = durChapterIndex,
+        durChapterPos = durChapterPos,
+        durChapterTime = durChapterTime,
+        durChapterTitle = durChapterTitle,
+    )
 }
