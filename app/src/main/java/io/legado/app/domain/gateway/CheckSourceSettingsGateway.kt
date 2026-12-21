@@ -22,11 +22,17 @@ data class CheckSourceSettings(
 ) {
     /**
      * 收敛到可用区间。校验入口不再依赖 `require` 抛异常：
-     * 超时为 0 会让每个书源立刻超时，线程数越界会直接创建异常大小的线程池，
-     * 搜索与发现同时关闭则任何书源都不会被真正检查（却会被判成功）。
+     * 旧版滑块可以把超时存成 0（或小于 1 秒的非法值），直接钳到最小值只剩 1 秒，
+     * 批量校验几乎全部会超时；这类无效值回退到默认超时，而不是伪装成用户显式选了 1 秒。
+     * 线程数越界会直接创建异常大小的线程池，搜索与发现同时关闭则任何书源都不会被真正检查
+     * （却会被判成功）。
      */
     fun normalized(): CheckSourceSettings = copy(
-        timeoutMillis = timeoutMillis.coerceIn(MIN_TIMEOUT_MILLIS, MAX_TIMEOUT_MILLIS),
+        timeoutMillis = if (timeoutMillis < MIN_TIMEOUT_MILLIS) {
+            DEFAULT_TIMEOUT_MILLIS
+        } else {
+            timeoutMillis.coerceAtMost(MAX_TIMEOUT_MILLIS)
+        },
         threadCount = threadCount.coerceIn(MIN_THREAD_COUNT, MAX_THREAD_COUNT),
         checkSearch = checkSearch || !checkDiscovery,
     )

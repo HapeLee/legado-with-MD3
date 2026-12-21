@@ -15,7 +15,17 @@ import io.legado.app.utils.toastOnUi
 import org.koin.core.context.GlobalContext
 import splitties.init.appCtx
 import java.util.concurrent.locks.LockSupport
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.minutes
+
+/**
+ * 批量书源校验的协程标记：校验是无人值守的后台任务，不能弹出浏览器/验证码等待用户输入。
+ * 走 [BookSourceCheckRepository] 的协程会带上它，JS 的验证入口据此快速失败而不是永久阻塞。
+ */
+internal object SourceCheckMode : AbstractCoroutineContextElement(Key) {
+    object Key : CoroutineContext.Key<SourceCheckMode>
+}
 
 /**
  * 源验证
