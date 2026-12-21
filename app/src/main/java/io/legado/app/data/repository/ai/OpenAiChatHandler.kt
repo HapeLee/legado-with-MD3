@@ -201,8 +201,7 @@ class OpenAiChatHandler : AiProtocolHandler {
             if (!response.isSuccessful()) {
                 throw AiHttpException(response.code(), response.httpErrorMessage())
             }
-            val json = GSON.fromJson(response.body, OpenAiModelsResponse::class.java)
-            json?.data.toAvailableModels()
+            parseModelsResponse(response.body)
         }
     }
 }
@@ -339,28 +338,6 @@ internal fun List<AiToolDefinition>.toOpenAiChatTools(): List<Map<String, Any?>>
     }
 }
 
-private fun List<OpenAiModelItem>?.toAvailableModels(): List<AiAvailableModel> {
-    return orEmpty()
-        .mapNotNull { item ->
-            val id = item.id?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            AiAvailableModel(
-                id = id,
-                name = item.display_name?.takeIf { it.isNotBlank() }
-                    ?: item.displayName?.takeIf { it.isNotBlank() }
-                    ?: item.name?.takeIf { it.isNotBlank() }
-                    ?: id,
-                contextWindow = item.context_window ?: item.contextWindow ?: 0,
-                maxOutputTokens = item.max_tokens
-                    ?: item.maxTokens
-                    ?: item.max_output_tokens
-                    ?: item.maxOutputTokens
-                    ?: 0
-            )
-        }
-        .distinctBy { it.id }
-        .sortedBy { it.name.lowercase() }
-}
-
 // ---- Data classes ----
 
 @Keep
@@ -382,25 +359,6 @@ internal data class OpenAiChatMessage(
     val reasoningContent: String?
         get() = reasoning_content ?: reasoning
 }
-
-@Keep
-internal data class OpenAiModelsResponse(
-    val data: List<OpenAiModelItem>?
-)
-
-@Keep
-internal data class OpenAiModelItem(
-    val id: String?,
-    val name: String?,
-    val display_name: String?,
-    val displayName: String?,
-    val context_window: Int?,
-    val contextWindow: Int?,
-    val max_tokens: Int?,
-    val maxTokens: Int?,
-    val max_output_tokens: Int?,
-    val maxOutputTokens: Int?
-)
 
 @Keep
 internal data class OpenAiChatStreamChunk(
