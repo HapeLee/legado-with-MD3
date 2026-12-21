@@ -108,21 +108,8 @@ class WebDavManager(
         }
     }
 
-    suspend fun testWebDav(): Boolean {
-        val config = configFlow.value
-        if (config.account.isBlank() || config.password.isBlank()) {
-            _state.value = WebDavState.Unconfigured
-            return false
-        }
-        return withContext(ioDispatcher) {
-            try {
-                val auth = Authorization(config.account, config.password)
-                checkAuthorization(buildRootUrl(config), auth)
-                true
-            } catch (_: Exception) {
-                false
-            }
-        }
+    suspend fun testWebDav(): Boolean = withContext(ioDispatcher) {
+        syncConfig(readConfig())
     }
 
     fun defaultBookWebDavOrNull(): RemoteBookWebDav? {
@@ -297,33 +284,28 @@ class WebDavManager(
         )
     }
 
-    private suspend fun syncConfig(config: WebDavConfig) {
+    private suspend fun syncConfig(config: WebDavConfig): Boolean {
         if (config.account.isBlank() || config.password.isBlank()) {
             _state.value = WebDavState.Unconfigured
-            return
+            return false
         }
         _state.value = WebDavState.Checking
         try {
             val rootUrl = buildRootUrl(config)
             val auth = Authorization(config.account, config.password)
-            checkAuthorization(rootUrl, auth)
-            WebDav(rootUrl, auth).makeAsDir()
-            WebDav(rootUrl + "bookProgress/", auth).makeAsDir()
-            WebDav(rootUrl + "books/", auth).makeAsDir()
-            WebDav(rootUrl + "background/", auth).makeAsDir()
+            WebDav(rootUrl, auth).ensureDirectory()
+            WebDav(rootUrl + "bookProgress/", auth).ensureDirectory()
+            WebDav(rootUrl + "books/", auth).ensureDirectory()
+            WebDav(rootUrl + "background/", auth).ensureDirectory()
+            if (config != readConfig()) return false
             val defaultBookWebDav = RemoteBookWebDav(rootUrl + "books/", auth)
             _state.value = WebDavState.Ready(rootUrl, auth, defaultBookWebDav)
+            return true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             _state.value = WebDavState.Error(e.localizedMessage ?: "WebDav init failed", e)
-        }
-    }
-
-    @Throws(WebDavException::class)
-    private suspend fun checkAuthorization(rootUrl: String, authorization: Authorization) {
-        if (!WebDav(rootUrl, authorization).check()) {
-            throw WebDavException("WebDav authorization failed")
+            return false
         }
     }
 

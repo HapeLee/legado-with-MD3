@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -80,6 +81,7 @@ internal fun ReadMenuSlider(
     glassThumbEnabled: Boolean,
     accessibilityLabel: String? = null,
     accessibilityValue: String? = null,
+    onDragCancel: (() -> Unit)? = null,
 ) {
     if (glassThumbEnabled && backdrop != null) {
         ReadMenuLiquidSlider(
@@ -93,6 +95,7 @@ internal fun ReadMenuSlider(
             enabled = enabled,
             onValueChangeFinished = onValueChangeFinished,
             onValueCommit = onValueCommit,
+            onDragCancel = onDragCancel,
             accessibilityLabel = accessibilityLabel,
             accessibilityValue = accessibilityValue,
         )
@@ -126,6 +129,7 @@ private fun ReadMenuLiquidSlider(
     enabled: Boolean = true,
     onValueChangeFinished: (() -> Unit)? = null,
     onValueCommit: ((Float) -> Unit)? = null,
+    onDragCancel: (() -> Unit)? = null,
     accessibilityLabel: String? = null,
     accessibilityValue: String? = null,
 ) {
@@ -148,9 +152,13 @@ private fun ReadMenuLiquidSlider(
     var currentOnValueChangeFinished by remember {
         mutableStateOf(onValueChangeFinished, referentialEqualityPolicy())
     }
+    var currentOnDragCancel by remember {
+        mutableStateOf(onDragCancel, referentialEqualityPolicy())
+    }
     currentOnValueChange = onValueChange
     currentOnValueCommit = onValueCommit
     currentOnValueChangeFinished = onValueChangeFinished
+    currentOnDragCancel = onDragCancel
     val trackBackdrop = rememberLayerBackdrop()
 
     BoxWithConstraints(
@@ -187,6 +195,7 @@ private fun ReadMenuLiquidSlider(
         val animationScope = rememberCoroutineScope()
         val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
         var currentDragAnimation by remember { mutableStateOf<DampedDragAnimation?>(null) }
+        var activeDrag by remember { mutableStateOf<DampedDragAnimation?>(null) }
         val dampedDragAnimation =
             remember(animationScope, trackWidth, rangeStart, rangeEnd, isLtr) {
                 DampedDragAnimation(
@@ -196,9 +205,10 @@ private fun ReadMenuLiquidSlider(
                     visibilityThreshold = visibilityThreshold,
                     initialScale = 1f,
                     pressedScale = 1.5f,
-                    onDragStarted = {},
+                    onDragStarted = { activeDrag = this },
                     onDragStopped = {
-                        if (currentEnabled && this === currentDragAnimation) {
+                        if (currentEnabled && this === currentDragAnimation && this === activeDrag) {
+                            activeDrag = null
                             currentOnValueChange(targetValue)
                             currentOnValueCommit?.invoke(targetValue) ?: currentOnValueChangeFinished?.invoke()
                         }
@@ -221,6 +231,15 @@ private fun ReadMenuLiquidSlider(
         // A replaced thumb can receive a cancellation while its old node is detached.
         // Ignore that gesture before it can submit an old chapter's value to fresh callbacks.
         currentDragAnimation = dampedDragAnimation
+        // 替换或禁用滑块时，旧手势不能提交，但宿主必须结束预览并重新跟随真实进度。
+        DisposableEffect(dampedDragAnimation, enabled) {
+            onDispose {
+                if (activeDrag === dampedDragAnimation) {
+                    activeDrag = null
+                    currentOnDragCancel?.invoke()
+                }
+            }
+        }
 
         LaunchedEffect(dampedDragAnimation, value) {
             if (dampedDragAnimation.targetValue != value) {

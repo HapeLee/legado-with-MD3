@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
+import io.legado.app.R
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.repository.HttpTtsRepository
@@ -30,9 +31,11 @@ import io.legado.app.utils.externalFiles
 import io.legado.app.utils.getFile
 import io.legado.app.utils.isContentScheme
 import io.legado.app.utils.normalizeFileName
+import io.legado.app.utils.openInputStream
 import io.legado.app.utils.openOutputStream
 import io.legado.app.utils.outputStream
 import io.legado.app.utils.writeToOutputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -40,12 +43,31 @@ import kotlinx.coroutines.withContext
 import org.koin.core.context.GlobalContext
 import splitties.init.appCtx
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.zip.CRC32
+import java.util.zip.CheckedInputStream
+import java.util.zip.ZipFile
+
+/** 云端已有当天备份时只补本地；返回 null 表示无需再写任何目标。 */
+internal suspend fun autoBackupMode(
+    mode: String,
+    configured: Boolean,
+    alreadyUploaded: suspend () -> Boolean
+): String? = when {
+    mode == "local" || (mode == "both" && !configured) -> "local"
+    !configured -> mode
+    !alreadyUploaded() -> mode
+    mode == "webdav" -> null
+    else -> "local"
+}
 
 /**
  * 备份
@@ -71,8 +93,8 @@ object Backup {
     /** 旧版备份把全部气泡包打成一个 zip；仅用于恢复旧备份。 */
     const val legacyBubblePackagesFileName = "bubblePackages.zip"
 
-    private val backupFileNames by lazy {
-        arrayOf(
+    internal val backupFileNames by lazy {
+        listOf(
             "bookshelf.json",
             "bookmark.json",
             "bookMarking.json",
@@ -128,11 +150,14 @@ object Backup {
             Coroutine.async {
                 BackupRestoreLock.withLock {
                     if (shouldBackup()) {
-                        val backupZipFileName = getNowZipFileName()
-                        if (!AppWebDav.hasBackUp(backupZipFileName)) {
-                            backup(context, backupSettingsGateway.currentSettings.backupPath)
-                        } else {
+                        val settings = backupSettingsGateway.currentSettings
+                        val mode = autoBackupMode(settings.backupSyncMode, AppWebDav.isConfigured) {
+                            AppWebDav.hasBackUp(getNowZipFileName())
+                        }
+                        if (mode == null) {
                             LocalConfig.lastBackup = System.currentTimeMillis()
+                        } else {
+                            backup(context, settings.backupPath, mode)
                         }
                     }
                 }
@@ -150,9 +175,19 @@ object Backup {
         }
     }
 
-    private suspend fun backup(context: Context, path: String?, mode: String = "both") {
+    private suspend fun backup(context: Context, path: String?, mode: String) {
+        require(mode == "local" || mode == "webdav" || mode == "both")
         LogUtils.d(TAG, "开始备份 path:$path")
-        LocalConfig.lastBackup = System.currentTimeMillis()
+        try {
+            writeBackup(context, path, mode)
+            currentCoroutineContext().ensureActive()
+            LocalConfig.lastBackup = System.currentTimeMillis()
+        } finally {
+            clearCacheLocked()
+        }
+    }
+
+    private suspend fun writeBackup(context: Context, path: String?, mode: String) {
         val aes = BackupAES()
         FileUtils.delete(backupPath)
         writeListToJson(
@@ -326,17 +361,35 @@ object Backup {
             .filter { it.isFile || it.isDirectory }
             .map(File::getAbsolutePath)
         FileUtils.delete(zipFilePath)
-        FileUtils.delete(zipFilePath.replace("tmp_", ""))
         val backupFileName = if (backupSettingsGateway.currentSettings.onlyLatestBackup) {
             "backup.zip"
         } else {
             zipFileName
         }
-        if (ZipUtils.zipFiles(paths, zipFilePath)) {
-            if (mode == "both" || mode == "local") {
+        check(ZipUtils.zipFiles(paths, zipFilePath)) { "生成备份压缩包失败" }
+        ZipFile(zipFilePath).use { zip ->
+            check(zip.getEntry("config.xml") != null) { "备份压缩包缺少配置文件" }
+        }
+        // 两个目标独立执行。任一目标失败都不能把本次备份记为全部成功。
+        val failures = mutableListOf<String>()
+        suspend fun saveTo(label: Int, save: suspend () -> Unit) {
+            currentCoroutineContext().ensureActive()
+            try {
+                save()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = "${context.getString(label)}：${e.localizedMessage ?: e.javaClass.simpleName}"
+                AppLog.put(message, e)
+                if (mode != "both") throw e
+                failures.add(message)
+            }
+        }
+        if (mode != "webdav") {
+            saveTo(R.string.backup_to_local) {
                 when {
                     path.isNullOrBlank() -> {
-                        copyBackup(context.getExternalFilesDir(null)!!, backupFileName)
+                        copyBackup(context.externalFiles, backupFileName)
                     }
 
                     path.isContentScheme() -> {
@@ -348,26 +401,20 @@ object Backup {
                     }
                 }
             }
-            if (mode == "both" || mode == "webdav") {
-                try {
-                    AppWebDav.backUpWebDav(zipFileName)
-                } catch (e: Exception) {
-                    AppLog.put("上传备份至webdav失败\n$e", e)
+        }
+        if (mode != "local") {
+            saveTo(R.string.backup_to_network) {
+                val backgrounds = if (BackupConfig.backupIgnoreReadConfig) {
+                    emptyList()
+                } else {
+                    readStyleGateway.allBackgroundImagePaths().map {
+                        if (it.contains(File.separator)) File(it) else appCtx.externalFiles.getFile("bg", it)
+                    }.filter { it.isFile }.distinctBy { it.name }
                 }
+                AppWebDav.backUpWebDav(zipFileName, backgrounds)
             }
         }
-        FileUtils.delete(backupPath)
-        FileUtils.delete(zipFilePath)
-        currentCoroutineContext().ensureActive()
-        readStyleGateway.allBackgroundImagePaths().map {
-            if (it.contains(File.separator)) {
-                File(it)
-            } else {
-                appCtx.externalFiles.getFile("bg", it)
-            }
-        }.let {
-            AppWebDav.upBgs(it.toTypedArray())
-        }
+        if (failures.isNotEmpty()) throw NoStackTraceException(failures.joinToString("\n"))
     }
 
     /**
@@ -409,35 +456,145 @@ object Backup {
         }
     }
 
-    @Throws(Exception::class)
-    @Suppress("SameParameterValue")
-    private fun copyBackup(context: Context, uri: Uri, fileName: String) {
-        val treeDoc = DocumentFile.fromTreeUri(context, uri)!!
-        treeDoc.findFile(fileName)?.delete()
-        val fileDoc = treeDoc.createFile("", fileName)
-            ?: throw NoStackTraceException("创建文件失败")
-        val outputS = fileDoc.openOutputStream()
-            ?: throw NoStackTraceException("打开OutputStream失败")
-        outputS.use {
-            FileInputStream(zipFilePath).use { inputS ->
-                inputS.copyTo(outputS)
-            }
+    private suspend fun copyBackup(context: Context, uri: Uri, fileName: String) {
+        val directory = DocumentFile.fromTreeUri(context, uri)
+            ?: throw NoStackTraceException("无法打开备份目录")
+        val previous = directory.findFile(fileName)
+        check(previous == null || previous.isFile) { "备份目标不是普通文件，已保留原内容" }
+        saveBackupDocument(
+            fileName, previous,
+            create = { name ->
+                val file = directory.createFile("application/zip", name)
+                    ?: throw NoStackTraceException("无法创建备份文件")
+                check(file.uri != previous?.uri) { "无法创建独立的备份文件" }
+                file
+            },
+            write = { target, from ->
+                val source = File(zipFilePath)
+                val expected = from?.length() ?: source.length()
+                val input = if (from == null) source.inputStream() else from.openInputStream()
+                    ?: throw NoStackTraceException("无法读取原备份")
+                val checksum = CRC32()
+                val copied = CheckedInputStream(input, checksum).use { stream ->
+                    val output = if (target === previous) {
+                        context.contentResolver.openOutputStream(target.uri, "wt")
+                    } else {
+                        target.openOutputStream()
+                    } ?: throw NoStackTraceException("无法写入备份文件")
+                    output.use { stream.copyTo(it) }
+                }
+                val size = target.length()
+                check((expected <= 0 || copied == expected) && (size <= 0 || copied == size)) {
+                    "备份文件写入不完整"
+                }
+                // 提供方未报告大小或不能重命名时，重新读取验证，确保回滚副本可用。
+                if (size <= 0 || from != null || target === previous) {
+                    val stored = CRC32()
+                    val length = target.openInputStream()?.use { stream ->
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        var total = 0L
+                        while (true) {
+                            val count = stream.read(buffer)
+                            if (count < 0) break
+                            stored.update(buffer, 0, count)
+                            total += count
+                        }
+                        total
+                    }
+                    check(length == copied && stored.value == checksum.value) { "备份文件校验失败" }
+                }
+            },
+            rename = DocumentFile::renameTo,
+            delete = { if (!it.delete()) AppLog.put("备份临时文件未能清理：${it.name}") }
+        )
+    }
+
+    private suspend fun copyBackup(rootFile: File, fileName: String) {
+        rootFile.createFolderIfNotExist()
+        val pending = File.createTempFile("backup-", ".tmp", rootFile)
+        try {
+            val source = File(zipFilePath)
+            pending.outputStream().use { out -> source.inputStream().use { it.copyTo(out) } }
+            check(pending.length() == source.length()) { "备份文件写入不完整" }
+            currentCoroutineContext().ensureActive()
+            // 临时文件与目标同目录。无法原子替换时保留旧包，避免直接截断它。
+            Files.move(
+                pending.toPath(), File(rootFile, fileName).toPath(),
+                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING,
+            )
+        } catch (e: AtomicMoveNotSupportedException) {
+            throw IOException("当前目录不支持安全替换备份，请选择其他备份目录", e)
+        } catch (e: UnsupportedOperationException) {
+            throw IOException("当前目录不支持安全替换备份，请选择其他备份目录", e)
+        } finally {
+            pending.delete()
         }
     }
 
-    @Throws(Exception::class)
-    @Suppress("SameParameterValue")
-    private fun copyBackup(rootFile: File, fileName: String) {
-        FileInputStream(File(zipFilePath)).use { inputS ->
-            val file = FileUtils.createFileIfNotExist(rootFile, fileName)
-            FileOutputStream(file).use { outputS ->
-                inputS.copyTo(outputS)
-            }
-        }
-    }
+    suspend fun clearCache() = BackupRestoreLock.withLock { clearCacheLocked() }
 
-    fun clearCache() {
+    private fun clearCacheLocked() {
         FileUtils.delete(backupPath)
         FileUtils.delete(zipFilePath)
+    }
+}
+
+/**
+ * 首次写入也先暂存。write 的来源为 null 时写入本次压缩包，否则复制旧文档。
+ * 不支持重命名的提供方只能原地写入，开始之前必须已验证可供恢复的完整副本。
+ */
+internal suspend fun <T : Any> saveBackupDocument(
+    fileName: String,
+    previous: T?,
+    create: (String) -> T,
+    write: (target: T, from: T?) -> Unit,
+    rename: (T, String) -> Boolean,
+    delete: (T) -> Unit
+) {
+    suspend fun createVerified(name: String, from: T? = null): T {
+        val document = create(name)
+        try {
+            write(document, from)
+            currentCoroutineContext().ensureActive()
+            return document
+        } catch (error: Exception) {
+            delete(document)
+            throw error
+        }
+    }
+
+    val token = UUID.randomUUID()
+    val pending = createVerified("pending-$token.zip")
+    var moved = false
+    try {
+        if (previous == null) {
+            moved = rename(pending, fileName)
+            if (!moved) createVerified(fileName)
+            return
+        }
+
+        val savedName = "previous-$token.zip"
+        val renamed = rename(previous, savedName)
+        val saved = if (renamed) previous else createVerified(savedName, previous)
+        try {
+            if (renamed) {
+                moved = rename(pending, fileName)
+                check(moved) { "备份文件重命名失败" }
+            } else {
+                write(previous, null)
+            }
+        } catch (error: Exception) {
+            try {
+                if (renamed) check(rename(saved, fileName)) else write(previous, saved)
+            } catch (rollbackError: Exception) {
+                error.addSuppressed(rollbackError)
+                throw IOException("替换失败，原备份保存在 $savedName", error)
+            }
+            if (!renamed) delete(saved)
+            throw error
+        }
+        delete(saved)
+    } finally {
+        if (!moved) delete(pending)
     }
 }

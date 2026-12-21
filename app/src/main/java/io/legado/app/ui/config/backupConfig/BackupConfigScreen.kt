@@ -89,7 +89,10 @@ fun BackupConfigRouteScreen(
     val backupAndSelectLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
-        uri ?: return@rememberLauncherForActivityResult
+        if (uri == null) {
+            viewModel.onIntent(BackupConfigIntent.BackupDirectorySelectionCancelled)
+            return@rememberLauncherForActivityResult
+        }
         uri.takePersistablePermissionSafely(context)
         val path = if (uri.isContentScheme()) uri.toString() else uri.path.orEmpty()
         viewModel.onIntent(BackupConfigIntent.BackupDirectorySelected(path, runBackup = true))

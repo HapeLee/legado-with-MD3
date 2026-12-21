@@ -27,8 +27,9 @@ class RemoteBookWebDav(
     private val otherSettingsGateway get() = GlobalContext.get().get<OtherSettingsGateway>()
 
     init {
-        runBlocking {
-            WebDav(rootBookUrl, authorization).makeAsDir()
+        // 默认书库由 WebDAV 初始化流程验证过，独立配置的书库仍需自行准备。
+        if (serverID != null) {
+            runBlocking { WebDav(rootBookUrl, authorization).makeAsDir() }
         }
     }
 
