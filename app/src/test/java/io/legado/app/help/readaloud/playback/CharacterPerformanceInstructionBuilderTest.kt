@@ -40,7 +40,7 @@ class CharacterPerformanceInstructionBuilderTest {
     }
 
     @Test
-    fun `supports MiMo natural language performance direction`() {
+    fun `supports MiMo and Breeze natural language performance direction`() {
         val instruction = CharacterPerformanceInstructionBuilder.build(
             CloudTtsProviderType.Mimo,
             CharacterPerformanceProfile(
@@ -49,8 +49,18 @@ class CharacterPerformanceInstructionBuilderTest {
                 personality = "沉稳",
             ),
         )
+        val breezeInstruction = CharacterPerformanceInstructionBuilder.build(
+            CloudTtsProviderType.BreezeTts,
+            CharacterPerformanceProfile(
+                characterId = "character-2",
+                role = "female_lead",
+                personality = "温柔坚定",
+            ),
+        )
 
         assertTrue(instruction.contains("角色定位：男主角"))
         assertTrue(instruction.contains("性格特征：沉稳"))
+        assertTrue(breezeInstruction.contains("角色定位：女主角"))
+        assertTrue(breezeInstruction.contains("性格特征：温柔坚定"))
     }
 }

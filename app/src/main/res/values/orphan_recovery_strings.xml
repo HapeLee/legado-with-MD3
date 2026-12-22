@@ -45,7 +45,7 @@
     <string name="feature_orphan_recovery_current">Current text</string>
     <string name="feature_orphan_recovery_diff_large">Too large to compare here. Open either text tab to read it in full.</string>
     <string name="feature_orphan_recovery_replace">Replace cached text</string>
-    <string name="feature_orphan_recovery_replace_warning">Replace the current cached text for “%1$s”? The orphaned text will be kept. The replaced text will not be backed up.</string>
+    <string name="feature_orphan_recovery_replace_warning">Replace the current cached text for “%1$s”? The restored text will be kept as a manual edit across color changes. The orphaned text will be kept. The replaced text will not be backed up.</string>
     <string name="feature_orphan_recovery_restore_done">Chapter text restored. The original orphaned cache was kept.</string>
     <string name="feature_orphan_recovery_private">Unlock this book before accessing its cached text.</string>
     <string name="feature_orphan_recovery_busy_book">This book has a reader, read-aloud session, or download active or waiting. Finish it before restoring to the original book.</string>
@@ -78,12 +78,12 @@
     <string name="feature_orphan_recovery_result_changed">The chapter text has changed since recovery.</string>
     <string name="feature_orphan_recovery_restore_title">Also restore a chapter title</string>
     <string name="feature_orphan_recovery_restore_title_only">Restore chapter title only</string>
-    <string name="feature_orphan_recovery_title_only_confirmation">Rename “%1$s” to “%2$s”. The chapter text, position and URL stay the same.</string>
+    <string name="feature_orphan_recovery_title_only_confirmation">Rename “%1$s” to “%2$s”. The existing text will be kept as a manual edit. The position and URL stay the same.</string>
     <string name="feature_orphan_recovery_new_title">New title for the selected chapter</string>
     <string name="feature_orphan_recovery_title_manual">Confirm or enter the title to use.</string>
     <string name="feature_orphan_recovery_review_title">Check title and cache paths</string>
     <string name="feature_orphan_recovery_reviewed_title">New title: %1$s</string>
-    <string name="feature_orphan_recovery_title_confirmation">Rename “%1$s” to “%2$s” and restore the selected text. The chapter position and URL stay the same.</string>
+    <string name="feature_orphan_recovery_title_confirmation">Rename “%1$s” to “%2$s” and restore the selected text as a manual edit. The chapter position and URL stay the same.</string>
     <string name="feature_orphan_recovery_invalid_title">Enter a different, nonempty chapter title on one line.</string>
     <string name="feature_orphan_recovery_title_path_conflict">The new title has a conflicting cache file. Choose another title or restore text only.</string>
     <string name="feature_orphan_recovery_export_options">Export recovered chapters</string>

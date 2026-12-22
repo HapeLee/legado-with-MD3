@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -46,12 +47,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.menu.rememberCouiWindowBackdrop
@@ -467,19 +474,18 @@ fun AppModalBottomSheet(
     }
 }
 
-/** 各引擎共用的标题行：标题居中，两侧操作贴边；三者都没有时不占高度。 */
+/** 标题居中，两侧操作贴边；三者都没有时不占高度。 */
 @Composable
 private fun SheetHeader(
     title: String?,
     startAction: @Composable (() -> Unit)?,
     endAction: @Composable (() -> Unit)?,
     contentPaddingEnabled: Boolean,
-    modifier: Modifier = Modifier,
     titleContent: @Composable (String) -> Unit,
 ) {
     if (title.isNullOrEmpty() && startAction == null && endAction == null) return
     Box(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 16.dp),
         contentAlignment = Alignment.Center,
@@ -565,7 +571,7 @@ private fun SheetActionButton(action: SheetAction) {
     }
     Box(contentAlignment = Alignment.Center) {
         if (LegadoTheme.composeEngine == ComposeEngine.Coui && ThemeResolver.isCouiSupported()) {
-            // COUI 按钮只有一款尺寸，`compact` / `selected` 属于该引擎的已知降级。
+            // COUI 按钮沿用库的尺寸。
             CouiSheetActionButton(action.toCouiSheetButton(onClick))
         } else if (action.compact) {
             SmallTonalButton(
@@ -624,22 +630,29 @@ private fun ImmutableList<SheetMenuAction>.toAppActionGroups(): ImmutableList<Ap
 
 /**
  * COUI 的按钮槽要求 label 与 icon 二选一：文字优先，只有图标时把 contentDescription
- * 交给 Icon；`selected` 在 COUI 按钮上没有对应状态，属于已知差异。
+ * 交给 Icon。选中态通过按钮语义和图标强调色表达。
  */
 internal fun SheetAction.toCouiSheetButton(
     onClick: (() -> Unit)? = null,
 ): CouiSheetButton {
     val iconVector = icon
+    val isSelected = selected
     return CouiSheetButton(
         onClick = onClick ?: this.onClick ?: {},
         label = text ?: if (iconVector == null) contentDescription.orEmpty() else null,
         icon = if (text == null && iconVector != null) {
-            ({ Icon(iconVector, contentDescription = contentDescription) })
+            ({
+                Icon(
+                    imageVector = iconVector,
+                    contentDescription = contentDescription,
+                    tint = if (isSelected && enabled) CouiTheme.colorScheme.accent else LocalContentColor.current,
+                )
+            })
         } else {
             null
         },
         enabled = enabled,
-        modifier = modifier,
+        modifier = if (isSelected) modifier.semantics { this.selected = true } else modifier,
     )
 }
 
@@ -705,18 +718,19 @@ private fun CouiAppModalBottomSheet(
         },
         trailingButton = if (libraryToolbar) endSheetAction?.toCouiSheetButton() else null,
     ) {
+        if (hasHeader && !libraryToolbar) {
+            CouiSheetHeader(
+                title = sheetTitle,
+                startAction = startSlot,
+                endAction = endSlot,
+            )
+        }
         ProvideAppDensity {
             ProvideAppContentColor(LegadoTheme.colorScheme.onSurface) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(
-                            top = when {
-                                libraryToolbar -> 0.dp
-                                hasHeader -> CouiSheetDefaults.toolbarTopSpacing
-                                else -> 16.dp
-                            },
-                        )
+                        .padding(top = if (hasHeader) 0.dp else 16.dp)
                         .let {
                             if (contentPaddingEnabled) {
                                 it.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
@@ -727,27 +741,68 @@ private fun CouiAppModalBottomSheet(
                         .heightIn(max = maxHeight)
                         .then(modifier),
                 ) {
-                    if (!libraryToolbar) {
-                        SheetHeader(
-                            title = title,
-                            startAction = startSlot,
-                            endAction = endSlot,
-                            contentPaddingEnabled = contentPaddingEnabled,
-                            // COUI 工具栏的 50dp 高度；标题和操作在其中垂直居中。
-                            modifier = Modifier.heightIn(min = CouiSheetDefaults.toolbarHeight),
-                        ) { text ->
-                            CouiText(
-                                text = text,
-                                kind = CouiTextKind.SheetTitle,
-                                color = LegadoTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 56.dp),
-                            )
-                        }
-                    }
-
                     content()
                 }
             }
+        }
+    }
+}
+
+/** COUI 单按钮顶栏的测量规则，应用到需要组合多个操作的两侧插槽。 */
+@Composable
+internal fun CouiSheetHeader(
+    title: String?,
+    startAction: (@Composable () -> Unit)?,
+    endAction: (@Composable () -> Unit)?,
+) {
+    Layout(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                top = CouiSheetDefaults.toolbarTopSpacing,
+                start = CouiSheetDefaults.toolbarHorizontalPadding,
+                end = CouiSheetDefaults.toolbarHorizontalPadding,
+            ),
+        content = {
+            Box { startAction?.invoke() }
+            Box { endAction?.invoke() }
+            // 对齐库内部的 SheetToolbar 标题高度与上下留白。
+            Box(
+                modifier = Modifier
+                    .padding(vertical = 12.dp)
+                    .heightIn(min = 26.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (title != null) {
+                    CouiText(
+                        text = title,
+                        kind = CouiTextKind.SheetTitle,
+                        color = CouiDialogDefaults.themeColors(CouiTheme.isDark).title,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                }
+            }
+        },
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val titleGap = 4.dp.roundToPx()
+        val actionConstraints = Constraints(
+            maxWidth = (width / 2 - titleGap).coerceAtLeast(0),
+            maxHeight = constraints.maxHeight,
+        )
+        val start = measurables[0].measure(actionConstraints)
+        val end = measurables[1].measure(actionConstraints)
+        val titleInset = maxOf(start.width, end.width) + titleGap
+        val titlePlaceable = measurables[2].measure(
+            Constraints(maxWidth = (width - 2 * titleInset).coerceAtLeast(0), maxHeight = constraints.maxHeight)
+        )
+        val height = constraints.constrainHeight(
+            maxOf(CouiSheetDefaults.toolbarHeight.roundToPx(), start.height, end.height, titlePlaceable.height)
+        )
+        layout(width, height) {
+            start.placeRelative(0, (height - start.height) / 2)
+            end.placeRelative(width - end.width, (height - end.height) / 2)
+            titlePlaceable.placeRelative((width - titlePlaceable.width) / 2, (height - titlePlaceable.height) / 2)
         }
     }
 }

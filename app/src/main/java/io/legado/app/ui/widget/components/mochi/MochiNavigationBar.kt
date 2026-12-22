@@ -35,7 +35,7 @@ internal fun AppMochiNavigationBar(
     glass: Boolean = false,
 ) {
     val uiConfig = LocalAppUiConfiguration.current
-    val isEInkTheme = uiConfig.appShell.eInkGlobalMode || uiConfig.theme.appTheme == "4"
+    val isEInkTheme = uiConfig.isEInkTheme
     val outlineColor = LegadoTheme.colorScheme.outline
     val eInkColors = if (isEInkTheme) {
         MochiTabBarDefaults.colors(

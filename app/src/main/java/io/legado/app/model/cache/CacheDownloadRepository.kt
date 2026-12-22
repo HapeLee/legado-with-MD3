@@ -7,6 +7,8 @@ import io.legado.app.data.entities.BookSource
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.coroutine.Coroutine
+import io.legado.app.model.webBook.ChapterContentResult
+import io.legado.app.model.webBook.DEFAULT_CHAPTER_THEME_ATTEMPTS
 import io.legado.app.model.webBook.WebBook
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -19,15 +21,24 @@ class CacheDownloadRepository {
         return appDb.bookChapterDao.getChapter(bookUrl, index)
     }
 
-    fun hasImageContent(book: Book, chapter: BookChapter, explicitDownload: Boolean = false): Boolean {
-        return if (explicitDownload) BookHelp.hasExplicitImageContent(book, chapter) else BookHelp.hasImageContent(book, chapter)
+    fun hasImageContent(
+        book: Book,
+        chapter: BookChapter,
+        explicitDownload: Boolean = false,
+        themeFingerprint: String? = null,
+    ): Boolean {
+        return if (explicitDownload) {
+            BookHelp.hasExplicitImageContent(book, chapter, themeFingerprint)
+        } else {
+            BookHelp.hasImageContent(book, chapter, themeFingerprint)
+        }
     }
 
-    fun hasContent(book: Book, chapter: BookChapter): Boolean {
-        return BookHelp.hasContent(book, chapter)
+    fun hasContent(book: Book, chapter: BookChapter, themeFingerprint: String?): Boolean {
+        return BookHelp.hasContent(book, chapter, themeFingerprint)
     }
 
-    fun saveCachedImagesTask(
+    internal fun saveCachedImagesTask(
         scope: CoroutineScope,
         context: CoroutineContext,
         bookSource: BookSource,
@@ -36,28 +47,31 @@ class CacheDownloadRepository {
         start: CoroutineStart = CoroutineStart.LAZY,
         onProgress: (suspend (completed: Int, total: Int) -> Unit)? = null,
         explicitDownload: Boolean = false,
-    ): Coroutine<Unit> {
+        themeFingerprint: String? = null,
+    ): Coroutine<ChapterContentResult> {
         return Coroutine.async(scope, context, start = start, executeContext = context) {
-            saveCachedImagesAwait(bookSource, book, chapter, onProgress, explicitDownload)
+            saveCachedImagesAwait(bookSource, book, chapter, onProgress, explicitDownload, themeFingerprint)
         }
     }
 
-    suspend fun saveCachedImagesAwait(
+    internal suspend fun saveCachedImagesAwait(
         bookSource: BookSource,
         book: Book,
         chapter: BookChapter,
         onProgress: (suspend (completed: Int, total: Int) -> Unit)? = null,
         explicitDownload: Boolean = false,
-    ) {
-        val content = BookHelp.getContent(book, chapter)
+        themeFingerprint: String? = null,
+    ): ChapterContentResult {
+        val content = BookHelp.getContent(book, chapter, themeFingerprint)
             ?: throw NoStackTraceException("${book.name} ${chapter.title} 图片缓存未完成：缺少正文")
         val failures = BookHelp.saveImages(bookSource, book, chapter, content, 1, onProgress, explicitDownload)
         if (!BookHelp.isChapterImageCacheComplete(book, chapter, failures)) {
             throw NoStackTraceException("${book.name} ${chapter.title} 图片缓存未完成")
         }
+        return ChapterContentResult(content, themeFingerprint)
     }
 
-    fun downloadContentTask(
+    internal fun downloadContentTask(
         scope: CoroutineScope,
         bookSource: BookSource,
         book: Book,
@@ -66,43 +80,24 @@ class CacheDownloadRepository {
         start: CoroutineStart = CoroutineStart.LAZY,
         executeContext: CoroutineContext = context,
         semaphore: Semaphore? = null,
-    ): Coroutine<String> {
-        return WebBook.getContent(
-            scope = scope,
-            bookSource = bookSource,
-            book = book,
-            bookChapter = chapter,
-            context = context,
-            start = start,
-            executeContext = executeContext,
-            semaphore = semaphore,
-        )
-    }
-
-    fun cacheContentTask(
-        scope: CoroutineScope,
-        bookSource: BookSource,
-        book: Book,
-        chapter: BookChapter,
-        context: CoroutineContext,
-        start: CoroutineStart = CoroutineStart.LAZY,
-        executeContext: CoroutineContext = context,
-    ): Coroutine<String> {
+        maxThemeAttempts: Int = DEFAULT_CHAPTER_THEME_ATTEMPTS,
+    ): Coroutine<ChapterContentResult> {
         return Coroutine.async(
             scope = scope,
             context = context,
             start = start,
             executeContext = executeContext,
+            semaphore = semaphore,
         ) {
-            WebBook.getContentAwait(bookSource, book, chapter)
+            WebBook.getChapterContentResult(bookSource, book, chapter, maxAttempts = maxThemeAttempts)
         }
     }
 
-    suspend fun downloadContentAwait(
+    internal suspend fun downloadContentAwait(
         bookSource: BookSource,
         book: Book,
         chapter: BookChapter,
-    ): String {
-        return WebBook.getContentAwait(bookSource, book, chapter)
+    ): ChapterContentResult {
+        return WebBook.getChapterContentResult(bookSource, book, chapter)
     }
 }

@@ -2,9 +2,12 @@ package io.legado.app.ui.book.read
 
 import android.content.Context
 import io.legado.app.R
+import io.legado.app.data.entities.Book
+import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.repository.BookRepository
 import io.legado.app.constant.AppLog
 import io.legado.app.help.book.BookHelp
+import io.legado.app.help.book.ChapterCacheTheme
 import io.legado.app.model.ReadBook
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +36,7 @@ class ReadBookCacheDelegate(
     /** 统计范围预览：全书已缓存章数 + 范围内仍缺正文的章数。 */
     fun previewRange(startIndex: Int, endIndex: Int) {
         val book = ReadBook.book ?: return
+        val themeFingerprint = ChapterCacheTheme.current(ReadBook.bookSource)?.fingerprint
         scope.launch {
             val preview = try {
                 withContext(Dispatchers.IO) {
@@ -40,7 +44,7 @@ class ReadBookCacheDelegate(
                     var cached = 0
                     var pending = 0
                     for (chapter in chapters) {
-                        val hasContent = chapter.isVolume || BookHelp.hasContent(book, chapter)
+                        val hasContent = chapter.isVolume || BookHelp.hasContent(book, chapter, themeFingerprint)
                         if (hasContent) {
                             cached++
                         } else if (chapter.index in startIndex..endIndex) {
@@ -68,13 +72,14 @@ class ReadBookCacheDelegate(
     fun downloadRange(startIndex: Int, endIndex: Int) {
         val book = ReadBook.book ?: return
         if (endIndex < startIndex) return
+        val themeFingerprint = ChapterCacheTheme.current(ReadBook.bookSource)?.fingerprint
         scope.launch {
             val indices = try {
                 withContext(Dispatchers.IO) {
                     bookRepository.getChapters(book.bookUrl, startIndex, endIndex)
                         .asSequence()
                         .filterNot { it.isVolume }
-                        .filterNot { BookHelp.hasExplicitImageContent(book, it) }
+                        .filterNot { isChapterFullyCachedForTheme(book, it, themeFingerprint) }
                         .map { it.index }
                         .toList()
                 }
@@ -96,3 +101,9 @@ class ReadBookCacheDelegate(
         }
     }
 }
+
+internal fun isChapterFullyCachedForTheme(
+    book: Book,
+    chapter: BookChapter,
+    themeFingerprint: String?,
+): Boolean = BookHelp.hasExplicitImageContent(book, chapter, themeFingerprint)

@@ -2,6 +2,7 @@ package io.legado.app.domain.usecase
 
 import io.legado.app.domain.gateway.WebDavBackupGateway
 import io.legado.app.domain.model.WebDavBackup
+import kotlinx.coroutines.CancellationException
 
 class WebDavBackupUseCase(
     private val webDavBackupGateway: WebDavBackupGateway
@@ -14,9 +15,12 @@ class WebDavBackupUseCase(
         webDavBackupGateway.syncConfig()
     }
 
-    suspend fun test(): Boolean {
-        webDavBackupGateway.syncConfig()
-        return webDavBackupGateway.test()
+    suspend fun test(): Boolean = try {
+        webDavBackupGateway.test()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
     }
 
     suspend fun backup() {

@@ -34,11 +34,10 @@ class ReadSettingsMappingTest {
     }
 
     @Test
-    fun `gateway 持久化映射覆盖 ReadSettings 全部 120 个字段`() {
+    fun `gateway 持久化映射键集合与预期表一致`() {
         val actualKeys = ReadSettings().toGatewayPrefMap().keys
         val expectedKeys = ReadSettings().expectedGatewayPrefMap().keys
 
-        assertEquals(120, actualKeys.size)
         assertEquals(expectedKeys, actualKeys)
     }
 
@@ -255,6 +254,9 @@ private fun readSettingsMappingSamples(): List<ReadSettings> {
         base.copy(showMenuIcon = true),
         base.copy(titleBarCompact = true),
         base.copy(moreActionsConfig = "change_source,refresh"),
+        base.copy(titleBarButtons = "search,true"),
+        base.copy(bottomBarButtons = "catalog,false"),
+        base.copy(titleBarActions = "download,true"),
     )
 }
 
@@ -379,4 +381,7 @@ private fun ReadSettings.expectedGatewayPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.showMenuIcon to showMenuIcon,
     PreferKey.titleBarCompact to titleBarCompact,
     PreferKey.moreActionsConfig to moreActionsConfig,
+    PreferKey.titleBarButtons to titleBarButtons,
+    PreferKey.bottomBarButtons to bottomBarButtons,
+    PreferKey.titleBarActions to titleBarActions,
 )

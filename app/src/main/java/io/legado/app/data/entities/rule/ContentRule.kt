@@ -21,7 +21,8 @@ data class ContentRule(
     var imageDecode: String? = null, //图片bytes二次解密js, 返回解密后的bytes
     var payAction: String? = null,    //购买操作,js或者包含{{js}}的url
     /**  监听到事件后执行的回调js代码  **/
-    var callBackJs: String? = null
+    var callBackJs: String? = null,
+    var themeAware: Boolean = false,
 ) : Parcelable {
 
 

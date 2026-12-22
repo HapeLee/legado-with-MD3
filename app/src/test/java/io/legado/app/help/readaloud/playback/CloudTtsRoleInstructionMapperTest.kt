@@ -36,12 +36,22 @@ class CloudTtsRoleInstructionMapperTest {
     }
 
     @Test
-    fun `supports MiMo thought direction`() {
+    fun `supports MiMo Breeze and Fish Audio thought direction`() {
         val instruction = CloudTtsRoleInstructionMapper.map(
             CloudTtsProviderType.Mimo,
             SpeechRoleType.Thought,
         )
+        val breezeInstruction = CloudTtsRoleInstructionMapper.map(
+            CloudTtsProviderType.BreezeTts,
+            SpeechRoleType.Thought,
+        )
+        val fishInstruction = CloudTtsRoleInstructionMapper.map(
+            CloudTtsProviderType.FishAudio,
+            SpeechRoleType.Thought,
+        )
 
         assertTrue(instruction.contains("internal-monologue"))
+        assertTrue(breezeInstruction.contains("internal-monologue"))
+        assertEquals("[whisper]", fishInstruction)
     }
 }

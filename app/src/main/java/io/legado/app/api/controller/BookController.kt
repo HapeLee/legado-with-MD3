@@ -19,6 +19,7 @@ import io.legado.app.data.entities.BookSource
 import io.legado.app.help.AppWebDav
 import io.legado.app.help.CacheManager
 import io.legado.app.help.book.BookHelp
+import io.legado.app.help.book.ChapterCacheTheme
 import io.legado.app.help.book.ContentProcessor
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.isLocalManga
@@ -128,7 +129,7 @@ object BookController {
         this.bookUrl = bookUrl
         val bitmap = runBlocking {
             ImageProvider.cacheImage(book, src, bookSource)
-            ImageProvider.getImage(book, src, width)
+            ImageProvider.loadReaderBitmap(book, src, bookSource, width)
         }
         return returnData.setData(bitmap)
     }
@@ -234,15 +235,15 @@ object BookController {
                 false, settings.adaptSpecialStyle, AndroidReaderHtmlSemanticTextResolver, labels)
             returnData.setData(ReaderWebChapter.fromSource(source))
         }
-        var content: String? = BookHelp.getContent(book, chapter)
+        val bookSource = if (book.isLocal) null else appDb.bookSourceDao.getBookSource(book.origin)
+        val fingerprint = ChapterCacheTheme.current(bookSource)?.fingerprint
+        val content = BookHelp.getContent(book, chapter, fingerprint)
         if (content != null) {
             return response(content)
         }
-        val bookSource = appDb.bookSourceDao.getBookSource(book.origin)
-            ?: return returnData.setErrorMsg("未找到书源")
+        if (bookSource == null) return returnData.setErrorMsg("未找到书源")
         try {
-            content = runBlocking { WebBook.getContentAwait(bookSource, book, chapter) }
-            response(content)
+            response(runBlocking { WebBook.getContentAwait(bookSource, book, chapter) })
         } catch (e: Exception) {
             returnData.setErrorMsg(e.stackTraceStr)
         }

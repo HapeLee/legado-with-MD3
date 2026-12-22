@@ -12,9 +12,7 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.onCompletion
@@ -36,6 +34,7 @@ data class SearchContentUiState(
     val historyOnlyThisBook: Boolean = true,
     val shouldAutoScroll: Boolean = false,
     val isEInkMode: Boolean = false,
+    val resultOpened: Boolean = false,
 )
 
 sealed interface SearchContentIntent {
@@ -51,18 +50,6 @@ sealed interface SearchContentIntent {
     data object StopSearch : SearchContentIntent
     data object MarkAutoScrollDone : SearchContentIntent
     data class OpenResult(val result: SearchResult) : SearchContentIntent
-    data object LeaveSearch : SearchContentIntent
-}
-
-sealed interface SearchContentEffect {
-    data object NavigateBack : SearchContentEffect
-}
-
-sealed interface SearchContentState {
-    data object Loading : SearchContentState
-    data object History : SearchContentState
-    data object EmptyResult : SearchContentState
-    data class Error(val throwable: Throwable) : SearchContentState
 }
 
 class SearchContentViewModel(
@@ -81,7 +68,7 @@ class SearchContentViewModel(
      * 从阅读页选中文字进入时，这次查询是用户主动发起的，允许记入历史；
      * 其余情况（恢复上次会话、输入过程中的自动搜索）只做预览，不污染历史。
      */
-    private val initialSearchSubmitted = initialSearchWord != null
+    private val initialQuery = initialSearchWord
 
     private val _uiState = MutableStateFlow(
         SearchContentUiState(
@@ -89,17 +76,13 @@ class SearchContentViewModel(
             replaceEnabled = restoredSession?.replaceEnabled ?: false,
             regexReplace = restoredSession?.regexReplace ?: false,
             shouldAutoScroll = searchResultIndex > 0,
-            isEInkMode = appUiConfigurationGateway.currentConfiguration.theme.appTheme == "4",
+            isEInkMode = appUiConfigurationGateway.currentConfiguration.isEInkTheme,
         )
     )
     val uiState = _uiState.asStateFlow()
 
-    private val _effects = MutableSharedFlow<SearchContentEffect>(extraBufferCapacity = 16)
-    val effects = _effects.asSharedFlow()
-
     private var searchJob: Job? = null
     private var historyJob: Job? = null
-    private var resultOpened = false
 
     /**
      * 每次发起/停止搜索自增。被取消的旧任务仍会执行 `onCompletion` / `catch`，
@@ -111,7 +94,7 @@ class SearchContentViewModel(
         initBook()
         viewModelScope.launch {
             appUiConfigurationGateway.configuration.collect { config ->
-                _uiState.update { it.copy(isEInkMode = config.theme.appTheme == "4") }
+                _uiState.update { it.copy(isEInkMode = config.isEInkTheme) }
             }
         }
     }
@@ -119,6 +102,7 @@ class SearchContentViewModel(
     fun onIntent(intent: SearchContentIntent) {
         when (intent) {
             is SearchContentIntent.UpdateQuery -> {
+                if (intent.value == _uiState.value.searchQuery) return
                 _uiState.update { it.copy(searchQuery = intent.value) }
                 executeSearch()
             }
@@ -149,14 +133,13 @@ class SearchContentViewModel(
             SearchContentIntent.MarkAutoScrollDone ->
                 _uiState.update { it.copy(shouldAutoScroll = false) }
             is SearchContentIntent.OpenResult -> openResult(intent.result)
-            SearchContentIntent.LeaveSearch -> leaveSearch()
         }
     }
 
     private fun initBook() {
         viewModelScope.launch {
-            val state = _uiState.value
             val book = bookRepository.getBook(bookUrl)
+            val state = _uiState.value
             val cachedResults = searchContentRepository.getCache(
                 book,
                 state.searchQuery,
@@ -172,7 +155,7 @@ class SearchContentViewModel(
             }
             observeHistory()
             if (cachedResults.isNullOrEmpty() && state.searchQuery.isNotBlank()) {
-                executeSearch(recordHistory = initialSearchSubmitted)
+                executeSearch(recordHistory = state.searchQuery == initialQuery)
             }
         }
     }
@@ -262,26 +245,17 @@ class SearchContentViewModel(
         _uiState.update { it.copy(isSearching = false) }
     }
 
-    private fun leaveSearch() {
-        searchGeneration += 1
-        searchJob?.cancel()
-        if (!resultOpened) SearchContentResult.clearResults(bookUrl)
-        _uiState.update {
-            it.copy(
-                searchQuery = "",
-                isSearching = false,
-                searchResults = persistentListOf(),
-                error = null,
-            )
-        }
+    override fun onCleared() {
+        if (!_uiState.value.resultOpened) SearchContentResult.clearResults(bookUrl)
     }
 
     private fun openResult(result: SearchResult) {
-        stopSearch()
-        val results = _uiState.value.searchResults
+        val state = _uiState.value
+        if (state.resultOpened) return
+        val results = state.searchResults
         val index = results.indexOf(result)
         if (index < 0) return
-        resultOpened = true
+        stopSearch()
         SearchContentResult.emitResult(
             SearchContentResult.Result(
                 bookUrl = bookUrl,
@@ -290,6 +264,6 @@ class SearchContentViewModel(
                 query = result.query,
             )
         )
-        _effects.tryEmit(SearchContentEffect.NavigateBack)
+        _uiState.update { it.copy(resultOpened = true) }
     }
 }

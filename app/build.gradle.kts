@@ -39,6 +39,37 @@ val enableAbiSplits = providers.gradleProperty("enableAbiSplits")
     .map(String::toBoolean)
     .getOrElse(true)
 
+// 本地安装过前端依赖时从源码构建，未安装时保留纯 Android 构建方式。
+// GitHub Actions 已在打包前独立构建并同步前端，避免在这里重复构建。
+val webDir = rootProject.file("modules/web")
+val pnpmExecutable = if (System.getProperty("os.name").startsWith("Windows")) "pnpm.cmd" else "pnpm"
+val buildLocalWeb = providers.gradleProperty("buildWeb").map(String::toBoolean)
+    .getOrElse(!providers.environmentVariable("GITHUB_ACTIONS").isPresent &&
+        webDir.resolve("node_modules/vite/package.json").isFile &&
+        providers.environmentVariable("PATH").orNull.orEmpty().split(File.pathSeparator)
+            .any { File(it, pnpmExecutable).isFile })
+val localAssets = layout.buildDirectory.dir("generated/localWebAssets")
+if (buildLocalWeb) {
+    val buildWeb = tasks.register<Exec>("buildLocalWeb") {
+        workingDir(webDir)
+        commandLine(pnpmExecutable, "build")
+        // 内置前端跟随应用服务地址，不携带开发机的配置，也不触发 CI 的源码资源同步。
+        environment("VITE_API", "")
+        environment("GITHUB_ENV", "")
+        inputs.files(fileTree(webDir) {
+            exclude("node_modules/**", "dist/**", "coverage/**", "*.tsbuildinfo")
+        })
+        outputs.dir(webDir.resolve("dist"))
+    }
+    val prepareAssets = tasks.register<Sync>("prepareLocalWebAssets") {
+        dependsOn(buildWeb)
+        from("src/main/assets") { exclude("web/vue/**") }
+        from(webDir.resolve("dist")) { into("web/vue") }
+        into(localAssets)
+    }
+    tasks.named("preBuild") { dependsOn(prepareAssets) }
+}
+
 android {
     // Compose 1.13.0-beta01 要求 compileSdk >= 37.1；Miuix 0.9.5-beta01 的 AAR 元数据进一步要求 37.2
     // （android-37.0/37.1 会被 checkAarMetadata 拒绝）。
@@ -171,6 +202,12 @@ android {
     }
 
     sourceSets {
+        if (buildLocalWeb) {
+            getByName("main").assets.directories.apply {
+                clear()
+                add(localAssets.get().asFile.absolutePath)
+            }
+        }
         getByName("androidTest").assets.directories.add("$projectDir/schemas")
     }
 
@@ -218,6 +255,7 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.androidx.runner)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     androidTestImplementation(libs.bundles.androidTest)
     implementation(libs.kotlin.stdlib)
@@ -376,7 +414,19 @@ dependencies {
 // shadow looper 判定长按阈值与预测式返回的时序：前一个类留下的调度队列会让后一个类推不到阈值；
 // 多个 fork 并发抢 CPU 时，动画协程赶不上断言（`progress` 停在起始值、`running=false`），
 // 同一套代码会在不同批次的类上随机报错。隔离与串行是这类用例成立的前提。
+//
+// Robolectric 不用 Gradle 的仓库配置：它自己的 MavenArtifactFetcher 直接去 repo1.maven.org 取
+// `android-all-instrumented`（每个 SDK 一份，几十 MB），也没有重试。GitHub runner 的出口 IP 被
+// Central 限流（HTTP 429）时，整套 Robolectric 用例会以 `Failed to fetch maven artifact` 失败，
+// 与编译无关（2026-12-08 的 Verify 就是这样红的）。默认改走 Google 的 Maven Central 镜像，
+// 产物坐标一致、本地 ~/.m2 已缓存时不触网；需要换源时用 -ProbolectricRepoUrl / -ProbolectricRepoId 覆盖。
+val robolectricRepoUrl = providers.gradleProperty("probolectricRepoUrl").orNull
+    ?: "https://maven-central.storage-download.googleapis.com/maven2"
+val robolectricRepoId = providers.gradleProperty("probolectricRepoId").orNull ?: "central"
+
 tasks.withType<Test>().configureEach {
     forkEvery = 1
     maxParallelForks = 1
+    systemProperty("robolectric.dependency.repo.url", robolectricRepoUrl)
+    systemProperty("robolectric.dependency.repo.id", robolectricRepoId)
 }

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.legado.app.R
 import io.legado.app.domain.gateway.AiProfileGateway
+import io.legado.app.domain.model.AiPromptTemplate
 import io.legado.app.domain.model.AiTaskType
 import io.legado.app.domain.model.TranslationConstants
 import io.legado.app.utils.toastOnUi
@@ -30,15 +31,14 @@ class AiPromptConfigViewModel(
         val taskType: String,
         val nameResId: Int,
         val descResId: Int,
-        val defaultPromptResId: Int
+        val defaultPromptResId: Int? = null
     )
 
     private val taskPromptMetas = listOf(
         TaskPromptMeta(
             taskType = AiTaskType.CHAT,
             nameResId = R.string.ai_prompt_task_chat,
-            descResId = R.string.ai_prompt_task_chat_desc,
-            defaultPromptResId = R.string.ai_prompt_default_chat
+            descResId = R.string.ai_prompt_task_chat_desc
         ),
         TaskPromptMeta(
             taskType = AiTaskType.TRANSLATE_CHAPTER,
@@ -85,7 +85,7 @@ class AiPromptConfigViewModel(
     )
 
     private fun resolveDefaultPrompt(meta: TaskPromptMeta): String {
-        return appCtx.getString(meta.defaultPromptResId)
+        return meta.defaultPromptResId?.let { appCtx.getString(it) } ?: AiPromptTemplate.DEFAULT_CHAT
     }
 
     init {
@@ -99,7 +99,11 @@ class AiPromptConfigViewModel(
                     nameResId = meta.nameResId,
                     descResId = meta.descResId,
                     defaultPrompt = defaultPrompt,
-                    currentPrompt = config?.promptTemplate ?: defaultPrompt
+                    currentPrompt = if (meta.taskType == AiTaskType.CHAT) {
+                        AiPromptTemplate.resolveChat(config?.promptTemplate)
+                    } else {
+                        config?.promptTemplate ?: defaultPrompt
+                    }
                 )
             }
             _uiState.update {
@@ -147,17 +151,18 @@ class AiPromptConfigViewModel(
         viewModelScope.launch {
             runCatching {
                 val existingConfig = aiProfileGateway.getTaskPreset(taskType)
-                aiProfileGateway.saveTaskPreset(
+                val savedConfig = aiProfileGateway.saveTaskPreset(
                     taskType = taskType,
                     promptTemplate = prompt,
                     temperature = existingConfig?.params?.temperature
                         ?: TranslationConstants.DEFAULT_TEMPERATURE,
                     maxOutputTokens = existingConfig?.params?.maxOutputTokens ?: 0
                 )
+                val currentPrompt = if (taskType == AiTaskType.CHAT) savedConfig.promptTemplate else prompt
                 _uiState.update { current ->
                     current.copy(
                         items = current.items.map {
-                            if (it.taskType == taskType) it.copy(currentPrompt = prompt) else it
+                            if (it.taskType == taskType) it.copy(currentPrompt = currentPrompt) else it
                         }.toImmutableList(),
                         activeDialog = null
                     )

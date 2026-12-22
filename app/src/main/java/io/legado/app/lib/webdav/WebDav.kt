@@ -14,6 +14,7 @@ import io.legado.app.utils.findNS
 import io.legado.app.utils.findNSPrefix
 import io.legado.app.utils.printOnDebug
 import io.legado.app.utils.toRequestBody
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -293,59 +294,65 @@ open class WebDav(
         return list
     }
 
-    /**
-     * 文件是否存在
-     */
-    suspend fun exists(): Boolean {
-        val url = httpUrl ?: return false
-        return kotlin.runCatching {
-            return webDavClient.newCallResponse {
-                url(url)
-                addHeader("Depth", "0")
-                val requestBody = EXISTS.toRequestBody("application/xml".toMediaType())
-                method("PROPFIND", requestBody)
-            }.use { it.isSuccessful }
-        }.onFailure {
-            currentCoroutineContext().ensureActive()
-        }.getOrDefault(false)
+    private suspend fun probe(): Response {
+        val target = httpUrl ?: throw WebDavException("WebDAV 地址无效")
+        return webDavClient.newCallResponse {
+            url(target)
+            addHeader("Depth", "0")
+            method("PROPFIND", EXISTS.toRequestBody("application/xml".toMediaType()))
+        }
     }
 
-    /**
-     * 检查用户名密码是否有效
-     */
-    suspend fun check(): Boolean {
-        return kotlin.runCatching {
-            webDavClient.newCallResponse {
-                url(url)
-                addHeader("Depth", "0")
-                val requestBody = EXISTS.toRequestBody("application/xml".toMediaType())
-                method("PROPFIND", requestBody)
-            }.use { it.code != 401 }
-        }.onFailure {
-            currentCoroutineContext().ensureActive()
-        }.getOrDefault(true)
+    /** 文件存在性查询仍允许普通文件，连接测试则必须确认响应是 WebDAV 目录。 */
+    suspend fun exists(): Boolean = try {
+        probe().use { it.isSuccessful }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        currentCoroutineContext().ensureActive()
+        false
     }
 
-    /**
-     * 根据自己的URL，在远程处创建对应的文件夹
-     * @return 是否创建成功
-     */
-    suspend fun makeAsDir(): Boolean {
-        val url = httpUrl ?: return false
-        //防止报错
-        return kotlin.runCatching {
-            if (!exists()) {
-                webDavClient.newCallResponse {
-                    url(url)
-                    method("MKCOL", null)
-                }.use {
-                    checkResult(it)
-                }
-            }
-        }.onFailure {
-            currentCoroutineContext().ensureActive()
-            AppLog.put("WebDav创建目录失败\n${it.localizedMessage}", it)
-        }.isSuccess
+    /** 只有明确的 404 才允许创建目录，鉴权失败、断网和非 WebDAV 响应都要中止。 */
+    private suspend fun directoryExists(): Boolean = probe().use { response ->
+        if (response.code == 404) return@use false
+        checkResult(response)
+        if (!isWebDavCollection(response.body.string())) {
+            throw WebDavException("未收到有效的 WebDAV 目录响应")
+        }
+        true
+    }
+
+    suspend fun check(): Boolean = try {
+        directoryExists()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        currentCoroutineContext().ensureActive()
+        false
+    }
+
+    internal suspend fun ensureDirectory() {
+        if (directoryExists()) return
+        webDavClient.newCallResponse {
+            url(httpUrl ?: throw WebDavException("WebDAV 地址无效"))
+            method("MKCOL", null)
+        }.use { response ->
+            // 并发创建时服务器可能返回 405，最终仍以再次查询到目录为准。
+            if (response.code != 405) checkResult(response)
+        }
+        if (!directoryExists()) throw WebDavException("WebDAV 目录创建后仍不可访问")
+    }
+
+    suspend fun makeAsDir(): Boolean = try {
+        ensureDirectory()
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        currentCoroutineContext().ensureActive()
+        AppLog.put("WebDav创建目录失败\n${e.localizedMessage}", e)
+        false
     }
 
     /**
@@ -509,4 +516,21 @@ open class WebDav(
         }
     }
 
+}
+
+/** 兼容默认命名空间和带前缀的 DAV 响应，排除登录页和仅包含失败属性的多状态响应。 */
+internal fun isWebDavCollection(xml: String): Boolean {
+    val root = Jsoup.parse(xml, Parser.xmlParser()).children().first() ?: return false
+    if (root.tagName().substringAfter(':') != "multistatus") return false
+    val prefix = root.tagName().removeSuffix("multistatus")
+    val xmlns = if (prefix.isEmpty()) "xmlns" else "xmlns:" + prefix.removeSuffix(":")
+    if (root.attr(xmlns) != "DAV:") return false
+    val response = root.getElementsByTag(prefix + "response").first() ?: return false
+    if (response.getElementsByTag(prefix + "href").text().isBlank()) return false
+    return response.getElementsByTag(prefix + "propstat").any { propstat ->
+        val status = propstat.getElementsByTag(prefix + "status").text()
+        val type = propstat.getElementsByTag(prefix + "resourcetype").first()
+        status.split(' ').getOrNull(1) == "200" &&
+            type?.getElementsByTag(prefix + "collection")?.isNotEmpty() == true
+    }
 }

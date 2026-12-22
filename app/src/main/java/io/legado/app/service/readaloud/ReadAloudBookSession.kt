@@ -150,7 +150,7 @@ class ReadAloudBookSession : KoinComponent {
             val content = translated ?: cachedContent ?: BookHelp.getContent(book, chapter)
                 ?: CacheDownloadRepository().downloadContentAwait(
                     requireNotNull(request.bookSource) { "没有书源" }, book, chapter,
-                )
+                ).content
             val processor = ContentProcessor.get(book.name, book.origin)
             val displayTitle = chapter.getDisplayTitle(
                 processor.getTitleReplaceRules(),

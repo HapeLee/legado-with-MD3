@@ -107,7 +107,7 @@ fun MiuixThemeWrapper(
 ) {
     val configuration = LocalAppUiConfiguration.current
     val themeSettings = configuration.theme
-    val isEInkTheme = configuration.appShell.eInkGlobalMode || themeSettings.appTheme == "4"
+    val isEInkTheme = configuration.isEInkTheme
     val useMiuixMonet = themeSettings.useMiuixMonet
     val paletteStyleValue = themeSettings.paletteStyle
     val materialVersion = themeSettings.materialVersion

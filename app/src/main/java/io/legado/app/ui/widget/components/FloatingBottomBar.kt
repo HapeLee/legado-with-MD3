@@ -161,7 +161,7 @@ fun FloatingBottomBar(
     val menuAlpha = ((compactProgress - 0.35f) / 0.65f).coerceIn(0f, 1f)
     val isInLightTheme = !LegadoTheme.isDark
     val themeSettings = LocalAppUiConfiguration.current.theme
-    val isEInkTheme = themeSettings.appTheme == "4"
+    val isEInkTheme = themeSettings.isEInkAppTheme
     val engine = LegadoTheme.composeEngine
     val isCoui = engine == ComposeEngine.Coui
     val couiNavigation = LocalCouiFloatingNavigation.current

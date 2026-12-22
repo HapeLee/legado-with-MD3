@@ -151,12 +151,7 @@ class ReadContentEditDelegate(
             val book = ReadBook.book ?: return@async
             val chapter = host.findChapter(book.bookUrl, ReadBook.durChapterIndex)
                 ?: return@async
-            val title = chapterTitle.trim()
-            if (title.isNotEmpty() && title != chapter.title) {
-                // 章名先写：本地 TXT 的写回（saveText → saveToLocalTxt）用 chapter.title 当段首标题
-                BookHelp.saveChapterTitle(chapter, title)
-            }
-            BookHelp.saveText(book, chapter, text, saveToSource)
+            BookHelp.saveEditedText(book, chapter, text, saveToSource, chapterTitle.trim())
             ReadBook.loadContent(ReadBook.durChapterIndex, resetPageOffset = false)
         }
     }

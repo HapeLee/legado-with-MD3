@@ -33,4 +33,44 @@ class BookInfoBackdropStyleTest {
             resolveBookInfoBackdropStyle(ThemeConfig.BOOK_INFO_BACKGROUND_COVER_HIDDEN)
         )
     }
+
+    @Test
+    fun eInkModeDisablesBlurAndSeedOverlayAndWashesOutVisibleCover() {
+        assertEquals(
+            BookInfoBackdropStyle(
+                showCover = true,
+                blurCover = false,
+                applySeedOverlay = false,
+                washoutCover = true,
+            ),
+            resolveBookInfoBackdropStyle(
+                ThemeConfig.BOOK_INFO_BACKGROUND_BLUR_ON,
+                isEInkMode = true,
+            )
+        )
+        assertEquals(
+            BookInfoBackdropStyle(
+                showCover = true,
+                blurCover = false,
+                applySeedOverlay = false,
+                washoutCover = true,
+            ),
+            resolveBookInfoBackdropStyle(
+                ThemeConfig.BOOK_INFO_BACKGROUND_BLUR_OFF,
+                isEInkMode = true,
+            )
+        )
+        assertEquals(
+            BookInfoBackdropStyle(
+                showCover = false,
+                blurCover = false,
+                applySeedOverlay = false,
+                washoutCover = false,
+            ),
+            resolveBookInfoBackdropStyle(
+                ThemeConfig.BOOK_INFO_BACKGROUND_COVER_HIDDEN,
+                isEInkMode = true,
+            )
+        )
+    }
 }

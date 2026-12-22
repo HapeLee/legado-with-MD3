@@ -49,16 +49,12 @@ export const convertSourcesToMap = (sources: Source[]): Map<string, Source> => {
   return map
 }
 
-export const normalizeSource = (source: any) => {
-  for (const key in source) {
-    const value = source[key]
-    if (
-      value === '' ||
-      value === null ||
-      (typeof value === 'string' && !value.trim())
-    ) {
-      delete source[key]
-    } else if (value instanceof Object) {
+export const normalizeSource = (source: object) => {
+  for (const key of Object.keys(source)) {
+    const value: unknown = Reflect.get(source, key)
+    if (value === null || (typeof value === 'string' && !value.trim())) {
+      Reflect.deleteProperty(source, key)
+    } else if (typeof value === 'object') {
       normalizeSource(value)
     }
   }

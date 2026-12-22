@@ -523,13 +523,32 @@ class OrphanCacheRecoveryRepository internal constructor(
             val cached = targetCache(cache, chapter, check)
             if (cached.version != targetVersion) fail(RecoveryProblem.Changed)
             if (titleChange != null) {
-                val finalChapter = restoreWithTitle(bookUrl, source, body, target, targetVersion, titleChange, check)
+                val renamed = chapterWithTitle(chapter, titleChange.renamedTarget.title)
+                val destination = titleDestination(cache, chapter, renamed, body.digest, check, titleChange.destinationVersion)
+                val finalChapter = BookHelp.withChapterContentFileLock(destination.path) {
+                    val file = if (destination.version.current == null && destination.readerText != null) {
+                        File(cache.directory, destination.path.name)
+                    } else destination.path
+                    val parent = checkNotNull(file.parentFile)
+                    if (!OrphanCacheFiles.directory(parent) && !parent.mkdir() && !OrphanCacheFiles.directory(parent)) {
+                        throw IOException("Cannot create renamed chapter cache directory")
+                    }
+                    BookHelp.withRestoredContentStamp(file) {
+                        restoreWithTitle(bookUrl, source, body, target, targetVersion, titleChange, check)
+                    }
+                }
                 val committed = target.copy(title = finalChapter.title)
                 recordCommit(committed)
                 notifyRestored(cache.book, committed, finalChapter, body.text)
                 return@withLock committed
             }
-            if (cached.readerText?.digest == body.digest) return@withLock target
+            if (cached.readerText?.digest == body.digest) {
+                BookHelp.withChapterContentFileLock(cached.path) {
+                    if (targetCache(cache, chapter, check).version != targetVersion) fail(RecoveryProblem.Changed)
+                    check()
+                }
+                return@withLock target
+            }
             val parent = checkNotNull(cached.path.parentFile)
             if (!OrphanCacheFiles.directory(parent) && !parent.mkdir() && !OrphanCacheFiles.directory(parent)) {
                 throw IOException("Cannot create chapter cache directory")
@@ -549,7 +568,9 @@ class OrphanCacheRecoveryRepository internal constructor(
                     val latest = targetCache(current, latestChapter, check)
                     if (latest.path != cached.path || latest.version != targetVersion) fail(RecoveryProblem.Changed)
                     check()
-                    Files.move(pending.toPath(), latest.path.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+                    BookHelp.withRestoredContentStamp(latest.path) {
+                        Files.move(pending.toPath(), latest.path.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+                    }
                 }
                 recordCommit(target)
                 notifyRestored(current.book, target, latestChapter, body.text)

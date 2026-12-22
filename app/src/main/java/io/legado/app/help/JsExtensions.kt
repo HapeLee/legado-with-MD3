@@ -14,6 +14,7 @@ import io.legado.app.data.entities.BaseSource
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.domain.gateway.AppShellSettingsGateway
 import io.legado.app.domain.gateway.DownloadCacheSettingsGateway
+import io.legado.app.help.book.ChapterCacheTheme
 import io.legado.app.help.config.ThemeConfigStore
 import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.help.crypto.base64ToByteArray
@@ -1189,11 +1190,11 @@ interface JsExtensions : JsEncodeUtils {
      */
     @JavascriptInterface
     fun getReadBookConfig(): String {
-        return GSON.toJson(ReadBookConfig.durConfig)
+        return context[ChapterCacheTheme]?.configJson() ?: GSON.toJson(ReadBookConfig.durConfig)
     }
 
     fun getReadBookConfigMap(): Map<String, Any> {
-        return ReadBookConfig.durConfig.toMap()
+        return context[ChapterCacheTheme]?.configMap() ?: ReadBookConfig.durConfig.toMap()
     }
 
     /**

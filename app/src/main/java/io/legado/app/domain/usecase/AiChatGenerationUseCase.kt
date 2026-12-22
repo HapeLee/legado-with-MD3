@@ -11,6 +11,7 @@ import io.legado.app.domain.model.AiGenerateRequest
 import io.legado.app.domain.model.AiMessage
 import io.legado.app.domain.model.AiMessagePart
 import io.legado.app.domain.model.AiMessageRole
+import io.legado.app.domain.model.AiPromptTemplate
 import io.legado.app.domain.model.AiReasoningLevel
 import io.legado.app.domain.model.AiTaskType
 import io.legado.app.domain.model.AiToolApprovalState
@@ -40,12 +41,19 @@ class AiChatGenerationUseCase(
         conversationId: String? = null,
         readingContext: AiReadingContext? = null
     ): AiGenerateRequest {
-        val preset = aiProfileGateway.getTaskPreset(AiTaskType.CHAT)
+        val chatPreset = aiProfileGateway.getTaskPreset(AiTaskType.CHAT)
+        val preset = chatPreset
             ?: aiProfileGateway.getTaskPreset(AiTaskType.TRANSLATE_CHAPTER)
             ?: error("Please configure a default AI model first")
         return AiGenerateRequest(
             model = preset.model,
-            messages = buildRequestMessages(userContent, history, conversationId, readingContext),
+            messages = buildRequestMessages(
+                userContent,
+                history,
+                AiPromptTemplate.resolveChat(chatPreset?.promptTemplate),
+                conversationId,
+                readingContext
+            ),
             params = preset.params.copy(
                 reasoningLevel = reasoningLevel.resolveModelDefault(preset.params.reasoningLevel)
             ),
@@ -151,10 +159,11 @@ class AiChatGenerationUseCase(
     private suspend fun buildRequestMessages(
         newContent: String,
         history: List<AiChatMessageUi>,
+        basePrompt: String,
         conversationId: String? = null,
         readingContext: AiReadingContext? = null
     ): List<AiMessage> {
-        val system = buildSystemPrompt(conversationId, readingContext)
+        val system = buildSystemPrompt(basePrompt, conversationId, readingContext)
         val trimmedHistory = history.trimForRequest(MAX_HISTORY_MESSAGES)
         val messages = trimmedHistory.flatMap {
             when (it.role) {
@@ -209,19 +218,10 @@ class AiChatGenerationUseCase(
     }
 
     private suspend fun buildSystemPrompt(
+        basePrompt: String,
         conversationId: String? = null,
         readingContext: AiReadingContext? = null
     ): String {
-        val base = """
-            You are a helpful AI assistant inside a reading app.
-            Render answers in complete Markdown when structure helps.
-            Use local reading tools when the user asks about bookshelf books, current reading progress, chapters, bookmarks, reading statistics, existing AI notes, character profiles, relationships, world-book entries, or outlines.
-            For requests like summarizing, explaining, or continuing from the current chapter, use the local book and chapter tools before answering.
-            If a tool says content is missing or unavailable, state that limitation clearly and do not invent book content.
-            Save notes or summaries only when the user explicitly asks to save them.
-            Do not reveal hidden chain-of-thought. If reasoning is useful, provide a brief reasoning summary.
-        """.trimIndent()
-
         val contextBlock = readingContext?.let { ctx ->
             buildString {
                 append("\n\n## Current Reading Context\n")
@@ -242,7 +242,7 @@ class AiChatGenerationUseCase(
             }
         }.orEmpty()
 
-        val promptWithContext = base + contextBlock
+        val promptWithContext = basePrompt + contextBlock
         if (conversationId == null) return promptWithContext
 
         val memories = aiMemoryGateway.getForPrompt(conversationId)

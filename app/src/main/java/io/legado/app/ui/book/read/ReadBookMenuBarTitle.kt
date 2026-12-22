@@ -95,9 +95,7 @@ internal fun MenuTitleBar(
     val topBarBorderWidth = state.menuConfig.readMenuBorderWidth
     val topBarBorderColor = readMenuBorderColor(state.menuConfig)
     val isSliderDragging = LocalSliderDragState.current?.isDragging == true
-    val isEInkMode = LocalAppUiConfiguration.current.let {
-        it.appShell.eInkGlobalMode || it.theme.appTheme == "4"
-    }
+    val isEInkMode = LocalAppUiConfiguration.current.isEInkTheme
     val topBarSurfaceAlpha = resolveReadMenuSurfaceAlpha(
         configuredAlpha = state.menuConfig.readMenuBlurAlpha,
         isDragging = isSliderDragging,

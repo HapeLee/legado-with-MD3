@@ -147,7 +147,7 @@ class ReadAloudOverlayWindow(
             setViewTreeLifecycleOwner(viewOwner)
             setViewTreeSavedStateRegistryOwner(viewOwner)
             setViewTreeViewModelStoreOwner(viewOwner)
-            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(viewOwner))
             setContent {
                 val configuration by configurationGateway.configuration.collectAsStateWithLifecycle()
                 AppTheme(configuration, applyBackground = false) {
@@ -261,7 +261,8 @@ class ReadAloudOverlayWindow(
         view = null
         if (capsule != null) {
             try {
-                if (capsule.isAttachedToWindow) windowManager?.removeViewImmediate(capsule)
+                // 息屏时 addView 可能已注册窗口但还没绘制首帧，换色前也要移除这个待挂载的窗口。
+                if (capsule.parent != null) windowManager?.removeViewImmediate(capsule)
             } catch (error: RuntimeException) {
                 LogUtils.d("ReadAloudOverlay", "Unable to detach overlay: $error")
             }

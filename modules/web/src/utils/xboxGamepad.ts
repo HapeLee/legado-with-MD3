@@ -9,6 +9,8 @@ type Direction = 1 | -1
 export interface XboxGamepadOptions {
   /** B 键切换目录：由调用方经 Vue 状态控制，避免直接操作 DOM */
   onToggleCatalog?: () => void
+  /** 手柄滚动前通知阅读页交出滚动控制 */
+  onScrollInput?: () => void
 }
 
 interface Binding {
@@ -92,14 +94,17 @@ function createCooldown(ms: number): () => boolean {
 function scrollPage(direction: Direction): void {
   const distance = window.innerHeight - CONFIG.PAGE_MARGIN
 
+  notifyScrollInput()
   window.scrollBy({ top: direction * distance, behavior: 'smooth' })
 }
 
 function goTop(): void {
+  notifyScrollInput()
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
 function goBottom(): void {
+  notifyScrollInput()
   window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' })
 }
 
@@ -139,6 +144,10 @@ function toggleFullscreen(): void {
 // =====================================================
 
 const registrations: XboxGamepadOptions[] = []
+
+function notifyScrollInput(): void {
+  registrations[registrations.length - 1]?.onScrollInput?.()
+}
 
 function toggleCatalog(): void {
   // 后注册者优先
@@ -248,7 +257,9 @@ function axisToDistance(axis: number, dtMs: number): number {
 function pollAxis(gp: Gamepad, dtMs: number): void {
   const distance = axisToDistance(gp.axes[AXIS_LEFT_Y] ?? 0, dtMs)
 
-  if (distance !== 0) window.scrollBy({ top: distance, behavior: 'instant' })
+  if (distance === 0) return
+  notifyScrollInput()
+  window.scrollBy({ top: distance, behavior: 'instant' })
 }
 
 function tick(now: number): void {

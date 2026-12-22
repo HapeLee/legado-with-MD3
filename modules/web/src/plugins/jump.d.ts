@@ -1,6 +1,6 @@
 export {}
 export type Options = {
-  duration?: number | [(distance: number) => number]
+  duration?: number | ((distance: number) => number)
   offset?: number
   callback?: () => void // "undefined" is a suitable default, and won't be called
   easing?: (
@@ -14,5 +14,5 @@ export type Options = {
 }
 export default function (
   target: number | string | HTMLElement,
-  options: Options = {},
-): void
+  options?: Options,
+): () => void

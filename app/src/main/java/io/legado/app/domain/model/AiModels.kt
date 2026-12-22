@@ -44,6 +44,28 @@ object AiTaskType {
 }
 
 object AiPromptTemplate {
+    val DEFAULT_CHAT = """
+        You are a helpful AI assistant inside a reading app.
+        Render answers in complete Markdown when structure helps.
+        Use local reading tools when the user asks about bookshelf books, current reading progress, chapters, bookmarks, reading statistics, existing AI notes, character profiles, relationships, world-book entries, or outlines.
+        For requests like summarizing, explaining, or continuing from the current chapter, use the local book and chapter tools before answering.
+        If a tool says content is missing or unavailable, state that limitation clearly and do not invent book content.
+        Save notes or summaries only when the user explicitly asks to save them.
+        Do not reveal hidden chain-of-thought. If reasoning is useful, provide a brief reasoning summary.
+    """.trimIndent()
+
+    // Earlier releases stored these short placeholders when creating or resetting a chat preset.
+    fun resolveChat(template: String?): String {
+        val prompt = template.orEmpty()
+        return when (prompt.trim()) {
+            "",
+            "You are a helpful AI assistant.",
+            "你是一个有帮助的 AI 助手。",
+            "你是一個有幫助的 AI 助手。" -> DEFAULT_CHAT
+            else -> prompt
+        }
+    }
+
     const val DEFAULT_CHAPTER_SUMMARY =
         "Summarize the following fiction chapter in the reader's language. Keep it concise, cover key events, character changes, conflicts, and unresolved hooks. Do not invent facts."
 
@@ -119,8 +141,8 @@ object AiProviderPresets {
             protocol = AiProtocol.OPENAI_CHAT_COMPLETIONS,
             baseUrl = "https://api.xiaomimimo.com/v1",
             modelsUrl = "https://api.xiaomimimo.com/v1/models",
-            modelName = "MiMo V2.5 Pro",
-            modelId = "mimo-v2.5-pro"
+            modelName = "MiMo V2.6 Flash",
+            modelId = "mimo-v2.6-flash"
         ),
         AiProviderPreset(
             id = "xiaomi_mimo_anthropic",
@@ -128,8 +150,8 @@ object AiProviderPresets {
             protocol = AiProtocol.ANTHROPIC_MESSAGES,
             baseUrl = "https://api.xiaomimimo.com/anthropic",
             modelsUrl = "https://api.xiaomimimo.com/v1/models",
-            modelName = "MiMo V2.5 Pro",
-            modelId = "mimo-v2.5-pro"
+            modelName = "MiMo V2.6 Pro",
+            modelId = "mimo-v2.6-pro"
         ),
         AiProviderPreset(
             id = "anthropic",

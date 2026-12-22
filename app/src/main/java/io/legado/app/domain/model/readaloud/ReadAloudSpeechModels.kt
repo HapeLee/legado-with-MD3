@@ -31,6 +31,12 @@ data class ReadAloudVoice(
          * 后者每次同步都以「当前引擎列表」为全集，会把源自带的目录行整批删掉。
          */
         const val MANAGED_BY_HTTP_SOURCE_CATALOG = "http_source_catalog"
+
+        /**
+         * 云引擎自定义预设音色清单同步（如 Breeze / Fish Audio 引擎编辑器里填写的预设 ID）。
+         * 独立取值便于按引擎做增删对账，同时保留用户主动排除状态，且不与用户手工新建音色混淆。
+         */
+        const val MANAGED_BY_CLOUD_CUSTOM_VOICES = "cloud_custom_voices"
     }
 }
 

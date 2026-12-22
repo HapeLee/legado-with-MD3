@@ -6,7 +6,7 @@ import io.legado.app.base.BaseViewModel
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookGroup
-import io.legado.app.data.model.BookChapterCacheInfo
+import io.legado.app.data.repository.ChapterCacheInventory
 import io.legado.app.data.repository.BookCacheManageRepository
 import io.legado.app.domain.usecase.CacheBookChaptersUseCase
 import io.legado.app.domain.usecase.ClearBookCacheUseCase
@@ -34,7 +34,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.min
+import kotlinx.collections.immutable.PersistentSet
+import kotlinx.collections.immutable.toPersistentSet
 
 data class BookCacheManageUiState(
     val isLoading: Boolean = true,
@@ -53,7 +54,7 @@ data class BookCacheBookItem(
     val name: String,
     val author: String,
     val totalCount: Int,
-    val cachedCount: Int,
+    val cachedChapterIndices: PersistentSet<Int>,
     val cachedFileCount: Int,
     val waitingCount: Int,
     val downloadingCount: Int,
@@ -63,6 +64,10 @@ data class BookCacheBookItem(
     val isVideo: Boolean = false,
     val group: Long,
 ) {
+    val cachedCount: Int get() = cachedChapterIndices.size
+
+    fun withCachedChapter(index: Int) = copy(cachedChapterIndices = cachedChapterIndices.adding(index))
+
     val progress: Float get() = if (totalCount == 0) 0f else cachedCount.toFloat() / totalCount
     val hasActiveDownload: Boolean get() = waitingCount > 0 || downloadingCount > 0
     val isPaused: Boolean get() = pausedCount > 0
@@ -241,22 +246,15 @@ class BookCacheManageViewModel(
                 } else {
                     books ?: repository.getAllBooks()
                 }
-                val items = sortItems(
-                    sourceBooks
-                        .filterNot { it.isLocal || it.isAudio || it.isVideo }
-                        .mapNotNull { book -> buildBookItem(book) }
-                        .filter(::shouldShowItem)
-                )
-                val booksByUrl = items.associateBy { it.bookUrl }
-                val retainedExpandedBookUrls = expandedBookUrls.filterTo(linkedSetOf()) {
-                    booksByUrl.containsKey(it)
-                }
-                val chaptersByBookUrl = retainedExpandedBookUrls.associateWith { bookUrl ->
-                    buildChapterItems(bookUrl)
-                }
+                val chaptersByBookUrl = mutableMapOf<String, List<BookCacheChapterItem>>()
+                val items = sortItems(sourceBooks.mapNotNull { book ->
+                    val loaded = loadBookState(book, book.bookUrl in expandedBookUrls)
+                    loaded.chapters?.let { chaptersByBookUrl[book.bookUrl] = it }
+                    loaded.item
+                })
                 LoadedCacheState(
                     items = items,
-                    expandedBookUrls = retainedExpandedBookUrls,
+                    expandedBookUrls = chaptersByBookUrl.keys,
                     chaptersByBookUrl = chaptersByBookUrl,
                 )
             }
@@ -356,7 +354,7 @@ class BookCacheManageViewModel(
                         val bookState = CacheBook.downloadStateFlow.value.books[bookUrl]
                             ?: CacheBookDownloadState(bookUrl)
                         applyDownloadStateToBookItem(
-                            item.copy(cachedCount = min(item.cachedCount + 1, item.totalCount)),
+                            item.withCachedChapter(chapterIndex),
                             bookState,
                             CacheBook.cacheBookMap[bookUrl],
                         )
@@ -395,17 +393,7 @@ class BookCacheManageViewModel(
     private suspend fun reloadBook(bookUrl: String) {
         val expanded = uiState.value.expandedBookUrls.contains(bookUrl)
         val result = withContext(Dispatchers.IO) {
-            val book = repository.getBook(bookUrl)
-            val item = book
-                ?.takeUnless { it.isLocal || it.isAudio || it.isVideo }
-                ?.let { buildBookItem(it) }
-                ?.takeIf(::shouldShowItem)
-            val chapters = if (expanded && item != null) {
-                buildChapterItems(item.bookUrl)
-            } else {
-                null
-            }
-            LoadedBookState(item, chapters)
+            loadBookState(repository.getBook(bookUrl), expanded)
         }
         _uiState.update { state ->
             val combinedBooks = (state.shelfBooks + state.notShelfBooks)
@@ -436,8 +424,15 @@ class BookCacheManageViewModel(
         }
     }
 
-    private suspend fun buildBookItem(book: Book): BookCacheBookItem? {
-        val cacheFiles = BookHelp.getChapterFiles(book)
+    private suspend fun loadBookState(book: Book?, expanded: Boolean): LoadedBookState {
+        if (book == null || book.isLocal || book.isAudio || book.isVideo) return LoadedBookState(null, null)
+        val inventory = repository.chapterCacheInventory(book)
+        val item = buildBookItem(book, inventory)?.takeIf(::shouldShowItem)
+        val chapters = if (expanded && item != null) buildChapterItems(book.bookUrl, inventory) else null
+        return LoadedBookState(item, chapters)
+    }
+
+    private fun buildBookItem(book: Book, inventory: ChapterCacheInventory): BookCacheBookItem? {
         val bookState = CacheBook.downloadStateFlow.value.books[book.bookUrl]
         val model = CacheBook.cacheBookMap[book.bookUrl]
         val rawWaitingCount = bookState?.waitingCount.orZero() +
@@ -453,10 +448,10 @@ class BookCacheManageViewModel(
         val waitingCount = if (isBookPaused) 0 else rawWaitingCount
         val downloadingCount = if (isBookPaused) 0 else rawDownloadingCount
         val errorIndices = errorIndices(book.bookUrl)
-        val totalCount = repository.getChapterCount(book.bookUrl)
-        val cachedFileCount = cacheFiles.count { it.endsWith(".nb") }
-        val cachedCount = min(BookHelp.countCachedChapters(book), totalCount)
-        if (totalCount == 0 && cacheFiles.isEmpty() && waitingCount == 0 && downloadingCount == 0 && pausedCount == 0 && !book.isNotShelf) {
+        val totalCount = inventory.chapters.size
+        val cachedFileCount = inventory.cachedFileCount
+        val cachedIndices = inventory.cachedChapters().map { it.index }.asIterable().toPersistentSet()
+        if (totalCount == 0 && !inventory.hasFiles && waitingCount == 0 && downloadingCount == 0 && pausedCount == 0 && !book.isNotShelf) {
             return null
         }
         return BookCacheBookItem(
@@ -464,7 +459,7 @@ class BookCacheManageViewModel(
             name = book.name,
             author = book.getRealAuthor(),
             totalCount = totalCount,
-            cachedCount = cachedCount,
+            cachedChapterIndices = cachedIndices,
             cachedFileCount = cachedFileCount,
             waitingCount = waitingCount,
             downloadingCount = downloadingCount,
@@ -480,27 +475,18 @@ class BookCacheManageViewModel(
         return item.cachedFileCount > 0 || item.hasDownloadTask || item.errorCount > 0
     }
 
-    private suspend fun buildChapterItems(bookUrl: String): List<BookCacheChapterItem> {
-        val book = repository.getBook(bookUrl) ?: return emptyList()
-        val chapters = repository.getChapterCacheInfo(bookUrl)
+    private fun buildChapterItems(bookUrl: String, inventory: ChapterCacheInventory): List<BookCacheChapterItem> {
         val model = CacheBook.cacheBookMap[bookUrl]
         val bookState = CacheBook.downloadStateFlow.value.books[bookUrl]
         val errorIndices = errorIndices(bookUrl)
-        return chapters.map { chapter ->
+        return inventory.chapters.map { chapter ->
             val isPaused = model?.isPaused(chapter.index) == true
             val isWaiting = !isPaused && model?.isWaiting(chapter.index) == true
             val isDownloading = !isPaused && model?.isDownloading(chapter.index) == true
-            val bookChapter = BookChapter(
-                bookUrl = book.bookUrl,
-                url = chapter.url,
-                title = chapter.title,
-                isVolume = chapter.isVolume,
-                index = chapter.index,
-            )
             val isCached = when {
                 chapter.isVolume -> true
                 isDownloading -> false
-                else -> BookHelp.isChapterCacheComplete(book, bookChapter)
+                else -> inventory.isCached(chapter, includeImages = true)
             }
             val chapterProgress = bookState?.chapterProgress?.get(chapter.index)
             val (downloadProgress, progressLabel) = chapterProgressUi(
@@ -579,7 +565,8 @@ class BookCacheManageViewModel(
         chapterLoadJobs.remove(bookUrl)?.cancel()
         chapterLoadJobs[bookUrl] = viewModelScope.launch {
             val chapters = withContext(Dispatchers.IO) {
-                buildChapterItems(bookUrl)
+                val book = repository.getBook(bookUrl) ?: return@withContext emptyList()
+                buildChapterItems(bookUrl, repository.chapterCacheInventory(book))
             }
             _uiState.update { state ->
                 if (!state.expandedBookUrls.contains(bookUrl)) {
@@ -667,22 +654,21 @@ class BookCacheManageViewModel(
         }
     }
 
-    private suspend fun downloadableChapterIndexBatches(
+    internal suspend fun downloadableChapterIndexBatches(
         bookUrl: String,
         batchSize: Int = DOWNLOAD_BATCH_SIZE,
     ): Sequence<List<Int>> {
         val book = repository.getBook(bookUrl) ?: return emptySequence()
-        val chapters = repository.getChapterCacheInfo(bookUrl)
+        val inventory = repository.chapterCacheInventory(book)
         return sequence {
             val model = CacheBook.cacheBookMap[bookUrl]
             var batch = ArrayList<Int>(batchSize)
-            for (chapter in chapters) {
+            for (chapter in inventory.chapters) {
                 if (
-                    chapter.isVolume ||
-                        isChapterFullyCached(book, chapter) ||
-                        model?.isPaused(chapter.index) == true ||
+                    model?.isPaused(chapter.index) == true ||
                         model?.isWaiting(chapter.index) == true ||
-                        model?.isDownloading(chapter.index) == true
+                        model?.isDownloading(chapter.index) == true ||
+                        inventory.isCached(chapter, includeImages = true)
                 ) {
                     continue
                 }
@@ -696,21 +682,6 @@ class BookCacheManageViewModel(
                 yield(batch)
             }
         }
-    }
-
-    private fun isChapterFullyCached(
-        book: Book,
-        chapter: BookChapterCacheInfo,
-    ): Boolean {
-        if (chapter.isVolume) return true
-        val bookChapter = BookChapter(
-            bookUrl = book.bookUrl,
-            url = chapter.url,
-            title = chapter.title,
-            isVolume = chapter.isVolume,
-            index = chapter.index,
-        )
-        return BookHelp.isChapterCacheComplete(book, bookChapter)
     }
 
     private fun updateRuntimeDownloadStatuses(
@@ -883,13 +854,4 @@ class BookCacheManageViewModel(
         val item: BookCacheBookItem?,
         val chapters: List<BookCacheChapterItem>?,
     )
-}
-
-private fun BookChapterCacheInfo.getFileName(): String {
-    return BookChapter(
-        url = url,
-        title = title,
-        isVolume = isVolume,
-        index = index,
-    ).getFileName()
 }

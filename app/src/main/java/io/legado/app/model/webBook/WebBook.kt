@@ -7,6 +7,7 @@ import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.exception.NoStackTraceException
+import io.legado.app.help.book.ChapterCacheTheme
 import io.legado.app.help.book.addType
 import io.legado.app.help.book.removeAllBookType
 import io.legado.app.help.coroutine.Coroutine
@@ -24,8 +25,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
+
+internal const val DEFAULT_CHAPTER_THEME_ATTEMPTS = 3
+
+internal data class ChapterContentResult(
+    val content: String,
+    val themeFingerprint: String?,
+    val cacheWriteError: Exception? = null,
+) {
+    /** 渲染侧发布正文前核对配色；只取文本的入口（[WebBook.getContentAwait]）不调用它。 */
+    fun requireCurrentTheme(source: BookSource?) {
+        if (themeFingerprint != ChapterCacheTheme.current(source)?.fingerprint) {
+            throw NoStackTraceException("阅读配色已变化，请重新加载章节")
+        }
+    }
+}
 
 @Suppress("MemberVisibilityCanBePrivate")
 object WebBook {
@@ -398,15 +415,48 @@ object WebBook {
     internal fun isRequestingContent(bookUrl: String): Boolean =
         activeContentRequests.containsKey(bookUrl)
 
+    /**
+     * 取正文文本。
+     *
+     * 抓取期间配色变化只会让最后一次结果带上旧配色（且不会写盘），正文本身仍然有效，
+     * 所以这里照常返回文本：书源校验、换源搜索、视频/音频解析、Web API 等调用方只关心
+     * 正文，不应因为后台改了阅读配色而失败。需要「正文与当前配色一致」的渲染路径
+     * （漫画加载、阅读页）改用 [getChapterContentResult] 并自行校验
+     * [ChapterContentResult.requireCurrentTheme]。
+     */
     suspend fun getContentAwait(
         bookSource: BookSource,
         book: Book,
         bookChapter: BookChapter,
         nextChapterUrl: String? = null,
         needSave: Boolean = true,
-    ): String = trackContentRequest(book.bookUrl) {
+    ): String {
+        return getChapterContentResult(bookSource, book, bookChapter, nextChapterUrl, needSave).content
+    }
+
+    internal suspend fun getChapterContentResult(
+        bookSource: BookSource,
+        book: Book,
+        bookChapter: BookChapter,
+        nextChapterUrl: String? = null,
+        needSave: Boolean = true,
+        maxAttempts: Int = DEFAULT_CHAPTER_THEME_ATTEMPTS,
+    ): ChapterContentResult = trackContentRequest(book.bookUrl) {
         // Even needSave=false may update a chapter title in BookContent.
-        fetchContent(bookSource, book, bookChapter, nextChapterUrl, needSave)
+        var theme = ChapterCacheTheme.current(bookSource)
+            ?: return@trackContentRequest fetchContent(bookSource, book, bookChapter, nextChapterUrl, needSave)
+        // Allow two retries when a preset changes during a fetch. The reader checks
+        // the actual fingerprint again before publishing even the last attempt.
+        var attempts = 0
+        var result: ChapterContentResult
+        do {
+            result = withContext(theme) {
+                fetchContent(bookSource, book, bookChapter, nextChapterUrl, needSave)
+            }
+            attempts++
+            theme = ChapterCacheTheme.current(bookSource) ?: break
+        } while (attempts < maxAttempts && theme.fingerprint != result.themeFingerprint)
+        result
     }
 
     internal suspend fun <T> trackContentRequest(bookUrl: String, request: suspend () -> T): T {
@@ -426,14 +476,15 @@ object WebBook {
         bookChapter: BookChapter,
         nextChapterUrl: String? = null,
         needSave: Boolean = true
-    ): String {
+    ): ChapterContentResult {
+        val fingerprint = coroutineContext[ChapterCacheTheme]?.fingerprint
         if (bookSource.getContentRule().content.isNullOrEmpty()) {
             Debug.log(bookSource.bookSourceUrl, "⇒正文规则为空,使用章节链接:${bookChapter.url}")
-            return bookChapter.url
+            return ChapterContentResult(bookChapter.url, fingerprint)
         }
         if (bookChapter.isVolume && bookChapter.url.startsWith(bookChapter.title)) {
             Debug.log(bookSource.bookSourceUrl, "⇒一级目录正文不解析规则")
-            return bookChapter.tag ?: ""
+            return ChapterContentResult(bookChapter.tag.orEmpty(), fingerprint)
         }
         return if (bookChapter.url == book.bookUrl && !book.tocHtml.isNullOrEmpty()) {
             BookContent.analyzeContent(

@@ -97,7 +97,7 @@ fun ProvideColorSchemeOverride(
 ) {
     val config = LocalAppUiConfiguration.current
     val themeSettings = config.theme
-    val isEInkTheme = config.appShell.eInkGlobalMode || themeSettings.appTheme == "4"
+    val isEInkTheme = config.isEInkTheme
     val baseThemeMode = LocalLegadoThemeColors.current
     val surfaceInput = themeSettings.bookInfoInputColor
         .takeIf { it != 0 }

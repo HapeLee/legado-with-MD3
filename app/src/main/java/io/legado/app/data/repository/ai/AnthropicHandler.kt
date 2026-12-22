@@ -13,6 +13,7 @@ import io.legado.app.domain.model.AiProtocol
 import io.legado.app.domain.model.AiProviderConfig
 import io.legado.app.domain.model.AiToolCall
 import io.legado.app.domain.model.AiToolDefinition
+import io.legado.app.help.MimoEndpoints
 import io.legado.app.help.http.addHeaders
 import io.legado.app.help.http.await
 import io.legado.app.help.http.newCallResponse
@@ -68,14 +69,17 @@ class AnthropicHandler : AiProtocolHandler {
         request.params.topP?.let { body["top_p"] = it }
 
         return retryWithBackoff(maxAttempts = 3, keyRotator = keyRotator) {
+            val activeKey = keyRotator.currentKey
+            val effectiveBaseUrl = resolveAnthropicCompatibleBaseUrl(provider.baseUrl, activeKey)
+            val messagesUrl = resolveEndpointUrl(effectiveBaseUrl, provider.messagesPath, "/v1/messages", activeKey)
             val response = request.httpClient().newCallStrResponse {
-                url(provider.baseUrl + provider.messagesPath)
+                url(messagesUrl)
                 postJson(GSON.toJson(body))
                 addHeaders(
                     provider.aiRequestHeaders(
                         sessionId = request.sessionId,
                         protocolHeaders = mapOf(
-                            "x-api-key" to keyRotator.currentKey,
+                            "x-api-key" to activeKey,
                             "anthropic-version" to "2023-06-01",
                             "Content-Type" to "application/json"
                         )
@@ -125,14 +129,17 @@ class AnthropicHandler : AiProtocolHandler {
 
         val keyRotator = KeyRotator(provider.apiKey)
         val response = retryWithBackoff(maxAttempts = 3, keyRotator = keyRotator) {
+            val activeKey = keyRotator.currentKey
+            val effectiveBaseUrl = resolveAnthropicCompatibleBaseUrl(provider.baseUrl, activeKey)
+            val messagesUrl = resolveEndpointUrl(effectiveBaseUrl, provider.messagesPath, "/v1/messages", activeKey)
             request.httpClient().newCallResponse {
-                url(provider.baseUrl + provider.messagesPath)
+                url(messagesUrl)
                 postJson(GSON.toJson(body))
                 addHeaders(
                     provider.aiRequestHeaders(
                         sessionId = request.sessionId,
                         protocolHeaders = mapOf(
-                            "x-api-key" to keyRotator.currentKey,
+                            "x-api-key" to activeKey,
                             "anthropic-version" to "2023-06-01",
                             "Content-Type" to "application/json"
                         )
@@ -234,17 +241,20 @@ class AnthropicHandler : AiProtocolHandler {
             "Anthropic configuration incomplete: baseUrl and apiKey are required"
         }
         val keyRotator = KeyRotator(provider.apiKey)
-        val modelsUrl = provider.modelsPath?.let { provider.baseUrl + it }
-            ?: provider.modelsUrl
-            ?: (provider.baseUrl + "/v1/models")
         return retryWithBackoff(maxAttempts = 2, keyRotator = keyRotator) {
+            val activeKey = keyRotator.currentKey
+            val effectiveBaseUrl = resolveAnthropicCompatibleBaseUrl(provider.baseUrl, activeKey)
+            val modelsUrl = provider.modelsPath?.let {
+                resolveEndpointUrl(effectiveBaseUrl, it, "/v1/models", activeKey)
+            } ?: provider.modelsUrl?.let { resolveOpenAiCompatibleModelsUrl(it, activeKey) }
+                ?: (effectiveBaseUrl + "/v1/models")
             val response = okHttpClient.newCallStrResponse {
                 url(modelsUrl)
                 addHeaders(
                     provider.aiRequestHeaders(
                         sessionId = null,
                         protocolHeaders = mapOf(
-                            "x-api-key" to keyRotator.currentKey,
+                            "x-api-key" to activeKey,
                             "anthropic-version" to "2023-06-01",
                             "Content-Type" to "application/json"
                         )
@@ -254,10 +264,18 @@ class AnthropicHandler : AiProtocolHandler {
             if (!response.isSuccessful()) {
                 throw AiHttpException(response.code(), response.httpErrorMessage())
             }
-            val json = GSON.fromJson(response.body, AnthropicModelsResponse::class.java)
-            json?.data.toAvailableModels()
+            parseModelsResponse(response.body)
         }
     }
+}
+
+internal fun resolveAnthropicCompatibleBaseUrl(baseUrl: String, apiKey: String): String {
+    val normalized = MimoEndpoints.normalizeBaseUrl(baseUrl, "/v1/messages")
+    return MimoEndpoints.rewriteOfficialUrlIfMismatched(
+        url = normalized,
+        apiKey = apiKey,
+        defaultPathIfMissing = "/anthropic",
+    )
 }
 
 // ---- Message & tool format converters ----
@@ -318,28 +336,6 @@ internal fun List<AiToolDefinition>.toAnthropicTools(): List<Map<String, Any?>> 
     }
 }
 
-private fun List<AnthropicModelItem>?.toAvailableModels(): List<AiAvailableModel> {
-    return orEmpty()
-        .mapNotNull { item ->
-            val id = item.id?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            AiAvailableModel(
-                id = id,
-                name = item.display_name?.takeIf { it.isNotBlank() }
-                    ?: item.displayName?.takeIf { it.isNotBlank() }
-                    ?: item.name?.takeIf { it.isNotBlank() }
-                    ?: id,
-                contextWindow = item.context_window ?: item.contextWindow ?: 0,
-                maxOutputTokens = item.max_tokens
-                    ?: item.maxTokens
-                    ?: item.max_output_tokens
-                    ?: item.maxOutputTokens
-                    ?: 0
-            )
-        }
-        .distinctBy { it.id }
-        .sortedBy { it.name.lowercase() }
-}
-
 // ---- Data classes ----
 
 @Keep
@@ -351,25 +347,6 @@ internal data class AnthropicMessageResponse(
 internal data class AnthropicMessageContent(
     val type: String?,
     val text: String?
-)
-
-@Keep
-internal data class AnthropicModelsResponse(
-    val data: List<AnthropicModelItem>?
-)
-
-@Keep
-internal data class AnthropicModelItem(
-    val id: String?,
-    val name: String?,
-    val display_name: String?,
-    val displayName: String?,
-    val context_window: Int?,
-    val contextWindow: Int?,
-    val max_tokens: Int?,
-    val maxTokens: Int?,
-    val max_output_tokens: Int?,
-    val maxOutputTokens: Int?
 )
 
 @Keep

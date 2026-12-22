@@ -45,7 +45,7 @@
     <string name="feature_orphan_recovery_current">当前正文</string>
     <string name="feature_orphan_recovery_diff_large">正文过长，无法显示差异。可分别打开两份正文查看全文。</string>
     <string name="feature_orphan_recovery_replace">替换缓存正文</string>
-    <string name="feature_orphan_recovery_replace_warning">确定替换「%1$s」的当前缓存正文？原始孤立缓存将保留。被覆盖的当前正文不会自动备份。</string>
+    <string name="feature_orphan_recovery_replace_warning">确定替换「%1$s」的当前缓存正文？恢复的正文将作为手动编辑保留，切换配色时仍会使用。原始孤立缓存将保留。被覆盖的当前正文不会自动备份。</string>
     <string name="feature_orphan_recovery_restore_done">正文已恢复，原始孤立缓存已保留。</string>
     <string name="feature_orphan_recovery_private">请验证后再访问此书的缓存正文。</string>
     <string name="feature_orphan_recovery_busy_book">本书仍在阅读、朗读或有正在进行或等待的下载。请结束相关操作后再恢复至原书。</string>
@@ -78,12 +78,12 @@
     <string name="feature_orphan_recovery_result_changed">当前章节正文已与本次恢复结果不同。</string>
     <string name="feature_orphan_recovery_restore_title">同时恢复章节标题</string>
     <string name="feature_orphan_recovery_restore_title_only">仅恢复章节标题</string>
-    <string name="feature_orphan_recovery_title_only_confirmation">将「%1$s」改名为「%2$s」。正文、章节位置和 URL 保持不变。</string>
+    <string name="feature_orphan_recovery_title_only_confirmation">将「%1$s」改名为「%2$s」。正文将作为手动编辑保留，章节位置和 URL 保持不变。</string>
     <string name="feature_orphan_recovery_new_title">目标章节的新标题</string>
     <string name="feature_orphan_recovery_title_manual">请确认或手动输入要使用的标题。</string>
     <string name="feature_orphan_recovery_review_title">检查标题和缓存路径</string>
     <string name="feature_orphan_recovery_reviewed_title">新标题：%1$s</string>
-    <string name="feature_orphan_recovery_title_confirmation">将「%1$s」改名为「%2$s」，并恢复所选正文。章节位置和 URL 保持不变。</string>
+    <string name="feature_orphan_recovery_title_confirmation">将「%1$s」改名为「%2$s」，并将所选正文恢复为手动编辑。章节位置和 URL 保持不变。</string>
     <string name="feature_orphan_recovery_invalid_title">请输入不同的非空单行章名。</string>
     <string name="feature_orphan_recovery_title_path_conflict">新标题的缓存路径存在冲突。请换一个标题，或仅恢复正文。</string>
     <string name="feature_orphan_recovery_export_options">导出恢复章节</string>

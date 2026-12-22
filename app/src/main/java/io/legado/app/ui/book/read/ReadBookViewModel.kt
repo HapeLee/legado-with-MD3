@@ -699,6 +699,8 @@ class ReadBookViewModel(
         }
     }
 
+    internal fun onReaderThemeApplied() = readBookStyleConfigRepository.notifyModeChanged()
+
     private fun rebuildReadConfigSnapshots() {
         _uiState.update {
             it.copy(
@@ -1571,7 +1573,9 @@ class ReadBookViewModel(
             is ReadBookIntent.TextActionSearchContent -> {
                 _uiState.update { it.copy(searchContentQuery = intent.text) }
                 ReadBook.book?.bookUrl?.let { bookUrl ->
-                    _effects.tryEmit(ReadBookEffect.OpenSearch(intent.text, bookUrl))
+                    _effects.tryEmit(
+                        ReadBookEffect.OpenSearch(intent.text, bookUrl, autoFocus = false)
+                    )
                 }
             }
 
@@ -2364,7 +2368,7 @@ class ReadBookViewModel(
         execute {
             bookRepository.getChapter(book.bookUrl, chapterIndex)
                 ?.let { chapter ->
-                    BookHelp.saveText(book, chapter, content)
+                    BookHelp.saveEditedText(book, chapter, content)
                     ReadBook.loadContent(chapterIndex, resetPageOffset = false)
                 }
         }
@@ -2379,7 +2383,7 @@ class ReadBookViewModel(
             content.toStringArray().forEach {
                 stringBuilder.insert(0, it)
             }
-            BookHelp.saveText(book, chapter, stringBuilder.toString())
+            BookHelp.saveEditedText(book, chapter, stringBuilder.toString())
             ReadBook.loadContent(ReadBook.durChapterIndex, resetPageOffset = false)
         }
     }

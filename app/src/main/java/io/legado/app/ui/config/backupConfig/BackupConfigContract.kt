@@ -76,6 +76,7 @@ sealed interface BackupConfigIntent {
     data object DismissDialog : BackupConfigIntent
     data object SelectBackupDirectory : BackupConfigIntent
     data object SelectBackupAndRunDirectory : BackupConfigIntent
+    data object BackupDirectorySelectionCancelled : BackupConfigIntent
     data class BackupDirectorySelected(val path: String, val runBackup: Boolean) : BackupConfigIntent
     data class RequestBackup(val mode: String) : BackupConfigIntent
     data class PerformBackup(val path: String, val mode: String) : BackupConfigIntent

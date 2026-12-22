@@ -505,6 +505,37 @@ class OrphanCacheRecoveryRepositoryTest {
         assertEquals(RecoveryProblem.Changed, problem { repo.preview(book.bookUrl, group) })
     }
 
+    @Test fun identicalRestorePreservesEditStatus() = fixture { repo, _, _, _ ->
+        val body = "相同正文"
+        val file = nested(current.getFileName(), body)
+        flat(name(7, "旧章"), body)
+        val source = repo.scanBook(book.bookUrl).texts.single()
+        val preview = repo.preview(book.bookUrl, source)
+        val target = repo.targets(book.bookUrl, source).single()
+        val stamp = File(file.path + ".user-edit-v1")
+        for (edited in listOf(false, true)) {
+            if (edited) stamp.writeText("existing")
+            val comparison = repo.compare(book.bookUrl, source, preview.digest, target)
+            assertEquals(RecoveryDifference.Identical, comparison.difference)
+            repo.restoreChapter(book.bookUrl, source, preview.digest, target, comparison.version)
+            assertEquals(edited, stamp.exists())
+            if (edited) assertEquals("existing", stamp.readText())
+        }
+    }
+
+    @Test fun beforeThemeBackupCanBeFoundAndRestoredAsUserContent() = fixture { repo, _, _, _ ->
+        val body = "升级前手改正文"
+        write(File(folder, "before-theme-cache/${current.getFileName()}"), body)
+        nested(current.getFileName(), "新的书源正文")
+        val source = repo.scanBook(book.bookUrl).texts.single()
+        assertEquals(current.index, source.index)
+        val preview = repo.preview(book.bookUrl, source)
+        val target = repo.targets(book.bookUrl, source).single()
+        val comparison = repo.compare(book.bookUrl, source, preview.digest, target)
+        repo.restoreChapter(book.bookUrl, source, preview.digest, target, comparison.version)
+        assertEquals(body, BookHelp.getContent(book, current, "other-theme"))
+    }
+
     @Test fun restoredChapterSnapshotRejectsMissingChangedAndShadowedText() = fixture { repo, _, _, _ ->
         flat(name(7, "旧章"), "正文")
         val source = repo.scanBook(book.bookUrl).texts.single()
@@ -514,6 +545,7 @@ class OrphanCacheRecoveryRepositoryTest {
         repo.restoreChapter(book.bookUrl, source, preview.digest, target, comparison.version)
         val path = BookHelp.getChapterContentFile(book, current)
         assertEquals(preview.text, repo.readRestoredChapter(book.bookUrl, target, preview.digest))
+        assertEquals(preview.text, BookHelp.getContent(book, current, "other-theme"))
         path.writeText("不是恢复结果")
         assertEquals(RecoveryProblem.ResultChanged, problem { repo.readRestoredChapter(book.bookUrl, target, preview.digest) })
         flat(current.getFileName(), preview.text)
@@ -748,6 +780,7 @@ class OrphanCacheRecoveryRepositoryTest {
         assertNotEquals(current.getFileName(), section.getFileName())
         assertEquals(target.url, section.url)
         assertEquals(body.text, BookHelp.getContent(book, section))
+        assertEquals(body.text, BookHelp.getContent(book, section, "other-theme"))
         assertEquals(body.text, repo.readRestoredChapter(book.bookUrl, renamed, body.digest))
         assertEquals(body.text, sourceFile.readText())
         assertEquals("之前的内容", oldTarget.readText())
@@ -786,6 +819,7 @@ class OrphanCacheRecoveryRepositoryTest {
         val stamp = path.lastModified()
         val result = repo.restoreChapter(book.bookUrl, source, body.digest, target, reviewed.version, reviewed.titleChange)
         assertEquals(stamp, path.lastModified())
+        assertEquals("恢复内容", BookHelp.getContent(book, checkNotNull(db.bookChapterDao.getChapter(book.bookUrl, 0)), "other-theme"))
         assertEquals("恢复内容", path.readText())
         assertEquals("旧正文", original.readText())
         assertEquals(title, db.bookChapterDao.getChapter(book.bookUrl, 0)?.title)

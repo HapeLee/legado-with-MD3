@@ -8,8 +8,7 @@ import kotlinx.coroutines.flow.asSharedFlow
  * Singleton bus for passing search results from [SearchContentScreen] back to the reader.
  *
  * Uses [MutableSharedFlow] with `replay = 1` so the reader entry receives the result
- * even if it subscribes after the emission (the reader entry is not composed while
- * the search route is on top of the NavDisplay back stack).
+ * when its lifecycle is resumed again after the search sheet closes.
  */
 object SearchContentResult {
 

@@ -242,8 +242,7 @@ class OpenAiResponsesHandler : AiProtocolHandler {
             if (!response.isSuccessful()) {
                 throw AiHttpException(response.code(), response.httpErrorMessage())
             }
-            val json = GSON.fromJson(response.body, OpenAiModelsResponse::class.java)
-            json?.data.toAvailableModels()
+            parseModelsResponse(response.body)
         }
     }
 }
@@ -323,26 +322,4 @@ private fun JsonObject.extractResponsesOutputText(): String? {
         }
         ?.joinToString("")
         ?.takeIf { it.isNotBlank() }
-}
-
-private fun List<OpenAiModelItem>?.toAvailableModels(): List<AiAvailableModel> {
-    return orEmpty()
-        .mapNotNull { item ->
-            val id = item.id?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            AiAvailableModel(
-                id = id,
-                name = item.display_name?.takeIf { it.isNotBlank() }
-                    ?: item.displayName?.takeIf { it.isNotBlank() }
-                    ?: item.name?.takeIf { it.isNotBlank() }
-                    ?: id,
-                contextWindow = item.context_window ?: item.contextWindow ?: 0,
-                maxOutputTokens = item.max_tokens
-                    ?: item.maxTokens
-                    ?: item.max_output_tokens
-                    ?: item.maxOutputTokens
-                    ?: 0
-            )
-        }
-        .distinctBy { it.id }
-        .sortedBy { it.name.lowercase() }
 }

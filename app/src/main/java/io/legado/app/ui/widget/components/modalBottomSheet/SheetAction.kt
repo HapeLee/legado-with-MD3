@@ -16,9 +16,8 @@ import kotlinx.collections.immutable.persistentListOf
  * 同侧需要多颗操作时用 `AppModalBottomSheet` 的 `startSheetActions` / `endSheetActions`，
  * 头部改由 App 自绘、按钮仍按引擎渲染。
  *
- * 已知差异：COUI 按钮只有 label 或 icon 二选一（文字优先），也没有选中态与小号尺寸，
- * 因此 [text] 与 [icon] 同时给出、[selected] 为 true 或 [compact] 为 true 时，
- * COUI 下只保留文字与可用态。
+ * COUI 按钮支持一款尺寸，文字和图标二选一（文字优先）。
+ * [selected] 会添加选中语义，并给图标使用强调色。
  */
 @Immutable
 data class SheetAction(

@@ -82,6 +82,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -158,6 +159,7 @@ import io.legado.app.ui.widget.components.pager.rememberPagerFlingPassThroughCon
 import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.utils.sendToClip
 import io.legado.app.utils.startActivityForBook
+import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -226,12 +228,20 @@ fun MainScreen(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
     val context = LocalContext.current
+    val resources by rememberUpdatedState(LocalResources.current)
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(effects, context) {
         effects.collectLatest { effect ->
             when (effect) {
+                is MainEffect.RestoreFinished -> {
+                    if (effect.error == null) {
+                        context.toastOnUi(R.string.restore_success)
+                    } else {
+                        context.toastOnUi(resources.getString(R.string.webdav_restore_fail, effect.error))
+                    }
+                }
                 is MainEffect.OpenUrl -> {
                     context.startActivity(
                         Intent(Intent.ACTION_VIEW, effect.url.toUri())
@@ -363,7 +373,7 @@ fun MainScreen(
     val showLabel = !isUnlabeled
     val isMochi = engine == ComposeEngine.Mochi
     val themeSettings = LocalAppUiConfiguration.current.theme
-    val isEInkTheme = themeSettings.appTheme == "4"
+    val isEInkTheme = themeSettings.isEInkAppTheme
     val useMiuixGlassNavigation = engine == ComposeEngine.Miuix && useLiquidGlass &&
         themeSettings.useHyperOs4Components
     val mochiPageBackdrop = if (isMochi && useLiquidGlass) rememberMochiBackdrop(LegadoTheme.colorScheme.background) else null
@@ -381,10 +391,7 @@ fun MainScreen(
         } else null
     } else null
     val miuixPageBackdrop = if (engine == ComposeEngine.Miuix && useLiquidGlass) {
-        rememberMiuixLayerBackdrop {
-            drawRect(floatingBarSurfaceColor)
-            drawContent()
-        }
+        rememberMiuixLayerBackdrop(backgroundColor = floatingBarSurfaceColor)
     } else null
     val floatingBarBackdrop = if (engine == ComposeEngine.Material && useLiquidGlass) {
         rememberLayerBackdrop {

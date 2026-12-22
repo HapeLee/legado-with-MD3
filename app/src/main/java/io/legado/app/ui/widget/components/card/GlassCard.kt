@@ -104,7 +104,7 @@ private fun BaseCard(
     val resolvedContainerColor = (containerColor ?: LegadoTheme.colorScheme.surfaceContainer)
         .let { it.copy(alpha = it.alpha * alpha) }
     val themeSettings = uiConfig.theme
-    val isEInkTheme = uiConfig.appShell.eInkGlobalMode || themeSettings.appTheme == "4"
+    val isEInkTheme = uiConfig.isEInkTheme
     val isTransparent = containerColor == Color.Transparent
     val resolvedShape = resolveBaseCardShape(cornerRadius)
     val resolvedBorder = if (themeSettings.overrideBaseCardBorder) {

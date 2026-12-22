@@ -12,6 +12,7 @@ import io.legado.app.domain.gateway.ReadSettingsGateway
 import io.legado.app.exception.ContentEmptyException
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.book.BookHelp
+import io.legado.app.help.book.ChapterCacheTheme
 import io.legado.app.help.book.isAudio
 import io.legado.app.help.book.isOnLineTxt
 import io.legado.app.help.book.isVideo
@@ -42,7 +43,7 @@ object BookContent {
     private val readSettingsGateway get() = GlobalContext.get().get<ReadSettingsGateway>()
 
     @Throws(Exception::class)
-    suspend fun analyzeContent(
+    internal suspend fun analyzeContent(
         bookSource: BookSource,
         book: Book,
         bookChapter: BookChapter,
@@ -51,7 +52,7 @@ object BookContent {
         body: String?,
         nextChapterUrl: String?,
         needSave: Boolean = true
-    ): String {
+    ): ChapterContentResult {
         body ?: throw NoStackTraceException(
             appCtx.getString(R.string.error_get_web_content, baseUrl)
         )
@@ -162,28 +163,18 @@ object BookContent {
             }
         }
         var contentStr = contentBuilder.toString()
+        val theme = coroutineContext[ChapterCacheTheme]
         val titleRule = contentRule.title //先正文再章节名称
         if (!titleRule.isNullOrBlank()) {
-            var title = analyzeRule.runCatching {
+            val title = analyzeRule.runCatching {
                 getString(titleRule)
             }.onFailure {
                 Debug.log(bookSource.bookSourceUrl, "获取标题出错, ${it.localizedMessage}")
             }.getOrNull()
             if (!title.isNullOrBlank()) {
-                val matchResult = AppPattern.imgRegex.find(title)
-                if (matchResult != null) {
-                    matchResult.groupValues[1]
-                    val (group1,group2) = matchResult.destructured
-                    title = if (group1 != "") {
-                        group1
-                    } else {
-                        bookChapter.title
-                    }
-                    bookChapter.reviewImg = group2
-                }
-                bookChapter.title = title
-                bookChapter.titleMD5 = null
-                appDb.bookChapterDao.update(bookChapter)
+                val image = AppPattern.imgRegex.find(title)
+                val chapterTitle = image?.groupValues?.get(1)?.ifEmpty { bookChapter.title } ?: title
+                BookHelp.applySourceChapterTitle(book, bookChapter, chapterTitle, image?.groupValues?.get(2), theme)
             }
         }
         //全文替换
@@ -204,10 +195,8 @@ object BookContent {
         if (!bookChapter.isVolume && contentStr.isBlank()) {
             throw ContentEmptyException("内容为空")
         }
-        if (needSave) {
-            BookHelp.saveContent(bookSource, book, bookChapter, contentStr)
-        }
-        return contentStr
+        val writeError = if (needSave) BookHelp.saveContent(book, bookChapter, contentStr, theme) else null
+        return ChapterContentResult(contentStr, theme?.fingerprint, writeError)
     }
 
     @Throws(Exception::class)

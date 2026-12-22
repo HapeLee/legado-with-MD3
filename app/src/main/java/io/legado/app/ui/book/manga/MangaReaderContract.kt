@@ -391,7 +391,6 @@ sealed interface MangaReaderEffect {
         val sourceType: Int?,
     ) : MangaReaderEffect
     data class SetWindowBrightness(val auto: Boolean, val brightness: Int) : MangaReaderEffect
-    data class SetSystemBarsVisible(val visible: Boolean) : MangaReaderEffect
     data class ShareImage(val filePath: String) : MangaReaderEffect
     data class CopyImage(val filePath: String) : MangaReaderEffect
 }

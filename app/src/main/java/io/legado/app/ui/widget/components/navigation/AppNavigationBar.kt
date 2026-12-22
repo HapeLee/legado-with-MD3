@@ -63,7 +63,7 @@ fun AppNavigationBar(
 ) {
     val configuration = LocalAppUiConfiguration.current
     val themeSettings = configuration.theme
-    val isEInkTheme = configuration.appShell.eInkGlobalMode || themeSettings.appTheme == "4"
+    val isEInkTheme = configuration.isEInkTheme
     val miuixMode = when {
         !showLabel -> NavigationBarDisplayMode.IconOnly
         alwaysShowLabel -> NavigationBarDisplayMode.IconAndText
@@ -178,7 +178,7 @@ fun RowScope.AppNavigationBarItem(
     useCustomIcon: Boolean = false,
 ) {
     val configuration = LocalAppUiConfiguration.current
-    val isEInkTheme = configuration.theme.appTheme == "4" || configuration.appShell.eInkGlobalMode
+    val isEInkTheme = configuration.isEInkTheme
     val eInkOutlineColor = LegadoTheme.colorScheme.onSurface
     if (LegadoTheme.composeEngine == ComposeEngine.Oxygen) {
         io.oxygenx.material3.ProvideMaterial3Content {
