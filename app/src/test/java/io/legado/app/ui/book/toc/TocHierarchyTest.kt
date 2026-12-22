@@ -62,6 +62,101 @@ class TocHierarchyTest {
         assertEquals(listOf(0, 0, 0, 1, 1, 2, 0), reversed.map { it.tocLevel })
     }
 
+    @Test
+    fun search_multilevelHitKeepsAncestorsDescendantsAndPrunesOtherBranches() {
+        val items = chapters().map {
+            TocDomainItem(it, it.title, DownloadState.LOCAL)
+        }
+
+        assertEquals(
+            listOf(1, 2, 3),
+            filterSearchedToc(items, "第一节").map { it.chapter.index },
+        )
+        assertEquals(
+            listOf(1, 4),
+            filterSearchedToc(items, "第二章").map { it.chapter.index },
+        )
+        assertEquals(
+            listOf(1, 2, 3),
+            filterSearchedToc(items, "第一章").map { it.chapter.index },
+        )
+        assertEquals(
+            listOf(1, 2, 3, 4),
+            filterSearchedToc(items, "第一卷").map { it.chapter.index },
+        )
+        assertEquals(emptyList<Int>(), filterSearchedToc(items, "不存在").map { it.chapter.index })
+    }
+
+    @Test
+    fun flatTxtSearch_normalizesLevelsBeforeReverseAndKeepsOwningVolume() {
+        val normalized = flatTxtChapters().normalizeFlatTocLevels()
+        assertEquals(listOf(0, 0, 1, 1, 0, 1), normalized.map { it.tocLevel })
+        val items = normalized.map {
+            TocDomainItem(it, it.title, DownloadState.LOCAL)
+        }
+
+        assertEquals(
+            listOf(1, 2),
+            filterSearchedToc(items, "第一章").map { it.chapter.index },
+        )
+        assertEquals(
+            listOf(4, 5),
+            filterSearchedToc(items, "第三章").map { it.chapter.index },
+        )
+        assertEquals(
+            listOf(4, 5),
+            filterSearchedToc(items, "第二卷").map { it.chapter.index },
+        )
+        assertEquals(
+            listOf(0),
+            filterSearchedToc(items, "序章").map { it.chapter.index },
+        )
+    }
+
+    @Test
+    fun flatTxtSearch_afterReverseKeepsOwningVolumeAndPrefaceRoot() {
+        val reversed = flatTxtChapters().normalizeFlatTocLevels().reverseTocHierarchy()
+        assertEquals(listOf(4, 5, 1, 3, 2, 0), reversed.map { it.index })
+        val items = reversed.map {
+            TocDomainItem(it, it.title, DownloadState.LOCAL)
+        }
+
+        assertEquals(
+            listOf(1, 2),
+            filterSearchedToc(items, "第一章").map { it.chapter.index },
+        )
+        assertEquals(
+            listOf(4, 5),
+            filterSearchedToc(items, "第三章").map { it.chapter.index },
+        )
+        assertEquals(
+            listOf(4, 5),
+            filterSearchedToc(items, "第二卷").map { it.chapter.index },
+        )
+        assertEquals(
+            listOf(0),
+            filterSearchedToc(items, "序章").map { it.chapter.index },
+        )
+    }
+
+    @Test
+    fun search_blankQueryReturnsAllItems() {
+        val items = chapters().map {
+            TocDomainItem(it, it.title, DownloadState.LOCAL)
+        }
+
+        assertEquals(items, filterSearchedToc(items, " "))
+    }
+
+    private fun flatTxtChapters() = listOf(
+        chapter(0, "序章", level = 0),
+        chapter(1, "第一卷", level = 0, isVolume = true),
+        chapter(2, "第一章", level = 0),
+        chapter(3, "第二章", level = 0),
+        chapter(4, "第二卷", level = 0, isVolume = true),
+        chapter(5, "第三章", level = 0),
+    )
+
     private fun chapters() = listOf(
         chapter(0, "序章", level = 0),
         chapter(1, "第一卷", level = 0, isVolume = true),
