@@ -1,7 +1,6 @@
 package io.legado.app.ui.ai.chat
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -66,17 +65,21 @@ fun AiGeneratedMessageContent(
     val groupedParts = remember(message.parts, message.thinkingDuration) {
         message.parts.groupMessageParts(message.thinkingDuration)
     }
-    val reasoningSteps = groupedParts
-        .filterIsInstance<AiMessagePartBlock.ThinkingBlock>()
-        .flatMap { block -> block.steps.filterIsInstance<AiThinkingStep.ReasoningStep>() }
-    val toolSteps = groupedParts
-        .filterIsInstance<AiMessagePartBlock.ThinkingBlock>()
-        .flatMap { block -> block.steps.filterIsInstance<AiThinkingStep.ToolStep>() }
-    val contentBlocks = groupedParts.filterIsInstance<AiMessagePartBlock.ContentBlock>()
+    val reasoningSteps = remember(groupedParts) {
+        groupedParts
+            .filterIsInstance<AiMessagePartBlock.ThinkingBlock>()
+            .flatMap { block -> block.steps.filterIsInstance<AiThinkingStep.ReasoningStep>() }
+    }
+    val toolSteps = remember(groupedParts) {
+        groupedParts
+            .filterIsInstance<AiMessagePartBlock.ThinkingBlock>()
+            .flatMap { block -> block.steps.filterIsInstance<AiThinkingStep.ToolStep>() }
+    }
+    val contentBlocks = remember(groupedParts) {
+        groupedParts.filterIsInstance<AiMessagePartBlock.ContentBlock>()
+    }
 
-    Column(
-        modifier = modifier.animateContentSize()
-    ) {
+    Column(modifier = modifier) {
         if (showHeader) {
             AppText(
                 text = if (isUser) {
