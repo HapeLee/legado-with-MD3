@@ -2093,6 +2093,13 @@ fun BookshelfPage(
             itemsIndexed(
                 items = entries,
                 key = { _, entry -> entry.key },
+                contentType = { _, entry ->
+                    when (entry) {
+                        is BookshelfEntry.Single -> 0
+                        is BookshelfEntry.Series -> 1
+                        is BookshelfEntry.SeriesPanel -> 2
+                    }
+                },
                 // 展开面板独占一整行，做到「在书架里就地打开文件夹」
                 span = { _, entry ->
                     if (entry is BookshelfEntry.SeriesPanel) {

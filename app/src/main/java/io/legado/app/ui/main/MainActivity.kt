@@ -858,6 +858,36 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
                             .fillMaxSize()
                             .playerUnderlaySemantics(playerVisible || morphPresent)
                     ) {
+                        val saveableDecorator = rememberSaveableStateHolderNavEntryDecorator<NavKey>()
+                        val viewModelDecorator = rememberViewModelStoreNavEntryDecorator<NavKey>()
+                        val navEntryDecorators = remember(saveableDecorator, viewModelDecorator) {
+                            listOf(saveableDecorator, viewModelDecorator)
+                        }
+                        val modalOverlayStrategy = remember {
+                            ModalOverlaySceneStrategy(
+                                isTopEntry = isTopEntry,
+                                predictiveBackEnabled = { predictiveBackEnabled },
+                            )
+                        }
+                        val listDetailStrategy = remember(listDetailEnabled) {
+                            ListDetailSceneStrategy(
+                                isEnabled = { listDetailEnabled },
+                                isEntryRetained = { contentKey ->
+                                    backStack.any { NavEntry(it) {}.contentKey == contentKey }
+                                },
+                                stackSize = { backStack.size },
+                                environment = { currentAdaptiveEnvironment },
+                                canCollapse = { !currentHasAdaptivePair },
+                            )
+                        }
+                        val singlePaneStrategy = remember { SinglePaneSceneStrategy<NavKey>() }
+                        val navSceneStrategies = remember(
+                            modalOverlayStrategy,
+                            listDetailStrategy,
+                            singlePaneStrategy,
+                        ) {
+                            listOf(modalOverlayStrategy, listDetailStrategy, singlePaneStrategy)
+                        }
                         NavDisplay(
                             modifier = adaptiveDisplayModifier.onGloballyPositioned {
                                 navigationDisplayLeft.floatValue = it.positionInRoot().x
@@ -868,32 +898,8 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
                             // 打开书后「马上返回」还有封面转场、'待一会儿再返回'会退化成
                             // 普通淡入淡出。
                             sharedTransitionScope = this@SharedTransitionLayout,
-                            entryDecorators = listOf(
-                                rememberSaveableStateHolderNavEntryDecorator(),
-                                rememberViewModelStoreNavEntryDecorator(),
-                            ),
-                            sceneStrategies = listOf(
-                                remember {
-                                    ModalOverlaySceneStrategy(
-                                        isTopEntry = isTopEntry,
-                                        predictiveBackEnabled = { predictiveBackEnabled },
-                                    )
-                                },
-                                // 必须在 SinglePane 之前：宽窗口下把「列表/首页 → 详情」
-                                // 合成一个双栏场景，窄窗口自己 return null 退回单栏。
-                                remember(listDetailEnabled) {
-                                    ListDetailSceneStrategy(
-                                        isEnabled = { listDetailEnabled },
-                                        isEntryRetained = { contentKey ->
-                                            backStack.any { NavEntry(it) {}.contentKey == contentKey }
-                                        },
-                                        stackSize = { backStack.size },
-                                        environment = { currentAdaptiveEnvironment },
-                                        canCollapse = { !currentHasAdaptivePair },
-                                    )
-                                },
-                                SinglePaneSceneStrategy(),
-                            ),
+                            entryDecorators = navEntryDecorators,
+                            sceneStrategies = navSceneStrategies,
                             sceneDecoratorStrategies = navigationSceneDecorators,
                             transitionSpec = {
                                 navigationPreset(
