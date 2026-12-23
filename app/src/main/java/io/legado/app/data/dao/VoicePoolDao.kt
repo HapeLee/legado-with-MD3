@@ -49,6 +49,10 @@ interface VoicePoolDao {
     @Query("DELETE FROM voice_pool_members WHERE poolId = :poolId AND voiceId IN (:voiceIds)")
     suspend fun removeMembers(poolId: String, voiceIds: List<String>)
 
+    /** 删音色级联：跨所有池清掉这个 voiceId，避免池里留下指向不存在音色的成员。 */
+    @Query("DELETE FROM voice_pool_members WHERE voiceId = :voiceId")
+    suspend fun deleteMembersByVoiceId(voiceId: String)
+
     @Query("DELETE FROM voice_pool_members WHERE poolId = :poolId")
     suspend fun clearMembers(poolId: String)
 

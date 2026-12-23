@@ -5,22 +5,18 @@ import io.legado.app.domain.model.AiReasoningLevel
 /**
  * 听书内容划分方式：决定一段正文被切成多少个朗读单元。
  *
- * [Default] 跟随多角色朗读开关：开启时按句末标点切分（多角色需要句级片段才能分角色），
- * 未开启时按整段切分。其余取值是显式的固定粒度，不受多角色开关影响。
+ * [Default] 就是「整段」：划分方式与多角色朗读是两个独立设置，开了多角色也不会把句子切碎。
+ * 段内的台词边界由 `CastSpeechOverlay` 在整段之上切开——音色照样逐句换，但不制造句末停顿。
+ * 其余取值是显式的固定粒度，不受多角色开关影响。
+ *
+ * 与实现的对齐点：`ContentSplitPolicies.forMode` 把 [Default] 解析成 [Paragraph] 且
+ * `allowRoleSplits = false`，两处必须同口径，否则章节切分与播放单元粒度会不一致。
  */
 enum class ReadAloudContentSplitMode(val storageValue: String) {
     Default("default"),
     Paragraph("paragraph"),
     Page("page"),
     Symbols("symbols");
-
-    /** 按符号划分时是否允许单元内再按引号/冒号切成多个角色片段。 */
-    val allowsRoleSplits: Boolean
-        get() = when (this) {
-            Default -> true
-            Symbols -> true
-            Paragraph, Page -> false
-        }
 
     companion object {
         fun fromStorage(value: String): ReadAloudContentSplitMode =
@@ -67,8 +63,35 @@ data class ReadAloudSettings(
     val contentSplitMode: String = ReadAloudContentSplitMode.Default.storageValue,
     /** 「按符号」划分方式选中的标点；空集合表示使用默认句末标点。 */
     val contentSplitSymbols: Set<String> = emptySet(),
+    /**
+     * 纠音表：每条为「原词\t读法」，送引擎前按原词做等长替换（读法长度不受限，
+     * 替换只发生在送读副本上，不碰正文坐标）。
+     */
+    val pronunciations: Set<String> = emptySet(),
+    /**
+     * 播放倍速上限（倍率）。0 表示不额外限制，直接用链路上限
+     * （ExoPlayer 8.0× / 系统 TTS 8.5×）。
+     */
+    val playbackSpeedCap: Float = 0f,
+    /** 音效（音高、混响）切换的提前量，毫秒。 */
+    val effectLeadMs: Int = 900,
+    /**
+     * 是否让云引擎在合成端承担一部分倍速（播放-5）。
+     *
+     * 默认关闭：开启后换倍率要重新合成，且音色自然度会变，得由用户听过再决定。
+     */
+    val synthesisSpeedSplit: Boolean = false,
+    /**
+     * 缓存文字索引保留多少条（缓存-5）。
+     *
+     * 索引只服务缓存管理界面显示「这段音频对应哪句话」，条数越多占盘越多
+     * （单条约 200 字上限，一万条约 2 MB 文本）。给用户一个旋钮，而不是写死常量：
+     * 空间紧的人调小，想回溯更早句子的调大。
+     */
+    val cacheTextIndexEntries: Int = 10_000,
     val androidMediaControlEnabled: Boolean = false,
     val systemMediaControlCompatibilityChange: Boolean = true,
+    /** 渐进起播：整章 cue 全为流式 HTTP 源时边下载边播。默认开启。 */
     val streamReadAloudAudio: Boolean = false,
     val ttsTimer: Int = 0,
     /**

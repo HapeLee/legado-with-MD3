@@ -28,6 +28,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.UnknownHostException
 import java.time.ZonedDateTime
@@ -190,9 +191,9 @@ internal class MimoCloudTtsProvider(
                 currentCoroutineContext().ensureActive()
                 // Do not blindly resend timed-out synthesis requests so Token Plan / pay-as-you-go
                 // endpoints are never double-billed after already processing the request.
-                throw MimoAttemptException(
-                    retryable = false,
+                throw TtsNonRetryableException(
                     message = timeoutMessage(budgetMs),
+                    userReason = "连接超时",
                     cause = e,
                 )
             } catch (e: CancellationException) {
@@ -204,7 +205,7 @@ internal class MimoCloudTtsProvider(
                     if (waitMs > 0L) delay(waitMs)
                     continue
                 }
-                throw e
+                throw e.toPublicException(innerRetried = retries > 0 && attempt > 0)
             }
         }
         throw lastError ?: IOException("MiMo TTS 请求失败")
@@ -258,6 +259,9 @@ internal class MimoCloudTtsProvider(
                                     MimoAttemptException(
                                         retryable = isRetryableHttpCode(resp.code),
                                         retryAfterDelayMs = retryAfterMs,
+                                        httpCode = resp.code,
+                                        retryAfterSeconds = retryAfterMs?.let { ((it + 999L) / 1000L) },
+                                        bodyHead = sanitized,
                                         message = "MiMo TTS 请求失败：HTTP ${resp.code}$suffix",
                                     )
                                 )
@@ -314,9 +318,34 @@ internal class MimoCloudTtsProvider(
     private class MimoAttemptException(
         val retryable: Boolean,
         val retryAfterDelayMs: Long? = null,
+        val httpCode: Int? = null,
+        val retryAfterSeconds: Long? = null,
+        val bodyHead: String = "",
         message: String,
         cause: Throwable? = null,
-    ) : IOException(CloudTtsErrorSanitizer.sanitize(message), cause)
+    ) : IOException(CloudTtsErrorSanitizer.sanitize(message), cause) {
+        fun toPublicException(innerRetried: Boolean): IOException {
+            val finalRetryable = retryable && !innerRetried
+            val code = httpCode
+            if (code != null) {
+                return TtsHttpStatusException(
+                    code = code,
+                    retryAfterSeconds = retryAfterSeconds,
+                    bodyHead = bodyHead,
+                    retryable = finalRetryable,
+                )
+            }
+            if (!finalRetryable) {
+                val reason = if (cause is SocketTimeoutException) "连接超时" else "网络连接失败"
+                return TtsNonRetryableException(
+                    message = message ?: "MiMo TTS 请求失败",
+                    userReason = reason,
+                    cause = cause ?: this,
+                )
+            }
+            return this
+        }
+    }
 
     private data class DecodedAudioPayload(
         val bytes: ByteArray,
@@ -333,7 +362,7 @@ internal class MimoCloudTtsProvider(
         const val MAX_ATTEMPT_TIMEOUT_MS = 60_000L
         const val OKHTTP_TIMEOUT_BACKSTOP_MS = 2_000L
         const val CONNECT_TIMEOUT_CAP_MS = 10_000L
-        const val DEFAULT_MAX_RETRIES = 1
+        const val DEFAULT_MAX_RETRIES = 0
         const val DEFAULT_RETRY_DELAY_MS = 200L
         const val MAX_RETRY_AFTER_DELAY_MS = 5_000L
 

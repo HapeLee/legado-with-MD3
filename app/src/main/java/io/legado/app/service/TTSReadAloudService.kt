@@ -16,6 +16,7 @@ import io.legado.app.constant.IntentAction
 import io.legado.app.data.entities.VoiceEffectPreset
 import io.legado.app.domain.gateway.ReadAloudSettingsGateway
 import io.legado.app.domain.model.readaloud.ReadAloudPlaybackCursor
+import io.legado.app.domain.model.readaloud.ReadAloudSpeedLimit
 import io.legado.app.domain.model.readaloud.ReadAloudVoice
 import io.legado.app.domain.model.readaloud.SpeechEngineRoute
 import io.legado.app.domain.model.readaloud.SpeechVoiceRouter
@@ -26,6 +27,8 @@ import io.legado.app.help.MediaHelp
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.help.readaloud.effect.VoiceEffectAudio
 import io.legado.app.help.readaloud.effect.VoiceEffectStore
+import io.legado.app.help.readaloud.playback.SystemTtsPitchRange
+import io.legado.app.help.readaloud.playback.SystemTtsRateCeiling
 import io.legado.app.lib.dialogs.SelectItem
 import io.legado.app.model.ReadAloud
 import io.legado.app.ui.config.readConfig.ReadConfig
@@ -59,11 +62,17 @@ class TTSReadAloudService : BaseReadAloudService(), KoinComponent {
         // 跟随系统时引擎按系统设置的 TTS 默认速率播，这里仍报 1f：
         // 没有公开 API 能读引擎默认速率，媒体通知的进度/时长估算按 1× 折算是已知偏差，
         // 偏差随系统语速线性放大（见 BaseReadAloudService 的 mediaProgressPositionMs / seekToMediaPosition）
-        get() = if (ReadConfig.ttsFollowSys) 1f else (speechRateSetting + 5) / 10f
+        get() = if (ReadConfig.ttsFollowSys) 1f else SystemTtsRateCeiling.clamp(requestedGlobalSpeechRate())
 
     private val readAloudSettingsGateway: ReadAloudSettingsGateway by inject()
     @Volatile
     private var speechRateSetting: Int = 5
+    @Volatile
+    private var playbackSpeedCap: Float = 0f
+
+    /** 滑块档位换算出的全局语速，先按用户设置的倍速上限夹取，再过系统 TTS 的 4× 上限。 */
+    private fun requestedGlobalSpeechRate(): Float =
+        ReadAloudSpeedLimit.clampRate((speechRateSetting + 5) / 10f, playbackSpeedCap)
 
     private var textToSpeech: TextToSpeech? = null
     private var ttsInitFinish = false
@@ -111,6 +120,8 @@ class TTSReadAloudService : BaseReadAloudService(), KoinComponent {
 
     /** 上一次发给引擎的语速/音高：相同就不再发，省下切换边界上的两次 binder 调用 */
     private var appliedSpeechRate = -1f
+    private var rateCeilingNotified = false
+    private var pitchClampNotified = false
     private var appliedPitch = -1f
 
     /** 上一句自然播完、由回调直接接下一句：只有这时才允许让引擎自己接力（QUEUE_ADD） */
@@ -126,9 +137,15 @@ class TTSReadAloudService : BaseReadAloudService(), KoinComponent {
     override fun onCreate() {
         super.onCreate()
         speechRateSetting = readAloudSettingsGateway.currentSettings.ttsSpeechRate
+        playbackSpeedCap = readAloudSettingsGateway.currentSettings.playbackSpeedCap
         lifecycleScope.launch {
             readAloudSettingsGateway.settings.collect {
                 speechRateSetting = it.ttsSpeechRate
+                if (playbackSpeedCap != it.playbackSpeedCap) {
+                    playbackSpeedCap = it.playbackSpeedCap
+                    // 上限调低后当前会话也要立刻按新上限播，不能等用户再拖一次滑杆
+                    upSpeechRate(reset = false)
+                }
             }
         }
         initTts()
@@ -714,6 +731,7 @@ class TTSReadAloudService : BaseReadAloudService(), KoinComponent {
             characterRate = config.speechRate,
             characterPitch = config.pitch,
             speechRateSetting = speechRateSetting,
+            playbackSpeedCap = playbackSpeedCap,
             effect = effect,
         ).let { it.rate to it.pitch }
     }
@@ -743,14 +761,53 @@ class TTSReadAloudService : BaseReadAloudService(), KoinComponent {
         }
         // 同一角色的连续两句算出的是同一个值，就别再发两次 binder 调用堆在切换边界上；
         // rate 为 null 表示跟随系统，绝不能显式下发，否则会覆盖引擎的系统语速默认值
-        if (rate != null && rate != appliedSpeechRate) {
-            appliedSpeechRate = rate
-            tts.setSpeechRate(rate)
+        if (rate != null) {
+            val effective = SystemTtsRateCeiling.clamp(rate)
+            if (SystemTtsRateCeiling.isClamped(rate)) notifyRateCeilingOnce(rate)
+            if (effective != appliedSpeechRate) {
+                appliedSpeechRate = effective
+                tts.setSpeechRate(effective)
+            }
         }
-        if (pitch != appliedPitch) {
-            appliedPitch = pitch
-            tts.setPitch(pitch)
+        val effectivePitch = SystemTtsPitchRange.clamp(pitch)
+        if (SystemTtsPitchRange.isClamped(pitch)) notifyPitchClampOnce(pitch)
+        if (effectivePitch != appliedPitch) {
+            appliedPitch = effectivePitch
+            tts.setPitch(effectivePitch)
         }
+    }
+
+    /**
+     * 语速被引擎上限夹断时提示一次。
+     *
+     * 每会话只提示一次：夹断是设置层面的偏差，不是逐句事件，逐句提示会把朗读界面刷满。
+     */
+    private fun notifyRateCeilingOnce(requested: Float) {
+        if (rateCeilingNotified) return
+        rateCeilingNotified = true
+        AppLog.put(
+            "当前引擎语速上限约 ${SystemTtsRateCeiling.MAX_RATE}×，" +
+                    "设置 ${"%.1f".format(requested)}× 中超出上限的部分不会生效",
+            null,
+            true,
+        )
+    }
+
+    /**
+     * 音高越界时提示一次。
+     *
+     * 与语速同理每会话一次：变声器音高档叠乘角色音高很容易越过 2.0，
+     * 逐句提示会把朗读界面刷满。
+     */
+    private fun notifyPitchClampOnce(requested: Float) {
+        if (pitchClampNotified) return
+        pitchClampNotified = true
+        AppLog.put(
+            "当前引擎音高区间 ${SystemTtsPitchRange.MIN_PITCH}–${SystemTtsPitchRange.MAX_PITCH}，" +
+                    "设置 ${"%.2f".format(requested)} 中超出区间的部分不会生效",
+            null,
+            true,
+        )
     }
 
     private fun applyDefaultPreset() {
@@ -759,7 +816,9 @@ class TTSReadAloudService : BaseReadAloudService(), KoinComponent {
         // 显式下发 1f 会把系统滑杆的设置覆盖掉。若之前下发过自定义语速，
         // 切换开关会经 upSpeechRate(reset=true) 重建引擎来恢复默认。
         if (!ReadConfig.ttsFollowSys) {
-            val rate = (speechRateSetting + 5) / 10f
+            val requested = requestedGlobalSpeechRate()
+            val rate = SystemTtsRateCeiling.clamp(requested)
+            if (SystemTtsRateCeiling.isClamped(requested)) notifyRateCeilingOnce(requested)
             if (rate != appliedSpeechRate) {
                 appliedSpeechRate = rate
                 tts.setSpeechRate(rate)
@@ -797,7 +856,11 @@ class TTSReadAloudService : BaseReadAloudService(), KoinComponent {
                 initTts()
             }
         } else {
-            val speechRate = (speechRateSetting + 5) / 10f
+            // 与 applyPreset/applyDefaultPreset 同一口径：滑块刻度换算出的倍率也过上限，
+            // 否则以后把滑块上限调大，这一条会成为绕过 4× 夹断的第三条下发点
+            val requested = requestedGlobalSpeechRate()
+            val speechRate = SystemTtsRateCeiling.clamp(requested)
+            if (SystemTtsRateCeiling.isClamped(requested)) notifyRateCeilingOnce(requested)
             appliedSpeechRate = speechRate
             textToSpeech?.setSpeechRate(speechRate)
             upMediaMetadata()
@@ -1091,6 +1154,7 @@ class TTSReadAloudService : BaseReadAloudService(), KoinComponent {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == IntentAction.play) {
             speechRateSetting = readAloudSettingsGateway.currentSettings.ttsSpeechRate
+            playbackSpeedCap = readAloudSettingsGateway.currentSettings.playbackSpeedCap
         }
         return super.onStartCommand(intent, flags, startId)
     }
@@ -1157,13 +1221,16 @@ internal fun cueSpeechPreset(
     characterPitch: Float?,
     speechRateSetting: Int,
     effect: VoiceEffectPreset?,
+    playbackSpeedCap: Float = 0f,
 ): CueSpeechPreset {
     // 跟随系统时全局语速为 null：引擎默认速率就是系统设置里的 TTS 语速，
     // 显式 setSpeechRate（哪怕 1f）会把它覆盖掉
     val globalRate = if (followSys) null else (speechRateSetting + 5) / 10f
     val baseRate = characterRate ?: globalRate
     return CueSpeechPreset(
-        rate = baseRate?.let { VoiceEffectAudio.speedOf(effect, it) },
+        // 用户倍速上限对「角色预设」与「全局语速」一视同仁；系统 4× 硬上限由下发点单独夹并提示
+        rate = baseRate?.let { VoiceEffectAudio.speedOf(effect, it) }
+            ?.let { ReadAloudSpeedLimit.clampRate(it, playbackSpeedCap) },
         pitch = VoiceEffectAudio.pitchOf(effect, characterPitch ?: 1f),
     )
 }

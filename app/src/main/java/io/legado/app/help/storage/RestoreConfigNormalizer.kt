@@ -32,6 +32,7 @@ internal fun normalizeConfigMap(
 
             else -> when (value) {
                 is Double -> finalMap[key] = value.toFloat()
+                is Set<*> -> finalMap[key] = value.map { it.toString() }.toSet()
                 is Int, is Boolean, is Long, is Float, is String -> finalMap[key] = value
             }
         }

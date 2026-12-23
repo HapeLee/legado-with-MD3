@@ -363,6 +363,16 @@ data class ReadBookUiState(
     val bgmVolume: Float = 1f,
     val defaultReadAloudInterface: String = ReadAloudSettingsRepository.DEFAULT_INTERFACE_CLASSIC,
     val readAloudParagraphInterval: Int = 0,
+    /** 纠音表条目（写入前由 PronunciationLexicon 规范化）。 */
+    val readAloudPronunciations: ImmutableSet<String> = persistentSetOf(),
+    /** 朗读倍速上限，0.1× 刻度，0 表示跟随链路自身上限。 */
+    val readAloudPlaybackSpeedCap: Float = 0f,
+    /** 音效提前量（毫秒）。 */
+    val readAloudEffectLeadMs: Int = 900,
+    /** 合成语速与播放倍速拆分开关。 */
+    val readAloudSynthesisSpeedSplit: Boolean = false,
+    /** 文本索引缓存条数上限。 */
+    val readAloudCacheTextIndexEntries: Int = 10_000,
     /**
      * 朗读设置卡片当前停在哪个 tab（0 常规 / 1 引擎与音色 / 2 角色与配乐）。
      *
@@ -1017,6 +1027,11 @@ sealed interface ReadBookIntent {
     data class SetFinishCurrentChapterAfterTimer(val value: Boolean) : ReadBookIntent
     data class SetReadAloudTtsFollowSys(val value: Boolean) : ReadBookIntent
     data class SetReadAloudTtsSpeechRate(val value: Int) : ReadBookIntent
+    data class SetReadAloudPronunciations(val value: Set<String>) : ReadBookIntent
+    data class SetReadAloudPlaybackSpeedCap(val value: Float) : ReadBookIntent
+    data class SetReadAloudEffectLeadMs(val value: Int) : ReadBookIntent
+    data class SetReadAloudSynthesisSpeedSplit(val value: Boolean) : ReadBookIntent
+    data class SetReadAloudCacheTextIndexEntries(val value: Int) : ReadBookIntent
     data class SetSpeechAnalysisMode(val value: String) : ReadBookIntent
     data class SetSpeechAnalysisReasoningLevel(val value: String) : ReadBookIntent
     data class SetUseMultiSpeaker(val value: Boolean) : ReadBookIntent

@@ -22,6 +22,7 @@ import io.legado.app.data.entities.SearchBook
 import io.legado.app.data.entities.readRecord.ReadRecordTimelineDay
 import io.legado.app.data.repository.BookGroupRepository
 import io.legado.app.data.repository.BookRepository
+import io.legado.app.data.repository.deleteBooksCompletely
 import io.legado.app.data.repository.BookSourceRepository
 import io.legado.app.data.repository.HighlightTagRuleRepository
 import io.legado.app.data.repository.ReadRecordRepository
@@ -1104,7 +1105,7 @@ class BookInfoViewModel(
             if (book.isLocal) {
                 LocalBook.deleteBook(book, deleteOriginal)
             }
-            book.delete()
+            deleteBooksCompletely(listOf(book))
         }.onSuccess {
             success?.invoke()
         }

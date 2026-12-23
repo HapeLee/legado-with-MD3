@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.legado.app.R
 import io.legado.app.data.entities.ReadAloudAudioDownload
+import io.legado.app.domain.usecase.ReadAloudAudioDownloadUseCase
 import io.legado.app.help.readaloud.playback.ReadAloudAudioStore
 import io.legado.app.model.ReadAloud
 import io.legado.app.model.ReadBook
@@ -48,9 +49,8 @@ import io.legado.app.ui.widget.components.settingItem.TinySettingItem
 import io.legado.app.ui.widget.components.tabRow.CardTabRow
 import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.utils.toastOnUi
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import org.koin.compose.koinInject
 import kotlin.math.roundToInt
 
 /**
@@ -72,7 +72,8 @@ fun ReaderAudioDownloadSheet(
     val chapterCount = (book?.totalChapterNum ?: 0).coerceAtLeast(1)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val progress by ReadAloudAudioStore.progress.collectAsState()
+    val audioDownloadUseCase: ReadAloudAudioDownloadUseCase = koinInject()
+    val progress by audioDownloadUseCase.progress.collectAsState()
     val running = progress.running
     // 当前章每次重组重读：弹层常挂在阅读界面上，存快照会把章号钉在进阅读器那一章
     val currentChapterIndex = ReadBook.durChapterIndex
@@ -92,7 +93,7 @@ fun ReaderAudioDownloadSheet(
     }
     LaunchedEffect(bookUrl, listVersion) {
         val url = bookUrl ?: return@LaunchedEffect
-        rows = withContext(Dispatchers.IO) { ReadAloudAudioStore.list(url) }
+        rows = audioDownloadUseCase.load(url)
     }
 
     val downloaded = rows.orEmpty()
@@ -268,10 +269,7 @@ fun ReaderAudioDownloadSheet(
                                 isCurrent = row.chapterIndex == currentChapterIndex,
                                 onDelete = {
                                     scope.launch {
-                                        // 删文件 + 删记录都是阻塞 IO，不能占着主线程查库
-                                        val deleted = withContext(Dispatchers.IO) {
-                                            ReadAloudAudioStore.delete(bookUrl, row.chapterIndex)
-                                        }
+                                        val deleted = audioDownloadUseCase.delete(bookUrl, row.chapterIndex)
                                         context.toastOnUi(deletedCountMsg.format(deleted))
                                         listVersion++
                                     }

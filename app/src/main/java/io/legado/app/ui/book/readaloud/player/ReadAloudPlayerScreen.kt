@@ -720,7 +720,10 @@ private fun ReadAloudSpeedSheet(
     onIntent: (ReadAloudPlayerIntent) -> Unit,
 ) {
     val speedMax = ReadAloudSpeedLimit.sliderMax(state.maxPlaybackSpeed)
-    val speedValue = state.speed.coerceIn(READ_ALOUD_SPEED_MIN, speedMax)
+    val sliderMin = READ_ALOUD_SPEED_MIN.toFloat()
+    val effectiveMax = maxOf(speedMax, READ_ALOUD_SPEED_MIN)
+    val sliderCeiling = maxOf(effectiveMax, READ_ALOUD_SPEED_MIN + 1)
+    val speedValue = state.speed.coerceIn(READ_ALOUD_SPEED_MIN, effectiveMax)
     var speedPreview by remember(speedValue, speedMax) {
         mutableFloatStateOf(speedValue.toFloat())
     }
@@ -740,23 +743,23 @@ private fun ReadAloudSpeedSheet(
         PlayerAdjustmentSlider(
             title = stringResource(R.string.read_aloud_adjust_speed),
             value = speedPreview.coerceIn(
-                READ_ALOUD_SPEED_MIN.toFloat(),
-                speedMax.toFloat(),
+                sliderMin,
+                sliderCeiling.toFloat(),
             ),
-            valueLabel = "${formatReadAloudSpeedLabel(speedPreview.roundToInt().coerceAtMost(speedMax))}x",
+            valueLabel = "${formatReadAloudSpeedLabel(speedPreview.roundToInt().coerceIn(READ_ALOUD_SPEED_MIN, effectiveMax))}x",
             startLabel = stringResource(R.string.fast_rewind),
             endLabel = stringResource(R.string.fast_forward),
             onValueChange = { speedPreview = it },
             onValueChangeFinished = {
                 onIntent(
                     ReadAloudPlayerIntent.SetSpeed(
-                        speedPreview.roundToInt().coerceAtMost(speedMax)
+                        speedPreview.roundToInt().coerceIn(READ_ALOUD_SPEED_MIN, effectiveMax)
                     )
                 )
             },
-            valueRange = READ_ALOUD_SPEED_MIN.toFloat()..speedMax.toFloat(),
-            steps = speedMax - READ_ALOUD_SPEED_MIN - 1,
-            enabled = !state.ttsFollowSys,
+            valueRange = sliderMin..sliderCeiling.toFloat(),
+            steps = (sliderCeiling - READ_ALOUD_SPEED_MIN - 1).coerceAtLeast(0),
+            enabled = !state.ttsFollowSys && speedMax > READ_ALOUD_SPEED_MIN,
         )
     }
 }

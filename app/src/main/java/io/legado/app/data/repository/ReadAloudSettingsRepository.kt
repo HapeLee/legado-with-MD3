@@ -13,6 +13,7 @@ import io.legado.app.domain.model.PlaybackTimer
 import io.legado.app.domain.model.settings.ReadAloudContentSplitMode
 import io.legado.app.domain.model.settings.ReadAloudSettings
 import io.legado.app.domain.model.settings.ReadAloudTimerMode
+import io.legado.app.domain.model.readaloud.PronunciationLexicon
 import io.legado.app.help.config.AppConfigStore
 import io.legado.app.help.config.compatDsString
 import io.legado.app.help.config.compatDsValue
@@ -22,11 +23,17 @@ import kotlinx.coroutines.flow.map
 class ReadAloudSettingsRepository : ReadAloudSettingsGateway {
 
     override val currentSettings: ReadAloudSettings
-        get() = AppConfigStore.preferences.toReadAloudSettings()
+        get() = AppConfigStore.preferences.toReadAloudSettings().also {
+            PronunciationLexicon.update(it.pronunciations)
+        }
 
     override val settings: Flow<ReadAloudSettings> = AppConfigStore.preferencesFlow
         .map { preferences ->
-            preferences.toReadAloudSettings()
+            preferences.toReadAloudSettings().also {
+                // 纠音表是「送读前必须已经就位」的配置，跟随设置流一起装载，
+                // 冷启动与写入后都不需要额外唤醒一次朗读服务
+                PronunciationLexicon.update(it.pronunciations)
+            }
         }
     val preferences: Flow<ReadAloudSettings> = settings
 
@@ -95,6 +102,11 @@ internal fun Preferences.toReadAloudSettings(): ReadAloudSettings = ReadAloudSet
     readAloudByPage = compatDsValue(ReadAloudKeys.ReadAloudByPage, false),
     contentSplitMode = compatContentSplitMode(),
     contentSplitSymbols = compatContentSplitSymbols(),
+    pronunciations = compatDsValue(ReadAloudKeys.Pronunciations, emptySet()),
+    playbackSpeedCap = compatDsValue(ReadAloudKeys.PlaybackSpeedCap, 0f),
+    effectLeadMs = compatDsValue(ReadAloudKeys.EffectLeadMs, 900),
+    synthesisSpeedSplit = compatDsValue(ReadAloudKeys.SynthesisSpeedSplit, false),
+    cacheTextIndexEntries = compatDsValue(ReadAloudKeys.CacheTextIndexEntries, 10_000),
     androidMediaControlEnabled = compatDsValue(ReadAloudKeys.AndroidMediaControlEnabled, false),
     systemMediaControlCompatibilityChange =
         compatDsValue(ReadAloudKeys.SystemMediaControlCompatibilityChange, true),
@@ -170,6 +182,11 @@ internal fun ReadAloudSettings.toPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.readAloudByPage to readAloudByPage,
     PreferKey.readAloudContentSplitMode to contentSplitMode,
     PreferKey.readAloudContentSplitSymbols to contentSplitSymbols,
+    PreferKey.readAloudPronunciations to pronunciations,
+    PreferKey.readAloudPlaybackSpeedCap to playbackSpeedCap,
+    PreferKey.readAloudEffectLeadMs to effectLeadMs,
+    PreferKey.readAloudSynthesisSpeedSplit to synthesisSpeedSplit,
+    PreferKey.readAloudCacheTextIndexEntries to cacheTextIndexEntries,
     PreferKey.readAloudAndroidMediaControl to androidMediaControlEnabled,
     PreferKey.systemMediaControlCompatibilityChange to systemMediaControlCompatibilityChange,
     PreferKey.streamReadAloudAudio to streamReadAloudAudio,
@@ -226,6 +243,11 @@ private object ReadAloudKeys {
     val TimerChapters = intPreferencesKey(PreferKey.readAloudTimerChapters)
     val TtsFollowSys = booleanPreferencesKey(PreferKey.ttsFollowSys)
     val TtsSpeechRate = intPreferencesKey(PreferKey.ttsSpeechRate)
+    val Pronunciations = stringSetPreferencesKey(PreferKey.readAloudPronunciations)
+    val PlaybackSpeedCap = floatPreferencesKey(PreferKey.readAloudPlaybackSpeedCap)
+    val EffectLeadMs = intPreferencesKey(PreferKey.readAloudEffectLeadMs)
+    val SynthesisSpeedSplit = booleanPreferencesKey(PreferKey.readAloudSynthesisSpeedSplit)
+    val CacheTextIndexEntries = intPreferencesKey(PreferKey.readAloudCacheTextIndexEntries)
     val SpeechAnalysisMode = stringPreferencesKey(PreferKey.speechAnalysisMode)
     val SpeechAnalysisReasoningLevel =
         stringPreferencesKey(PreferKey.speechAnalysisReasoningLevel)

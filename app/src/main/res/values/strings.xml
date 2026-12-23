@@ -232,6 +232,7 @@
     <string name="pt_hide_status_bar">Hide Status Bar</string>
     <string name="ps_hide_status_bar">Hide system navigation bar when reading</string>
     <string name="read_aloud">Speech</string>
+    <string name="read_aloud_config">Speech configuration</string>
     <string name="read_aloud_t">Speaking</string>
     <string name="read_aloud_s">Click to open the Reading</string>
     <string name="back_to_speaking_position">Back to speaking position</string>
@@ -529,6 +530,22 @@
     <string name="threads_num">Current threads %s</string>
     <string name="read_aloud_speed">Speech rate</string>
     <string name="read_aloud_speed_summary">Global playback speed, applied locally to all TTS audio</string>
+    <string name="read_aloud_pronunciations">Pronunciation table</string>
+    <string name="read_aloud_pronunciations_summary">Reads the original word as the given pronunciation before synthesis, %1$d rules</string>
+    <string name="read_aloud_pronunciations_empty">No rules yet</string>
+    <string name="read_aloud_pronunciation_from">Original word</string>
+    <string name="read_aloud_pronunciation_to">Say as</string>
+    <string name="read_aloud_pronunciation_mute">(skip it)</string>
+    <string name="read_aloud_pronunciation_add">Add</string>
+    <string name="read_aloud_speed_cap">Speed limit</string>
+    <string name="read_aloud_speed_cap_summary">Speeds above the limit play at the limit; %1$s</string>
+    <string name="read_aloud_speed_cap_follow">following the current chain limit (%1$.1f×)</string>
+    <string name="read_aloud_effect_lead">Effect lead time</string>
+    <string name="read_aloud_effect_lead_summary">Pitch and reverb switch %1$d ms before the sentence boundary; raise it if effects change late on Bluetooth</string>
+    <string name="read_aloud_synthesis_speed_split">Synthesize at higher speeds</string>
+    <string name="read_aloud_synthesis_speed_split_summary">Let the cloud engine speak up to 2× faster and keep only the rest for local playback; changing speed re-synthesizes the chapter</string>
+    <string name="read_aloud_cache_index_entries">Cache text index entries</string>
+    <string name="read_aloud_cache_index_entries_summary">Keep captions for the newest %1$d cached sentences; smaller saves disk, larger keeps older captions in the cache list</string>
     <string name="tts_source_speed_summary">Synthesis speed of this voice, effective when the source supports a speed parameter; combined with the global speed</string>
     <string name="auto_next_page">Auto scroll</string>
     <string name="auto_next_page_stop">Stop Auto Scroll</string>
@@ -3467,6 +3484,7 @@
     <string name="cloud_tts_copy_error">Copy error</string>
     <string name="cloud_tts_edit_engine">Edit cloud TTS engine</string>
     <string name="cloud_tts_engine_name">Engine name</string>
+    <string name="cloud_tts_max_concurrency">Concurrency limit (0 = unlimited)</string>
     <string name="cloud_tts_custom_base_url">Custom Base URL (optional)</string>
     <string name="cloud_tts_region_value">Region: %1$s</string>
     <string name="cloud_tts_please_select">Select</string>

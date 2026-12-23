@@ -2,6 +2,7 @@ package io.legado.app.ui.main
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.legado.app.constant.AppLog
 import io.legado.app.constant.EventBus
 import io.legado.app.domain.gateway.AppShellSettingsGateway
 import io.legado.app.domain.gateway.ThemeSettingsGateway
@@ -62,12 +63,13 @@ class MainViewModel(
 
     fun restoreWebDav(name: String) {
         viewModelScope.launch {
-            val result = try {
+val result = try {
                 webDavBackupUseCase.restore(name)
                 MainEffect.RestoreFinished()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                AppLog.put("恢复备份出错\n${e.localizedMessage}", e)
                 MainEffect.RestoreFinished(e.localizedMessage ?: e.javaClass.simpleName)
             }
             _effects.emit(result)

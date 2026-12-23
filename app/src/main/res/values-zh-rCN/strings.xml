@@ -201,6 +201,7 @@
     <string name="pt_hide_status_bar">隐藏状态栏</string>
     <string name="ps_hide_status_bar">阅读界面隐藏状态栏</string>
     <string name="read_aloud">朗读</string>
+    <string name="read_aloud_config">朗读配置</string>
     <string name="read_aloud_t">正在朗读</string>
     <string name="read_aloud_s">点击打开阅读界面</string>
     <string name="back_to_speaking_position">回到朗读位置</string>
@@ -498,6 +499,22 @@
     <string name="threads_num">当前线程数 %s</string>
     <string name="read_aloud_speed">朗读语速</string>
     <string name="read_aloud_speed_summary">全局播放倍速，本地变速对所有 TTS 音频生效</string>
+    <string name="read_aloud_pronunciations">纠音表</string>
+    <string name="read_aloud_pronunciations_summary">合成前把原词念成指定读法，当前 %1$d 条</string>
+    <string name="read_aloud_pronunciations_empty">还没有规则</string>
+    <string name="read_aloud_pronunciation_from">原词</string>
+    <string name="read_aloud_pronunciation_to">读法</string>
+    <string name="read_aloud_pronunciation_mute">（略过不念）</string>
+    <string name="read_aloud_pronunciation_add">添加</string>
+    <string name="read_aloud_speed_cap">倍速上限</string>
+    <string name="read_aloud_speed_cap_summary">超过上限的部分按上限播放，%1$s</string>
+    <string name="read_aloud_speed_cap_follow">当前跟随链路上限（%1$.1f×）</string>
+    <string name="read_aloud_effect_lead">音效提前量</string>
+    <string name="read_aloud_effect_lead_summary">音高与混响在句末前 %1$d ms 切换；蓝牙耳机上音效换晚了就调大</string>
+    <string name="read_aloud_synthesis_speed_split">高速时交给云端加速</string>
+    <string name="read_aloud_synthesis_speed_split_summary">让云引擎自己念快一点（最多 2×），本地只补剩余倍数；改倍速会重新合成当前章</string>
+    <string name="read_aloud_cache_index_entries">缓存文字索引条数</string>
+    <string name="read_aloud_cache_index_entries_summary">保留最近 %1$d 条缓存音频的对应文字；调小省空间，调大能让更早的句子在缓存列表里也有文字</string>
     <string name="tts_source_speed_summary">音色合成语速，源接口支持语速参数时生效；与全局语速叠加</string>
     <string name="auto_next_page">自动翻页</string>
     <string name="auto_next_page_stop">停止自动翻页</string>
@@ -3462,6 +3479,7 @@
     <string name="cloud_tts_copy_error">复制错误</string>
     <string name="cloud_tts_edit_engine">编辑云 TTS 引擎</string>
     <string name="cloud_tts_engine_name">引擎名称</string>
+    <string name="cloud_tts_max_concurrency">并发上限（0 = 不限）</string>
     <string name="cloud_tts_custom_base_url">自定义 Base URL（可选）</string>
     <string name="cloud_tts_region_value">区域：%1$s</string>
     <string name="cloud_tts_please_select">请选择</string>

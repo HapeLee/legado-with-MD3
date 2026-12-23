@@ -51,10 +51,20 @@ interface ReadAloudVoiceDao {
     @Query("delete from read_aloud_voices where engineType = 'http' and engineId = :engineId")
     suspend fun deleteHttpVoices(engineId: String)
 
+    @Query("select id from read_aloud_voices where engineType = 'http' and engineId = :engineId")
+    suspend fun getHttpVoiceIds(engineId: String): List<String>
+
     /** 包括排除行；直接以源表为准，不能使用 UI combine 的不同时间快照。 */
     @Query("delete from read_aloud_voices where engineType = 'http' " +
         "and not exists (select 1 from httpTTS where cast(httpTTS.id as text) = engineId)")
     suspend fun deleteOrphanedHttpVoices()
+
+    @Query("select id from read_aloud_voices where engineType = 'http' " +
+        "and not exists (select 1 from httpTTS where cast(httpTTS.id as text) = engineId)")
+    suspend fun getOrphanedHttpVoiceIds(): List<String>
+
+    @Query("delete from read_aloud_voices where id in (:ids)")
+    suspend fun deleteVoicesByIds(ids: List<String>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertVoices(voices: List<ReadAloudVoiceEntity>)
@@ -95,4 +105,20 @@ interface ReadAloudVoiceDao {
 
     @Delete
     suspend fun deleteBinding(binding: BookVoiceBindingEntity)
+
+    /** 删书级联：音色绑定表达「这本书用这个音色」，书没了绑定失去主体。 */
+    @Query("delete from book_voice_bindings where bookUrl = :bookUrl")
+    suspend fun deleteBindingsForBook(bookUrl: String)
+
+    /** 备份用：绑定是全表快照，与按书删除的分支互不影响。 */
+    @Query("select * from book_voice_bindings")
+    suspend fun getAllBindings(): List<BookVoiceBindingEntity>
+
+    /** 删音色级联：绑定里的 voiceId 直接删，留着只会在读取时反复回落。 */
+    @Query("delete from book_voice_bindings where voiceId = :voiceId")
+    suspend fun deleteBindingsByVoiceId(voiceId: String)
+
+    /** 删音色前找出直接绑定了它的书，用于清掉按旧音色键落盘的听书下载区副本。 */
+    @Query("select distinct bookUrl from book_voice_bindings where voiceId = :voiceId")
+    suspend fun getBoundBookUrlsByVoiceId(voiceId: String): List<String>
 }

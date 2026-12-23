@@ -20,6 +20,8 @@ data class CloudTtsEngineEntity(
     @ColumnInfo(defaultValue = "") val appId: String = "",
     @ColumnInfo(defaultValue = "") val model: String = "",
     @ColumnInfo(defaultValue = "{}") val optionsJson: String = "{}",
+    /** 单引擎合成并发上限；0 = 不设上限（沿用当前行为）。 */
+    @ColumnInfo(defaultValue = "0") val maxConcurrency: Int = 0,
     @ColumnInfo(defaultValue = "1") val enabled: Boolean = true,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),

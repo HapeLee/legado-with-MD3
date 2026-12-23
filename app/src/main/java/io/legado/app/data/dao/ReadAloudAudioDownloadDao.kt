@@ -52,4 +52,8 @@ interface ReadAloudAudioDownloadDao {
 
     @Query("DELETE FROM read_aloud_audio_downloads WHERE bookUrl = :bookUrl")
     suspend fun deleteForBook(bookUrl: String)
+
+    /** 备份用：下载记录是全表快照。 */
+    @Query("SELECT * FROM read_aloud_audio_downloads")
+    suspend fun all(): List<ReadAloudAudioDownload>
 }

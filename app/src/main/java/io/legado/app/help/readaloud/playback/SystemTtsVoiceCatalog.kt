@@ -9,6 +9,7 @@ import io.legado.app.domain.model.readaloud.TtsNativeVoice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import splitties.init.appCtx
 import kotlin.coroutines.resume
 
 class SystemTtsVoiceCatalog(context: Context) {
@@ -94,5 +95,19 @@ class SystemTtsVoiceCatalog(context: Context) {
 
     companion object {
         fun engineId(sourceId: String): String = "system:$sourceId"
+
+        /**
+         * 引擎是否仍可用：装着且未被停用。卸载后 `TextToSpeech.engines` 里就没有它了，
+         * 但已保存的音色还在 `read_aloud_voices` 里；在设置里「停用」的引擎包仍在，
+         * 只查包存在会让停用引擎的音色继续可选、到合成才失败（N-16 覆盖「停用或卸载」）。
+         * 这里用 applicationInfo.enabled 判应用级停用；组件级停用极少见，由合成失败回落兜底。
+         */
+        fun isEngineUsable(enginePackage: String): Boolean {
+            // 空包名 = 系统默认引擎，没有对应包可查；能不能出声由 TextToSpeech 初始化兜底。
+            if (enginePackage.isBlank()) return true
+            return runCatching {
+                appCtx.packageManager.getApplicationInfo(enginePackage, 0).enabled
+            }.getOrDefault(false)
+        }
     }
 }

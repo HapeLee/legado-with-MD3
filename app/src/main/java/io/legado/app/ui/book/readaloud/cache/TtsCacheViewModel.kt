@@ -3,6 +3,8 @@ package io.legado.app.ui.book.readaloud.cache
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.legado.app.constant.AppLog
+import io.legado.app.domain.gateway.ReadAloudSettingsGateway
+import io.legado.app.help.readaloud.playback.TtsCacheTextIndex
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -17,7 +19,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class TtsCacheViewModel : ViewModel() {
+class TtsCacheViewModel(
+    private val readAloudSettingsGateway: ReadAloudSettingsGateway,
+) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TtsCacheUiState())
     val uiState = _uiState.asStateFlow()
@@ -30,9 +34,6 @@ class TtsCacheViewModel : ViewModel() {
             val baseDir = appCtx.externalCacheDir ?: appCtx.cacheDir
             return File(baseDir, "httpTTS").takeIf { it.exists() }
         }
-
-    private val textIndexFile: File?
-        get() = ttsCacheDir?.let { File(it, "tts_cache_index.json") }
 
     init {
         loadCache()
@@ -142,25 +143,8 @@ class TtsCacheViewModel : ViewModel() {
         }
     }
 
-    private fun loadTextIndex(): Map<String, String> {
-        return try {
-            val file = textIndexFile ?: return emptyMap()
-            if (!file.exists()) return emptyMap()
-            val json = file.readText()
-            val map = mutableMapOf<String, String>()
-            // Simple JSON parsing: {"filename":"text",...}
-            val regex = Regex("\"([^\"]+)\":\"([^\"]*)\"")
-            regex.findAll(json).forEach { match ->
-                map[match.groupValues[1]] = match.groupValues[2]
-                    .replace("\\n", "\n")
-                    .replace("\\\"", "\"")
-                    .replace("\\\\", "\\")
-            }
-            map
-        } catch (e: Exception) {
-            emptyMap()
-        }
-    }
+    private fun loadTextIndex(): Map<String, String> =
+        ttsCacheDir?.let { TtsCacheTextIndex.read(it) }.orEmpty()
 
     private fun deleteFile(name: String) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -180,42 +164,20 @@ class TtsCacheViewModel : ViewModel() {
             val dir = ttsCacheDir
             if (dir != null && dir.exists()) {
                 dir.listFiles()?.forEach { it.delete() }
+                TtsCacheTextIndex.clear(dir)
             }
-            textIndexFile?.delete()
             _effects.tryEmit(TtsCacheEffect.ShowToast("缓存已清除"))
             loadCache()
         }
     }
 
     private fun removeFromTextIndex(filename: String) {
-        try {
-            val file = textIndexFile ?: return
-            if (!file.exists()) return
-            val index = loadTextIndex().toMutableMap()
-            index.remove(filename)
-            writeTextIndex(index)
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun writeTextIndex(index: Map<String, String>) {
-        try {
-            val file = textIndexFile ?: return
-            val json = buildString {
-                append("{")
-                index.entries.forEachIndexed { i, (key, value) ->
-                    if (i > 0) append(",")
-                    val escaped = value
-                        .replace("\\", "\\\\")
-                        .replace("\"", "\\\"")
-                        .replace("\n", "\\n")
-                    append("\"$key\":\"$escaped\"")
-                }
-                append("}")
-            }
-            file.writeText(json)
-        } catch (_: Exception) {
-        }
+        // 删一条会把索引整体重写一遍，重写时按设置里的上限截断，否则用户调小上限后
+        // 删一句反而把旧的长尾又写回去了。
+        val maxEntries = TtsCacheTextIndex.normalizeMaxEntries(
+            readAloudSettingsGateway.currentSettings.cacheTextIndexEntries
+        )
+        ttsCacheDir?.let { TtsCacheTextIndex.remove(it, filename, maxEntries) }
     }
 
     companion object {

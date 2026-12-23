@@ -47,6 +47,10 @@ interface RegexCastRuleDao {
     @Query("UPDATE regex_cast_rules SET enabled = :enabled WHERE id = :id")
     suspend fun setEnabled(id: Long, enabled: Boolean)
 
+    /** 删音色级联：正则角色规则的 itemId 直接指向已删音色，置空后按池重新随机。 */
+    @Query("UPDATE regex_cast_rules SET itemId = '' WHERE poolKind = 'role' AND itemId = :voiceId")
+    suspend fun clearRoleVoiceReferences(voiceId: String)
+
     // ---------- 分组（可嵌套，行为等同文件夹） ----------
 
     @Query("SELECT * FROM regex_cast_groups ORDER BY `order` ASC, name COLLATE NOCASE")

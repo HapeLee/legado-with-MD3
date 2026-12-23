@@ -26,6 +26,7 @@ import io.legado.app.data.repository.ReadSettingsRepository
 import io.legado.app.data.repository.ReplaceRuleRepository
 import io.legado.app.data.repository.SettingsRepository
 import io.legado.app.data.repository.UploadRepository
+import io.legado.app.data.repository.deleteBooksCompletely
 import io.legado.app.domain.gateway.AiArtifactGateway
 import io.legado.app.domain.gateway.AiProfileGateway
 import io.legado.app.domain.gateway.AiPromptPresetGateway
@@ -1405,6 +1406,16 @@ class ReadBookViewModel(
                 readAloudDelegate.setTtsFollowSys(intent.value)
             is ReadBookIntent.SetReadAloudTtsSpeechRate ->
                 readAloudDelegate.setTtsSpeechRate(intent.value)
+            is ReadBookIntent.SetReadAloudPronunciations ->
+                readAloudDelegate.setPronunciations(intent.value)
+            is ReadBookIntent.SetReadAloudPlaybackSpeedCap ->
+                readAloudDelegate.setPlaybackSpeedCap(intent.value)
+            is ReadBookIntent.SetReadAloudEffectLeadMs ->
+                readAloudDelegate.setEffectLeadMs(intent.value)
+            is ReadBookIntent.SetReadAloudSynthesisSpeedSplit ->
+                readAloudDelegate.setSynthesisSpeedSplit(intent.value)
+            is ReadBookIntent.SetReadAloudCacheTextIndexEntries ->
+                readAloudDelegate.setCacheTextIndexEntries(intent.value)
             is ReadBookIntent.SetSpeechAnalysisMode -> readAloudDelegate.setSpeechAnalysisMode(intent.value)
             is ReadBookIntent.SetSpeechAnalysisReasoningLevel -> readAloudDelegate.setSpeechAnalysisReasoningLevel(intent.value)
             is ReadBookIntent.SetUseMultiSpeaker ->
@@ -2237,7 +2248,7 @@ class ReadBookViewModel(
     fun removeFromBookshelf(success: (() -> Unit)? = null) {
         val book = ReadBook.book
         Coroutine.async {
-            book?.delete()
+            book?.let { deleteBooksCompletely(listOf(it)) }
         }.onSuccess {
             success?.invoke()
         }

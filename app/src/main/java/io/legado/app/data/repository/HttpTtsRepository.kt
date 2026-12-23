@@ -39,14 +39,24 @@ class HttpTtsRepository(
     }
 
     suspend fun deleteById(id: Long) = withContext(Dispatchers.IO) {
-        database.withTransaction {
-            database.readAloudVoiceDao.deleteHttpVoices(id.toString())
+        val affectedBookUrls = database.withTransaction {
+            val voiceIds = database.readAloudVoiceDao.getHttpVoiceIds(id.toString())
+            val books = collectAndClearVoiceReferences(database, voiceIds)
+            if (voiceIds.isNotEmpty()) database.readAloudVoiceDao.deleteVoicesByIds(voiceIds)
             dao.get(id)?.let { dao.delete(it) }
+            books
         }
+        cleanupVoiceDownloadBooks(affectedBookUrls)
     }
 
     suspend fun pruneOrphanedVoices() = withContext(Dispatchers.IO) {
-        database.readAloudVoiceDao.deleteOrphanedHttpVoices()
+        val affectedBookUrls = database.withTransaction {
+            val voiceIds = database.readAloudVoiceDao.getOrphanedHttpVoiceIds()
+            val books = collectAndClearVoiceReferences(database, voiceIds)
+            if (voiceIds.isNotEmpty()) database.readAloudVoiceDao.deleteVoicesByIds(voiceIds)
+            books
+        }
+        cleanupVoiceDownloadBooks(affectedBookUrls)
     }
 
     /** 源与目录同一事务提交，取消或写入失败时整体回滚。 */
@@ -80,23 +90,43 @@ class HttpTtsRepository(
         entries: List<Pair<HttpTTS, HttpTtsCatalogDraft>>,
         voices: List<ReadAloudVoiceEntity>?,
     ) = withContext(Dispatchers.IO) {
-        database.withTransaction {
-            importWithCatalogs(entries)
+        val affectedBookUrls = database.withTransaction {
             val restoredIds = entries.mapTo(mutableSetOf()) { it.first.id.toString() }
+            val oldVoiceIds = restoredIds.flatMap {
+                database.readAloudVoiceDao.getHttpVoiceIds(it)
+            }
+            importWithCatalogs(entries)
+            val books = linkedSetOf<String>()
             if (voices != null) {
+                val restoredVoiceIds = voices.filter {
+                    it.engineType == ReadAloudVoice.ENGINE_HTTP && it.engineId in restoredIds
+                }.mapTo(mutableSetOf()) { it.id }
+                val staleIds = oldVoiceIds.filter { it !in restoredVoiceIds }
+                books += collectAndClearVoiceReferences(database, staleIds)
+                if (staleIds.isNotEmpty()) database.readAloudVoiceDao.deleteVoicesByIds(staleIds)
                 restoredIds.forEach { database.readAloudVoiceDao.deleteHttpVoices(it) }
                 database.readAloudVoiceDao.upsertVoices(voices.filter {
                     it.engineType == ReadAloudVoice.ENGINE_HTTP && it.engineId in restoredIds
                 })
             }
-            database.readAloudVoiceDao.deleteOrphanedHttpVoices()
+            val orphanIds = database.readAloudVoiceDao.getOrphanedHttpVoiceIds()
+            books += collectAndClearVoiceReferences(database, orphanIds)
+            if (orphanIds.isNotEmpty()) database.readAloudVoiceDao.deleteVoicesByIds(orphanIds)
+            books
         }
+        cleanupVoiceDownloadBooks(affectedBookUrls)
     }
 
     suspend fun delete(vararg sources: HttpTTS) = withContext(Dispatchers.IO) {
-        database.withTransaction {
-            sources.forEach { database.readAloudVoiceDao.deleteHttpVoices(it.id.toString()) }
+        val affectedBookUrls = database.withTransaction {
+            val voiceIds = sources.flatMap {
+                database.readAloudVoiceDao.getHttpVoiceIds(it.id.toString())
+            }
+            val books = collectAndClearVoiceReferences(database, voiceIds)
+            if (voiceIds.isNotEmpty()) database.readAloudVoiceDao.deleteVoicesByIds(voiceIds)
             dao.delete(*sources)
+            books
         }
+        cleanupVoiceDownloadBooks(affectedBookUrls)
     }
 }

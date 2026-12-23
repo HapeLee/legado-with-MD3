@@ -64,6 +64,16 @@ class RegexCastSplitterTest {
     }
 
     @Test
+    fun `sound offset follows estimated duration instead of character count`() {
+        // 2 个汉字 + 10 个字母：按字符占比音效会偏早（约 166），按时长加权约 285。
+        val result = split("中文汉abcdefghij", sound("/boom", "汉"))
+        val permille = result.parts.single().sound.substringAfter('#').toInt()
+
+        assertEquals(285, permille)
+        assertTrue(permille > 1000 / 6)
+    }
+
+    @Test
     fun `sound at the end of the unit rides on that unit at its tail`() {
         val result = split("前面爆炸", sound("/boom", "爆炸"))
         assertEquals(listOf("前面"), result.parts.map { it.text })

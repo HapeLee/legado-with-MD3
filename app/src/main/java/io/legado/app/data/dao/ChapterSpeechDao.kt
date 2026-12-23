@@ -67,4 +67,11 @@ interface ChapterSpeechDao {
         deleteChapterSegments(bookUrl, chapterIndex)
         deleteChapterAnalyses(bookUrl, chapterIndex)
     }
+
+    /** 删书级联：语音分析结果与分段都是章节级派生数据。 */
+    @Query("delete from chapter_speech_segments where bookUrl = :bookUrl")
+    suspend fun deleteSegmentsForBook(bookUrl: String)
+
+    @Query("delete from chapter_speech_analysis where bookUrl = :bookUrl")
+    suspend fun deleteAnalysesForBook(bookUrl: String)
 }

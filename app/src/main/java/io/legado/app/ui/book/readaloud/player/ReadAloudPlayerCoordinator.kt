@@ -14,6 +14,7 @@ import io.legado.app.domain.model.readaloud.BookVoiceBinding
 import io.legado.app.domain.model.readaloud.ContentSplitPolicies
 import io.legado.app.domain.model.readaloud.ReadAloudEngineSelection
 import io.legado.app.domain.model.readaloud.ReadAloudSessionStatus
+import io.legado.app.domain.model.readaloud.ReadAloudSpeedLimit
 import io.legado.app.domain.model.readaloud.ReadAloudVoice
 import io.legado.app.domain.model.readaloud.VoiceCatalogEntry
 import io.legado.app.domain.model.settings.ReadAloudContentSplitMode
@@ -79,6 +80,7 @@ class ReadAloudPlayerCoordinator(
      * 重建目录列表实例（对照 `AudioPlayCoordinator.chapters` 的同名处理）。
      */
     private val bookState = merge(bookChanges, refreshRequests, configChanges,
+        readAloudSettingsGateway.settings.map { },
         ReadAloud.bookSession.state.map { })
         .map { snapshotBook() }
         .distinctUntilChanged()
@@ -175,7 +177,10 @@ class ReadAloudPlayerCoordinator(
             isPaused = session.status != ReadAloudSessionStatus.Playing,
             speed = readAloudSettingsGateway.currentSettings.ttsSpeechRate,
             ttsFollowSys = settings.ttsFollowSys,
-            maxPlaybackSpeed = ReadAloud.maxPlaybackSpeed,
+            maxPlaybackSpeed = ReadAloudSpeedLimit.cap(
+                ReadAloud.maxPlaybackSpeed,
+                settings.playbackSpeedCap,
+            ),
             timerMinutes = session.timerMinutes,
             timerMode = settings.timerMode,
             timerChapters = if (session.timerChapters > 0 || session.status != ReadAloudSessionStatus.Idle) {
@@ -214,7 +219,10 @@ class ReadAloudPlayerCoordinator(
             isPaused = session.status != ReadAloudSessionStatus.Playing,
             speed = readAloudSettingsGateway.currentSettings.ttsSpeechRate,
             ttsFollowSys = readAloudSettingsGateway.currentSettings.ttsFollowSys,
-            maxPlaybackSpeed = ReadAloud.maxPlaybackSpeed,
+            maxPlaybackSpeed = ReadAloudSpeedLimit.cap(
+                ReadAloud.maxPlaybackSpeed,
+                readAloudSettingsGateway.currentSettings.playbackSpeedCap,
+            ),
             timerMinutes = session.timerMinutes,
             timerMode = readAloudSettingsGateway.currentSettings.timerMode,
             timerChapters = if (session.timerChapters > 0 || session.status != ReadAloudSessionStatus.Idle) {
@@ -262,6 +270,14 @@ class ReadAloudPlayerCoordinator(
      */
     private fun chapterSnapshot(input: ReaderChapterInput): ChapterSnapshot {
         val settings = readAloudSettingsGateway.currentSettings
+        val contentSplitMode = ContentSplitPolicies.resolve(
+            ReadAloudContentSplitMode.fromStorage(settings.contentSplitMode),
+        )
+        // 与切分实际生效的集合同口径（去空白、去重、按模式归一），避免等价设置触发重复重建。
+        val contentSplitPolicy = ContentSplitPolicies.forMode(
+            contentSplitMode,
+            settings.contentSplitSymbols,
+        )
         val key = ChapterSnapshotKey(
             chapterIndex = input.chapter.index,
             title = input.displayTitle,
@@ -269,13 +285,10 @@ class ReadAloudPlayerCoordinator(
             pageStarts = if (ReadAloud.bookSession.owns(input.book.bookUrl)) {
                 ReadAloud.bookSession.pagination?.pageStarts.orEmpty()
             } else ReadBook.readerPagination(input.chapter.index)?.pageStarts.orEmpty(),
-            // 与朗读服务同口径：「默认」在多角色关闭时落到整段，否则听书页展示的
-            // 文本行会与服务实际播放的单元粒度不一致。划分只认「多角色朗读」这一个开关，
-            // 「多角色分配」是正文胶囊的显示开关，不改朗读单元粒度。
-            contentSplitMode = ContentSplitPolicies.resolve(
-                mode = ReadAloudContentSplitMode.fromStorage(settings.contentSplitMode),
-                useMultiSpeaker = settings.useMultiSpeaker,
-            ),
+            // 与朗读服务同口径：「默认」解析成整段，且与多角色开关无关；
+            // 两侧必须用同一个解析结果（含用户自选标点），否则听书页展示的文本行会与服务实际播放的单元粒度不一致。
+            contentSplitMode = contentSplitMode,
+            contentSplitSymbols = contentSplitPolicy.symbols,
         )
         val cached = chapterSnapshotCache
         if (cached != null && chapterSnapshotKey == key) return cached
@@ -285,6 +298,7 @@ class ReadAloudPlayerCoordinator(
             semanticContent = key.semanticContent,
             pageStarts = key.pageStarts,
             contentSplitMode = key.contentSplitMode,
+            contentSplitSymbols = key.contentSplitSymbols.map { it.toString() },
         )
         val snapshot = ChapterSnapshot(
             chapterIndex = chapter.chapterIndex,
@@ -326,7 +340,17 @@ class ReadAloudPlayerCoordinator(
     }
 
     suspend fun setSpeed(value: Int) {
-        readAloudSettingsGateway.update { it.copy(ttsSpeechRate = coerceReadAloudSpeed(value)) }
+        // 除了界面滑杆，外部改设置、旧面板调用也会走这里：落到存储前按当前上限夹一次，
+        // 存进去的档位不能超过滑杆能显示的最大值。
+        val maxSlider = ReadAloudSpeedLimit.sliderMax(
+            ReadAloudSpeedLimit.cap(
+                ReadAloud.maxPlaybackSpeed,
+                readAloudSettingsGateway.currentSettings.playbackSpeedCap,
+            )
+        )
+        readAloudSettingsGateway.update {
+            it.copy(ttsSpeechRate = value.coerceIn(READ_ALOUD_SPEED_MIN, maxSlider))
+        }
         ReadAloud.upTtsSpeechRate(application)
     }
 
@@ -520,6 +544,7 @@ class ReadAloudPlayerCoordinator(
         val semanticContent: String,
         val pageStarts: List<Int>,
         val contentSplitMode: ReadAloudContentSplitMode,
+        val contentSplitSymbols: Set<Char>,
     )
 
     /** 听书页展示需要的章节派生结果。 */

@@ -62,7 +62,9 @@ fun ReadAloudContent(
 ) {
     val ttsSpeechRate = state.readAloudTtsSpeechRate
     val speedMax = ReadAloudSpeedLimit.sliderMax(state.readAloudMaxPlaybackSpeed)
-    val speedValue = ttsSpeechRate.coerceIn(0, speedMax)
+    val speedValue = ttsSpeechRate.coerceIn(0, maxOf(speedMax, 0))
+    // 上限收到 0.5× 时档位只剩 0，Compose 不允许 valueRange 0..0 / steps=-1；锁在 0 档并禁用即可。
+    val sliderCeiling = maxOf(speedMax, 1)
     var speechRatePreview by remember(speedValue, speedMax) {
         mutableFloatStateOf(speedValue.toFloat())
     }
@@ -168,15 +170,15 @@ fun ReadAloudContent(
             title = stringResource(R.string.read_aloud_speed),
             description = stringResource(R.string.read_aloud_speed_summary),
             value = speedValue.toFloat(),
-            valueRange = 0f..speedMax.toFloat(),
-            steps = speedMax - 1,
-            enabled = !state.readAloudTtsFollowSys,
+            valueRange = 0f..sliderCeiling.toFloat(),
+            steps = (sliderCeiling - 1).coerceAtLeast(0),
+            enabled = !state.readAloudTtsFollowSys && speedMax > 0,
             // 拖动中写设置会与外部 value 回流打架（滑块来回跳），松手才提交
             onValueChange = { speechRatePreview = it },
             onValueChangeFinished = {
                 onIntent(
                     ReadBookIntent.SetReadAloudTtsSpeechRate(
-                        speechRatePreview.toInt().coerceAtMost(speedMax)
+                        speechRatePreview.toInt().coerceIn(0, maxOf(speedMax, 0))
                     )
                 )
             },

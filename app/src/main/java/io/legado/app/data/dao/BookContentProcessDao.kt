@@ -57,4 +57,8 @@ interface BookContentProcessDao {
 
     @Query("update book_content_processes set status = ${BookContentProcess.STATUS_DELETED}, updatedAt = :updatedAt where id = :id")
     suspend fun markDeleted(id: String, updatedAt: Long = System.currentTimeMillis())
+
+    /** 删书级联：内容处理规则是书的私有配置，书没了不该留。 */
+    @Query("delete from book_content_processes where bookUrl = :bookUrl")
+    suspend fun deleteForBook(bookUrl: String)
 }

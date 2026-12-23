@@ -1021,6 +1021,9 @@ interface BookDao {
     @Query("delete from books where type & ${BookType.notShelf} > 0")
     fun deleteNotShelfBook()
 
+    @Query("select * from books where type & ${BookType.notShelf} > 0")
+    suspend fun getNotShelfBooks(): List<Book>
+
     // ── Group preview / count queries (DB-level, replaces in-memory buildGroupPreviewState) ──
 
     @Query("SELECT COUNT(*) FROM books WHERE $PUBLIC_BOOK_FILTER")

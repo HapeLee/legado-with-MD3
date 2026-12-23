@@ -14,6 +14,7 @@ import io.legado.app.domain.model.AiTaskType
 import io.legado.app.domain.model.PlaybackTimer
 import io.legado.app.domain.model.readaloud.ReadAloudContentSplitSetting
 import io.legado.app.domain.model.readaloud.ReadAloudProgress
+import io.legado.app.domain.model.readaloud.ReadAloudSpeedLimit
 import io.legado.app.domain.model.readaloud.ReadAloudSessionStatus
 import io.legado.app.domain.model.readaloud.ReadAloudSplitSymbol
 import io.legado.app.domain.model.readaloud.ReadAloudVoice
@@ -27,10 +28,12 @@ import io.legado.app.model.ReadBook
 import io.legado.app.model.activeReadAloudProgress
 import io.legado.app.service.BaseReadAloudService
 import io.legado.app.ui.book.readaloud.ReadAloudPlayerOverlayBus
+import io.legado.app.ui.config.readConfig.ReadConfig
 import io.legado.app.utils.TTSCacheUtils
 import io.legado.app.utils.postEvent
 import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -128,7 +131,10 @@ class ReadAloudDelegate(
                         readAloudStreamAudio = prefs.streamReadAloudAudio,
                         readAloudTtsFollowSys = prefs.ttsFollowSys,
                         readAloudTtsSpeechRate = prefs.ttsSpeechRate,
-                        readAloudMaxPlaybackSpeed = ReadAloud.maxPlaybackSpeed,
+                        readAloudMaxPlaybackSpeed = ReadAloudSpeedLimit.cap(
+                            ReadAloud.maxPlaybackSpeed,
+                            prefs.playbackSpeedCap,
+                        ),
                         readAloudTtsTimer = prefs.ttsTimer,
                         readAloudFinishCurrentChapterAfterTimer =
                             prefs.finishCurrentChapterAfterTimer,
@@ -148,6 +154,11 @@ class ReadAloudDelegate(
                         preDownloadNum = host.preDownloadNum,
                         audioCacheCleanTime = prefs.audioCacheCleanTime,
                         readAloudParagraphInterval = prefs.ttsParagraphInterval,
+                        readAloudPronunciations = prefs.pronunciations.toImmutableSet(),
+                        readAloudPlaybackSpeedCap = prefs.playbackSpeedCap,
+                        readAloudEffectLeadMs = prefs.effectLeadMs,
+                        readAloudSynthesisSpeedSplit = prefs.synthesisSpeedSplit,
+                        readAloudCacheTextIndexEntries = prefs.cacheTextIndexEntries,
                     )
                 }
             }
@@ -156,7 +167,12 @@ class ReadAloudDelegate(
             combine(
                 ReadAloud.bookSession.state,
                 ReadAloud.idleExoPlayerChain,
-            ) { _, _ -> ReadAloud.maxPlaybackSpeed }
+            ) { _, _ ->
+                ReadAloudSpeedLimit.cap(
+                    ReadAloud.maxPlaybackSpeed,
+                    ReadConfig.readAloudPlaybackSpeedCap,
+                )
+            }
                 .distinctUntilChanged()
                 .collect { maxSpeed ->
                     host.updateState { it.copy(readAloudMaxPlaybackSpeed = maxSpeed) }
@@ -556,6 +572,41 @@ class ReadAloudDelegate(
             ReadAloud.upTtsSpeechRate(context)
         }
         host.updateState { it.copy(readAloudTtsSpeechRate = value) }
+    }
+
+    fun setPronunciations(entries: Set<String>) {
+        val normalized = entries.toSet()
+        updateSettings { it.copy(pronunciations = normalized) }
+        host.updateState { it.copy(readAloudPronunciations = normalized.toImmutableSet()) }
+    }
+
+    fun setPlaybackSpeedCap(value: Float) {
+        val cap = ReadAloudSpeedLimit.normalizeCap(value.coerceIn(0f, 8.5f))
+        updateSettings { it.copy(playbackSpeedCap = cap) }
+        ReadAloud.upTtsSpeechRate(context)
+        host.updateState { it.copy(readAloudPlaybackSpeedCap = cap) }
+    }
+
+    fun setEffectLeadMs(value: Int) {
+        val lead = value.coerceIn(0, 2000)
+        updateSettings { it.copy(effectLeadMs = lead) }
+        host.updateState { it.copy(readAloudEffectLeadMs = lead) }
+    }
+
+    fun setSynthesisSpeedSplit(value: Boolean) {
+        updateSettings { it.copy(synthesisSpeedSplit = value) }
+        host.updateState { it.copy(readAloudSynthesisSpeedSplit = value) }
+    }
+
+    fun setCacheTextIndexEntries(value: Int) {
+        val entries = io.legado.app.help.readaloud.playback.TtsCacheTextIndex
+            .normalizeMaxEntries(value)
+        updateSettings { it.copy(cacheTextIndexEntries = entries) }
+        host.updateState { it.copy(readAloudCacheTextIndexEntries = entries) }
+        scope.launch(Dispatchers.IO) {
+            val dir = java.io.File(context.externalCacheDir ?: context.cacheDir, "httpTTS")
+            io.legado.app.help.readaloud.playback.TtsCacheTextIndex.enforceLimit(dir, entries)
+        }
     }
 
     fun setDefaultInterface(value: String) {

@@ -11,14 +11,14 @@ import org.junit.Test
 class ReadAloudSettingsMappingTest {
 
     @Test
-    fun `朗读设置 29 键写映射逐字段对应`() {
+    fun `朗读设置 34 键写映射逐字段对应`() {
         readAloudMappingSamples().forEach { settings ->
             assertEquals(settings.expectedPrefMap(), settings.toPrefMap())
         }
     }
 
     @Test
-    fun `朗读设置 29 键读映射逐字段对应`() {
+    fun `朗读设置 34 键读映射逐字段对应`() {
         readAloudMappingSamples().forEach { expected ->
             assertEquals(expected, expected.expectedPrefMap().toTestPreferences().toReadAloudSettings())
         }
@@ -54,6 +54,14 @@ class ReadAloudSettingsMappingTest {
         val settings = emptyMap<String, Any?>().toTestPreferences().toReadAloudSettings()
 
         assertEquals(false, settings.androidMediaControlEnabled)
+    }
+
+    @Test
+    fun `渐进起播默认关闭`() {
+        val settings = emptyMap<String, Any?>().toTestPreferences().toReadAloudSettings()
+
+        assertEquals(false, settings.streamReadAloudAudio)
+        assertEquals(false, ReadAloudSettings().streamReadAloudAudio)
     }
 
     @Test
@@ -106,6 +114,11 @@ private fun readAloudMappingSamples(): List<ReadAloudSettings> {
         audioPreDownloadNum = 66,
         capsuleAutoCollapse = false,
         ttsPreSynthesisConcurrency = 7,
+        pronunciations = setOf("重播\tchóng bō"),
+        playbackSpeedCap = 2.5f,
+        effectLeadMs = 700,
+        synthesisSpeedSplit = true,
+        cacheTextIndexEntries = 4321,
     )
     return listOf(
         base,
@@ -174,4 +187,9 @@ private fun ReadAloudSettings.expectedPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.contentSelectSpeakMod to contentSelectSpeakMode,
     PreferKey.audioPreDownloadNum to audioPreDownloadNum,
     PreferKey.ttsPreSynthesisConcurrency to ttsPreSynthesisConcurrency,
+    PreferKey.readAloudPronunciations to pronunciations,
+    PreferKey.readAloudPlaybackSpeedCap to playbackSpeedCap,
+    PreferKey.readAloudEffectLeadMs to effectLeadMs,
+    PreferKey.readAloudSynthesisSpeedSplit to synthesisSpeedSplit,
+    PreferKey.readAloudCacheTextIndexEntries to cacheTextIndexEntries,
 )

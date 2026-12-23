@@ -40,7 +40,25 @@ import io.legado.app.data.repository.ReadRecordRepository
 import io.legado.app.domain.gateway.AppLocaleGateway
 import io.legado.app.domain.gateway.ReadStyleGateway
 import io.legado.app.data.repository.HttpTtsRepository
+import io.legado.app.data.repository.ReadAloudBackup
+import io.legado.app.data.repository.ReadAloudBackupRepository
+import io.legado.app.data.repository.BookAssetsCleaner
+import io.legado.app.help.readaloud.playback.ReadAloudAudioStore
 import io.legado.app.data.entities.ReadAloudVoiceEntity
+import io.legado.app.data.entities.CloudTtsEngineEntity
+import io.legado.app.data.entities.BookVoiceBindingEntity
+import io.legado.app.data.entities.CastCharacter
+import io.legado.app.data.entities.VoicePoolEntity
+import io.legado.app.data.entities.VoicePoolGroupEntity
+import io.legado.app.data.entities.VoicePoolMember
+import io.legado.app.data.entities.BgmTrackEntity
+import io.legado.app.data.entities.BgmPoolEntity
+import io.legado.app.data.entities.BgmPoolGroupEntity
+import io.legado.app.data.entities.BgmPoolMember
+import io.legado.app.data.entities.RegexCastRule
+import io.legado.app.data.entities.RegexCastGroup
+import io.legado.app.data.entities.VoiceEffectPreset
+import io.legado.app.data.entities.ReadAloudAudioDownload
 import io.legado.app.help.DirectLinkUpload
 import io.legado.app.help.LauncherIconHelp
 import io.legado.app.help.book.ContentProcessor
@@ -158,15 +176,27 @@ object Restore : KoinComponent {
             restorePlan.booksToUpsert
                 .filter { book -> book.isLocal }
                 .forEach { book -> book.coverUrl = LocalBook.getCoverPath(book) }
-            appDb.runInTransaction {
-                if (restorePlan.booksToDelete.isNotEmpty()) {
-                    appDb.bookDao.delete(*restorePlan.booksToDelete.toTypedArray())
+            val booksToDelete = restorePlan.booksToDelete
+            appDb.withTransaction {
+                if (booksToDelete.isNotEmpty()) {
+                    // 派生表清理与书籍行删除必须在同一个事务提交：先删书行再在事务外清理，
+                    // 两步之间崩溃会留下无书可依的孤儿，下次恢复 booksToDelete 已为空而无法补清。
+                    // 先清派生表再删书行；中途崩溃整体回滚，下次仍会进入本分支。
+                    BookAssetsCleaner(appDb).deleteInTransaction(booksToDelete.map { it.bookUrl })
+                    appDb.bookDao.delete(*booksToDelete.toTypedArray())
                 }
                 if (restorePlan.booksToUpdate.isNotEmpty()) {
                     appDb.bookDao.update(*restorePlan.booksToUpdate.toTypedArray())
                 }
                 if (restorePlan.booksToInsert.isNotEmpty()) {
                     appDb.bookDao.insert(*restorePlan.booksToInsert.toTypedArray())
+                }
+            }
+            if (booksToDelete.isNotEmpty()) {
+                // 音频目录在文件系统上，事务回滚不了它；放在数据库事务提交之后删，失败重试无副作用
+                booksToDelete.forEach {
+                    runCatching { ReadAloudAudioStore.deleteAudioDir(it.bookUrl) }
+                        .onFailure { e -> AppLog.put("删除朗读音频目录失败：${it.bookUrl}", e) }
                 }
             }
         }
@@ -266,6 +296,9 @@ object Restore : KoinComponent {
             fileToListT<HttpTTS>(path, "httpTTS.json")?.let {
                 restoreHttpTtsCatalogs(path, "httpTTS.json", it)
             }
+        }
+        if (BackupConfig.dbIsNotIgnored("readAloudConfig")) {
+            restoreReadAloudConfig(path)
         }
         if (BackupConfig.dbIsNotIgnored("dictRule")) {
             fileToListT<DictRule>(path, "dictRule.json")?.let {
@@ -634,27 +667,43 @@ object Restore : KoinComponent {
 
     private fun readXmlToMap(file: File): Map<String, Any?> {
         val map = mutableMapOf<String, Any?>()
-        val factory = XmlPullParserFactory.newInstance()
-        val parser = factory.newPullParser()
-        FileInputStream(file).use { fis ->
-            parser.setInput(fis, "UTF-8")
-            var eventType = parser.eventType
-            while (eventType != XmlPullParser.END_DOCUMENT) {
-                if (eventType == XmlPullParser.START_TAG) {
-                    val tagName = parser.name
-                    val name = parser.getAttributeValue(null, "name")
-                    if (name != null) {
-                        when (tagName) {
-                            "string" -> map[name] = parser.nextText()
-                            "int" -> map[name] = parser.getAttributeValue(null, "value").toInt()
-                            "long" -> map[name] = parser.getAttributeValue(null, "value").toLong()
-                            "float" -> map[name] = parser.getAttributeValue(null, "value").toFloat()
-                            "boolean" -> map[name] = parser.getAttributeValue(null, "value").toBoolean()
+        try {
+            val factory = XmlPullParserFactory.newInstance()
+            val parser = factory.newPullParser()
+            FileInputStream(file).use { fis ->
+                parser.setInput(fis, "UTF-8")
+                var eventType = parser.eventType
+                while (eventType != XmlPullParser.END_DOCUMENT) {
+                    if (eventType == XmlPullParser.START_TAG) {
+                        val tagName = parser.name
+                        val name = parser.getAttributeValue(null, "name")
+                        if (name != null) {
+                            when (tagName) {
+                                "string" -> map[name] = parser.nextText()
+                                "set" -> {
+                                    val values = linkedSetOf<String>()
+                                    while (true) {
+                                        val next = parser.next()
+                                        if (next == XmlPullParser.END_DOCUMENT) break
+                                        if (next == XmlPullParser.END_TAG && parser.name == "set") break
+                                        if (next == XmlPullParser.START_TAG && parser.name == "string") {
+                                            values += parser.nextText()
+                                        }
+                                    }
+                                    map[name] = values
+                                }
+                                "int" -> map[name] = parser.getAttributeValue(null, "value").toInt()
+                                "long" -> map[name] = parser.getAttributeValue(null, "value").toLong()
+                                "float" -> map[name] = parser.getAttributeValue(null, "value").toFloat()
+                                "boolean" -> map[name] = parser.getAttributeValue(null, "value").toBoolean()
+                            }
                         }
                     }
+                    eventType = parser.next()
                 }
-                eventType = parser.next()
             }
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
         return map
     }
@@ -680,6 +729,66 @@ object Restore : KoinComponent {
             GSON.fromJsonArray<ReadAloudVoiceEntity>(voicesFile.readText()).getOrThrow()
         } else null
         get<HttpTtsRepository>().restore(sources.zip(drafts), voices)
+    }
+
+    /**
+     * 恢复朗读配置十五张表。
+     *
+     * 逐文件读、缺文件即跳过（旧备份没有这些成员），成员存在但解析失败则中止整次恢复，
+     * 不能把损坏成员当成空表继续写其余成员；全部解析成功后拼成一个快照交由仓库在**一个事务**里
+     * 写回，中途失败整体回滚（N-07）。
+     */
+    private suspend fun restoreReadAloudConfig(path: String) {
+        if (ReadAloudBackup.allFileNames.none { File(path, it).exists() }) {
+            LogUtils.d(TAG, "备份内没有朗读配置成员，跳过")
+            return
+        }
+        val bundle = ReadAloudBackup(
+            engines = readAloudBackupListT<CloudTtsEngineEntity>(path, ReadAloudBackup.FILE_ENGINES),
+            voices = readAloudBackupListT<ReadAloudVoiceEntity>(path, ReadAloudBackup.FILE_VOICES),
+            bindings = readAloudBackupListT<BookVoiceBindingEntity>(path, ReadAloudBackup.FILE_BINDINGS),
+            castCharacters = readAloudBackupListT<CastCharacter>(path, ReadAloudBackup.FILE_CAST_CHARACTERS),
+            voicePools = readAloudBackupListT<VoicePoolEntity>(path, ReadAloudBackup.FILE_VOICE_POOLS),
+            voicePoolGroups = readAloudBackupListT<VoicePoolGroupEntity>(path, ReadAloudBackup.FILE_VOICE_POOL_GROUPS),
+            voicePoolMembers = readAloudBackupListT<VoicePoolMember>(path, ReadAloudBackup.FILE_VOICE_POOL_MEMBERS),
+            bgmTracks = readAloudBackupListT<BgmTrackEntity>(path, ReadAloudBackup.FILE_BGM_TRACKS),
+            bgmPools = readAloudBackupListT<BgmPoolEntity>(path, ReadAloudBackup.FILE_BGM_POOLS),
+            bgmPoolGroups = readAloudBackupListT<BgmPoolGroupEntity>(path, ReadAloudBackup.FILE_BGM_POOL_GROUPS),
+            bgmPoolMembers = readAloudBackupListT<BgmPoolMember>(path, ReadAloudBackup.FILE_BGM_POOL_MEMBERS),
+            regexRules = readAloudBackupListT<RegexCastRule>(path, ReadAloudBackup.FILE_REGEX_RULES),
+            regexGroups = readAloudBackupListT<RegexCastGroup>(path, ReadAloudBackup.FILE_REGEX_GROUPS),
+            voiceEffects = readAloudBackupListT<VoiceEffectPreset>(path, ReadAloudBackup.FILE_VOICE_EFFECTS),
+            downloads = readAloudBackupListT<ReadAloudAudioDownload>(path, ReadAloudBackup.FILE_DOWNLOADS),
+        )
+        get<ReadAloudBackupRepository>().restore(bundle)
+        // 备份只带下载记录、不带音频文件；恢复后按磁盘核对一遍，避免面板与阅读页长期显示
+        // 不存在的“已下载”章节。播放进行中不打扰，交给下次启动或面板打开时对账。
+        if (!ReadAloudAudioStore.progress.value.running) {
+            runCatching { ReadAloudAudioStore.reconcileAll() }
+                .onFailure { e -> AppLog.put("恢复朗读配置后对账音频记录失败", e) }
+        }
+    }
+
+    /**
+     * 朗读配置成员专用读取：缺文件表示旧备份没有这张表，跳过；
+     * 文件存在却解析失败必须让整批恢复失败，不能当成空表继续写其余成员。
+     */
+    private inline fun <reified T> readAloudBackupListT(path: String, fileName: String): List<T> {
+        val file = File(path, fileName)
+        if (!file.exists()) {
+            LogUtils.d(TAG, "阅读恢复备份 $fileName 文件不存在")
+            return emptyList()
+        }
+        return try {
+            LogUtils.d(TAG, "阅读恢复备份 $fileName 文件大小 ${file.length()}")
+            FileInputStream(file).use {
+                GSON.fromJsonArray<T>(it).getOrThrow().also { list ->
+                    LogUtils.d(TAG, "阅读恢复备份 $fileName 列表大小 ${list.size}")
+                }
+            }
+        } catch (e: Exception) {
+            throw IllegalStateException("朗读配置备份 $fileName 读取解析出错", e)
+        }
     }
 
     private inline fun <reified T> fileToListT(path: String, fileName: String): List<T>? {

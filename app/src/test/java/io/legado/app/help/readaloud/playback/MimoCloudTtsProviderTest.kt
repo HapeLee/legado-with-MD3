@@ -590,6 +590,42 @@ class MimoCloudTtsProviderTest {
     }
 
     @Test
+    fun `默认不内层重试并向调用方标记最终是否可重试`() = runBlocking {
+        for (status in listOf(400, 503)) {
+            val attempts = AtomicInteger(0)
+            withLoopbackServer(
+                handler = { exchange ->
+                    attempts.incrementAndGet()
+                    exchange.requestBody.use { it.readBytes() }
+                    sendResponse(exchange, status, "application/json", """{"error":"failed"}""")
+                },
+            ) { baseUrl, client ->
+                val provider = MimoCloudTtsProvider(httpClientProvider = { client })
+                val error = try {
+                    provider.synthesizeSuspend(
+                        engine = CloudTtsEngine(
+                            id = "mimo-default-$status",
+                            name = "MiMo",
+                            provider = CloudTtsProviderType.Mimo,
+                            baseUrl = baseUrl,
+                            apiKey = "tp-fake-default-0001",
+                            model = "mimo-v2.5-tts",
+                        ),
+                        request = CloudTtsSynthesisRequest(text = "默认重试次数", voiceId = "mimo_default"),
+                    )
+                    fail("Expected HTTP $status failure")
+                } catch (e: IOException) {
+                    e
+                }
+                assertEquals("HTTP $status 默认只请求一次", 1, attempts.get())
+                val httpError = error as TtsHttpStatusException
+                assertEquals(status, httpError.code)
+                assertEquals(status == 503, httpError.retryable)
+            }
+        }
+    }
+
+    @Test
     fun `coroutine cancellation aborts in-flight HTTP call immediately without retrying`() = runBlocking {
         val attempts = AtomicInteger(0)
         val requestArrived = CountDownLatch(1)
