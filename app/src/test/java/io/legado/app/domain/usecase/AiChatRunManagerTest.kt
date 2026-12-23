@@ -85,6 +85,23 @@ class AiChatRunManagerTest {
     }
 
     @Test
+    fun `save failure emits notice instead of silently dropping result`() = runBlocking {
+        val chat = FakeAiChatGateway().apply { saveFailure = "disk full" }
+        val text = FakeAiTextGateway(listOf(AiStreamEvent.Content("answer")))
+        val manager = newManager(chat, text, FakeAiToolGateway())
+
+        manager.startNewMessage("chat", "hello", AiReasoningLevel.AUTO, null)
+        withTimeout(5_000) {
+            manager.activeRuns.first { "chat" !in it }
+        }
+
+        val notice = manager.notices.first { !it["chat"].isNullOrEmpty() }["chat"]!!.single()
+        assertEquals("消息保存失败：disk full", notice.message)
+        assertTrue(manager.failedSaveMessageIds.value["chat"]?.isNotBlank() == true)
+        assertTrue(chat.allMessages.none { it.role == AiMessageRole.ASSISTANT })
+    }
+
+    @Test
     fun `delete failure notice persists until acknowledged`() = runBlocking {
         val chat = FakeAiChatGateway().apply { deleteFailure = "delete failed" }
         val manager = newManager(chat, FakeAiTextGateway(emptyList()), FakeAiToolGateway())
@@ -301,6 +318,7 @@ class AiChatRunManagerTest {
         private var nextId = 1
         private var nextCreatedAt = 10L
         var deleteFailure: String? = null
+        var saveFailure: String? = null
 
         val allMessages: List<AiChatMessage> get() = synchronized(this) { messages.toList() }
 
@@ -343,6 +361,7 @@ class AiChatRunManagerTest {
             thinkingDuration: Int,
             messageId: String?
         ): AiChatMessage = synchronized(this) {
+            if (role == AiMessageRole.ASSISTANT) saveFailure?.let { error(it) }
             val message = AiChatMessage(
                 id = messageId ?: "message_${nextId++}",
                 conversationId = conversationId,

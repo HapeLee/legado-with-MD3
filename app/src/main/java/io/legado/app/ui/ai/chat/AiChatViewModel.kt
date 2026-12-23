@@ -48,6 +48,8 @@ class AiChatViewModel(
     private var creatingConversation = false
     private var pendingCreatedConversationId: String? = null
     private var streamingToolTraceCache: StreamingToolTraceCache? = null
+    private var handoffMessage: AiChatMessageUi? = null
+    private var handoffConversationId: String? = null
 
     private val _uiState = MutableStateFlow(AiChatUiState())
     val uiState = _uiState.asStateFlow()
@@ -147,6 +149,8 @@ class AiChatViewModel(
     private fun clearConversationSelection() {
         currentConversationId.value = null
         streamingToolTraceCache = null
+        handoffMessage = null
+        handoffConversationId = null
         _uiState.update {
             it.copy(
                 messages = persistentListOf(),
@@ -179,8 +183,11 @@ class AiChatViewModel(
                         val activeRun = runManager.activeRuns
                             .map { it[conversationId] }
                             .distinctUntilChanged()
-                        combine(persistedMessages, activeRun) { messages, run ->
-                            SelectedContent(conversationId, messages, run)
+                        val failedSave = runManager.failedSaveMessageIds
+                            .map { it[conversationId] }
+                            .distinctUntilChanged()
+                        combine(persistedMessages, activeRun, failedSave) { messages, run, failedId ->
+                            SelectedContent(conversationId, messages, run, failedId)
                         }
                     }
                 }
@@ -188,8 +195,28 @@ class AiChatViewModel(
                     if (content == null) return@collect
                     if (currentConversationId.value != content.conversationId) return@collect
                     val active = content.activeRun
+                    val activeMessage = active?.toUiMessage()
                     if (active == null) {
                         streamingToolTraceCache = null
+                    }
+                    if (activeMessage != null) {
+                        handoffMessage = activeMessage
+                        handoffConversationId = content.conversationId
+                    } else {
+                        val handoff = handoffMessage?.takeIf {
+                            handoffConversationId == content.conversationId
+                        }
+                        if (handoff != null &&
+                            (content.messages.any { it.id == handoff.id } ||
+                                handoff.id == content.failedSaveMessageId ||
+                                !handoff.hasMeaningfulContent())
+                        ) {
+                            handoffMessage = null
+                            handoffConversationId = null
+                        }
+                    }
+                    val handoff = handoffMessage?.takeIf {
+                        active == null && handoffConversationId == content.conversationId
                     }
                     val visibleMessages = if (active != null) {
                         content.messages.filterNot { it.id == active.assistantMessageId }
@@ -202,7 +229,7 @@ class AiChatViewModel(
                             isSending = active?.state is AiChatRunState.Running,
                             isRunActive = active != null,
                             activeRunId = active?.runId,
-                            streamingMessage = active?.toUiMessage(),
+                            streamingMessage = activeMessage ?: handoff,
                             pendingToolConfirmation = active.toPendingConfirmation()
                         )
                     }
@@ -252,6 +279,8 @@ class AiChatViewModel(
         if (currentConversationId.value == id) return
         currentConversationId.value = id
         streamingToolTraceCache = null
+        handoffMessage = null
+        handoffConversationId = null
         val active = runManager.activeRuns.value[id]
         val pendingNotice = runManager.notices.value[id]?.firstOrNull()?.toUiNotice()
         _uiState.update { current ->
@@ -515,13 +544,30 @@ class AiChatViewModel(
         }.takeIf { it.isNotBlank() }
     }
 
+    private fun AiChatMessageUi.hasMeaningfulContent(): Boolean {
+        return parts.any { part ->
+            when (part) {
+                is AiMessagePart.Text -> part.text.isNotBlank()
+                is AiMessagePart.Reasoning -> part.text.isNotBlank()
+                is AiMessagePart.Tool -> {
+                    part.output.isNotBlank() ||
+                        part.approvalState == AiToolApprovalState.AUTO ||
+                        part.approvalState == AiToolApprovalState.APPROVED
+                }
+                is AiMessagePart.BookResult -> true
+                else -> false
+            }
+        }
+    }
+
     private fun String.toReasoningLevel(): AiReasoningLevel? =
         runCatching { AiReasoningLevel.valueOf(uppercase()) }.getOrNull()
 
     private data class SelectedContent(
         val conversationId: String,
         val messages: List<AiChatMessageUi>,
-        val activeRun: AiChatRunSnapshot?
+        val activeRun: AiChatRunSnapshot?,
+        val failedSaveMessageId: String?
     )
 
     private data class StreamingToolTraceCache(

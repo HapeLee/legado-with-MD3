@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -48,6 +49,11 @@ class AiChatRunManager(
 
     private val _deletingConversations = MutableStateFlow<Set<String>>(emptySet())
     val deletingConversations: StateFlow<Set<String>> = _deletingConversations.asStateFlow()
+
+    /** 最近保存失败的 assistantMessageId，按会话记录，供 UI 清理未落库的流式交接消息 */
+    private val _failedSaveMessageIds = MutableStateFlow<Map<String, String>>(emptyMap())
+    val failedSaveMessageIds: StateFlow<Map<String, String>> =
+        _failedSaveMessageIds.asStateFlow()
 
     private val _notices = MutableStateFlow<Map<String, List<AiChatRunNotice>>>(emptyMap())
     val notices: StateFlow<Map<String, List<AiChatRunNotice>>> = _notices.asStateFlow()
@@ -461,10 +467,22 @@ class AiChatRunManager(
                     val parts = resolveParts(progress, effectiveEnd, rejectedParts)
                     val parentId = progress.parentMessageId
                     if (parentId != null && parts != null) {
-                        runCatching {
+                        val saveError = try {
                             saveAssistant(run, parentId, parts, progress.thinkingDuration)
+                            null
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            e
                         }
-                        if (titleCandidate != null && progress.fullText.isNotBlank()) {
+                        if (saveError != null) {
+                            val reason = saveError.message?.takeIf { it.isNotBlank() }
+                                ?: "未知错误"
+                            _failedSaveMessageIds.update {
+                                it + (run.conversationId to run.assistantMessageId)
+                            }
+                            enqueueNotice(run.conversationId, "消息保存失败：$reason")
+                        } else if (titleCandidate != null && progress.fullText.isNotBlank()) {
                             launchTitle(
                                 run.conversationId,
                                 titleCandidate,
