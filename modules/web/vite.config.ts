@@ -8,7 +8,7 @@ import Components from "unplugin-vue-components/vite";
 import { ElementPlusResolver } from "unplugin-vue-components/resolvers";
 
 // https://vitejs.dev/config/
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
   return {
     plugins: [
       vue(),
@@ -25,7 +25,7 @@ export default defineConfig(({ mode }) => {
             prefix: "Icon",
           }),
         ],
-        dts: "./src/auto-imports.d.ts",
+        dts: command === "serve" ? "./src/auto-imports.d.ts" : false,
       }),
       Components({
         resolvers: [
@@ -34,10 +34,10 @@ export default defineConfig(({ mode }) => {
             enabledCollections: ["ep"],
           }),
         ],
-        dts: "./src/components.d.ts",
+        dts: command === "serve" ? "./src/components.d.ts" : false,
       }),
       Icons({
-        autoInstall: true,
+        autoInstall: command === "serve",
       }),
     ],
     base: mode === "development" ? "/" : "./",

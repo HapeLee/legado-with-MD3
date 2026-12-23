@@ -100,16 +100,12 @@ class OnboardingViewModel(
             }
             OnboardingIntent.SaveAndTestWebDav -> viewModelScope.launch {
                 saveWebDavConfig()
-                runCatching { webDavBackupUseCase.test() }
-                    .onFailure {
-                        AppLog.put("WebDav测试连接出错\n${it.localizedMessage}", it)
-                        appCtx.toastOnUi(
-                            appCtx.getString(
-                                R.string.onboarding_webdav_test_error,
-                                it.localizedMessage ?: ""
-                            )
-                        )
-                    }
+                val success = webDavBackupUseCase.test()
+                _effects.emit(
+                    OnboardingEffect.ShowToast(
+                        if (success) R.string.test_sync_status_success else R.string.test_sync_status_fail
+                    )
+                )
             }
             OnboardingIntent.FetchBackups -> fetchBackups()
             is OnboardingIntent.RestoreBackup -> restoreWebDav(intent.name)
@@ -227,6 +223,7 @@ class OnboardingViewModel(
             }
             try {
                 webDavBackupUseCase.restore(name)
+                _effects.emit(OnboardingEffect.ShowToast(R.string.restore_success))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -251,6 +248,7 @@ class OnboardingViewModel(
             }
             try {
                 Restore.restore(appCtx, uriString.toUri())
+                _effects.emit(OnboardingEffect.ShowToast(R.string.restore_success))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

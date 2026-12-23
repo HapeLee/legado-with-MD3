@@ -12,7 +12,8 @@
     <string name="menu_restore">Restore</string>
     <string name="menu_import_old">Import Legado data</string>
     <string name="webdav_cache_backup">Offline cache book backup</string>
-    <string name="webdav_cache_backup_s">Export to local and back up to the exports directory under the legado folder</string>
+    <string name="webdav_cache_backup_s">When exporting locally, also back up to the books/ folder in your WebDAV directory</string>
+    <string name="webdav_config_changed">The WebDAV settings changed. Please back up again.</string>
     <string name="backup_path">Backup Dir</string>
     <string name="select_backup_path">Please select a backup path.</string>
     <string name="menu_import_old_version">Import Legacy Data</string>
@@ -209,6 +210,7 @@
     <string name="backup_fail">Backup failed\n%s</string>
     <string name="on_restore">Restoring</string>
     <string name="restore_success">Restore succeed</string>
+    <string name="restore_incomplete">Some items could not be restored: %1$s. See the log for details.</string>
     <string name="restore_fail">Backup failed</string>
     <string name="restore_fail_with_error">Restore failed: %1$s</string>
     <string name="restore_from_local">Restore from Local</string>

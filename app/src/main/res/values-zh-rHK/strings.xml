@@ -10,7 +10,8 @@
     <string name="menu_restore">還原</string>
     <string name="menu_import_old">導入閲讀數據</string>
     <string name="webdav_cache_backup">離線緩存書籍備份</string>
-    <string name="webdav_cache_backup_s">導出本地同時備份到legado文件夾下exports目錄</string>
+    <string name="webdav_cache_backup_s">匯出至本機時，同時備份至 WebDAV 目錄下的 books/ 資料夾</string>
+    <string name="webdav_config_changed">WebDAV 設定已更改，請重新備份。</string>
     <string name="backup_path">備份路徑</string>
     <string name="menu_import_old_version">導入舊版數據</string>
     <string name="menu_import_github">導入 Github 數據</string>
@@ -126,6 +127,7 @@
     <string name="backup_fail">備份失敗\n%s</string>
     <string name="on_restore">正在還原</string>
     <string name="restore_success">還原成功</string>
+    <string name="restore_incomplete">以下項目未能完整還原：%1$s。詳情請查看日誌。</string>
     <string name="restore_fail">還原失敗</string>
     <string name="screen_direction">屏幕方向</string>
     <string name="screen_sensor">跟隨傳感器</string>

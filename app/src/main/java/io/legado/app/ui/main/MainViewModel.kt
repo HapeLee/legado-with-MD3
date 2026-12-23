@@ -12,9 +12,8 @@ import io.legado.app.domain.usecase.AppStartupMaintenanceUseCase
 import io.legado.app.domain.usecase.WebDavBackupUseCase
 import io.legado.app.ui.main.my.PrefClickEvent
 import io.legado.app.utils.eventBus.FlowEventBus
-import io.legado.app.utils.toastOnUi
-import splitties.init.appCtx
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -64,14 +63,16 @@ class MainViewModel(
 
     fun restoreWebDav(name: String) {
         viewModelScope.launch {
-            try {
+val result = try {
                 webDavBackupUseCase.restore(name)
-            } catch (e: kotlinx.coroutines.CancellationException) {
+                MainEffect.RestoreFinished()
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                appCtx.toastOnUi("恢复备份出错\n${e.localizedMessage}")
                 AppLog.put("恢复备份出错\n${e.localizedMessage}", e)
+                MainEffect.RestoreFinished(e.localizedMessage ?: e.javaClass.simpleName)
             }
+            _effects.emit(result)
         }
     }
 

@@ -8,10 +8,13 @@ import io.legado.app.domain.model.readaloud.ContentSplitPolicies
 import io.legado.app.domain.model.readaloud.SpeechAnalysisStatus
 import io.legado.app.domain.model.readaloud.SpeechRoleType
 import io.legado.app.domain.model.settings.ReadAloudContentSplitMode
+import io.legado.app.help.readaloud.segment.RuleBasedSpeechSegmenter
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 // 「默认」在 fork 口径里就是整段，段内不切角色；要检验规则切分与缓存复用得用真正会切的策略
@@ -19,6 +22,16 @@ private val roleSplitPolicy =
     ContentSplitPolicies.forMode(ReadAloudContentSplitMode.Symbols, listOf("。"))
 
 class AnalyzeChapterSpeechUseCaseTest {
+
+    @Before
+    fun muteReasonSink() {
+        RuleBasedSpeechSegmenter.reasonSink = null
+    }
+
+    @After
+    fun restoreReasonSink() {
+        RuleBasedSpeechSegmenter.reasonSink = { io.legado.app.constant.AppLog.put(it) }
+    }
 
     @Test
     fun `persists stable rule segments and reuses cache`() = runBlocking {

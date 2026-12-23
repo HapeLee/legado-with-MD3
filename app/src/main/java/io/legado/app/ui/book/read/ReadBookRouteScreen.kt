@@ -586,7 +586,7 @@ fun ReadBookRouteScreen(
         withFrameNanos { }
         loadingFrameTracker.report(ReaderStartupFramePhase.LOADING)
     }
-    LaunchedEffect(isDarkTheme, isEInkMode) {
+    LaunchedEffect(controller, isDarkTheme, isEInkMode) {
         controller.onAppThemeChanged(isDarkTheme)
     }
     // 消息进出时重发窗口：消息页由画布按普通页渲染，画布要在 msg 变化当帧拿到它。
@@ -618,6 +618,8 @@ fun ReadBookRouteScreen(
         ReadStyleMode.EInk -> state.styleConfig.bgStrEInk
     }
     val usesImageBackground = backgroundType != 0
+    // 纯色底直接使用当前模式的颜色，避免上一次加载的背景再次盖住它。
+    val readerBackgroundImage = readerBackground.drawable.takeIf { usesImageBackground }
     // Only image backgrounds need a neutral placeholder independent of asynchronous color extraction.
     val readerPlaceholderColor = if (usesImageBackground) {
         LegadoTheme.colorScheme.surface
@@ -705,7 +707,7 @@ fun ReadBookRouteScreen(
                 // `Compose:recompose` 之内）。子系统不用 tracing 时 marker 是空操作。
                 ReaderPerfTrace.marker("compose.background.begin")
                 ReaderBackgroundSurface(
-                    backgroundImage = readerBackground.drawable,
+                    backgroundImage = readerBackgroundImage,
                     backgroundImageAlpha = readerBackgroundAlpha(state.styleConfig.bgAlpha),
                     modifier = Modifier.fillMaxSize(),
                     animateAppearance = true,
@@ -724,7 +726,7 @@ fun ReadBookRouteScreen(
                     transitionMode = readerTransitionMode,
                     pageTurnSpeed = ReaderPageTurnSpeed.fromValue(state.styleConfig.pageAnimSpeed),
                 backgroundColor = readerSurfaceColor,
-                backgroundImage = readerBackground.drawable,
+                backgroundImage = readerBackgroundImage,
                 backgroundRevision = readerBackground.revision,
                 backgroundImageAlpha = readerBackgroundAlpha(state.styleConfig.bgAlpha),
                 selectionColor = LegadoTheme.colorScheme.primary.copy(alpha = 0.28f),

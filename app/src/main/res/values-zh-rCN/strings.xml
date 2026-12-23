@@ -10,7 +10,8 @@
     <string name="menu_restore">恢复</string>
     <string name="menu_import_old">导入阅读数据</string>
     <string name="webdav_cache_backup">离线缓存书籍备份</string>
-    <string name="webdav_cache_backup_s">导出本地同时备份到 legado 文件夹下的 exports 目录</string>
+    <string name="webdav_cache_backup_s">导出到本地时，同时备份到 WebDAV 目录下的 books/ 文件夹</string>
+    <string name="webdav_config_changed">WebDAV 配置已更改，请重新备份。</string>
     <string name="backup_path">备份路径</string>
     <string name="select_backup_path">请选择备份路径</string>
     <string name="menu_import_old_version">导入旧版数据</string>
@@ -178,6 +179,7 @@
     <string name="backup_fail">备份失败\n%s</string>
     <string name="on_restore">正在恢复</string>
     <string name="restore_success">恢复成功</string>
+    <string name="restore_incomplete">以下项目未能完整恢复：%1$s。详情请查看日志。</string>
     <string name="restore_fail">恢复失败</string>
     <string name="restore_fail_with_error">恢复出错：%1$s</string>
     <string name="restore_from_local">本地恢复</string>
