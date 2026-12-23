@@ -471,14 +471,15 @@ abstract class BaseReadAloudService : BaseService(),
             val input = requireNotNull(prepared.input)
             val pagination = requireNotNull(prepared.pagination)
             val contentSplitMode = resolveContentSplitMode()
+            val splitPolicy = contentSplitPolicy(contentSplitMode)
             val preparedChapter = ReaderReadAloudChapter.create(
                 chapterIndex = input.chapter.index,
                 title = input.displayTitle,
                 semanticContent = input.source.semanticContent,
                 pageStarts = pagination.pageStarts,
                 contentSplitMode = contentSplitMode,
+                contentSplitSymbols = splitPolicy.symbols.map { it.toString() },
             )
-            val splitPolicy = contentSplitPolicy(contentSplitMode)
             val start = resolveReadAloudStartPosition(
                 requestedPageIndex = requestedPageIndex,
                 requestedOffsetInPage = requestedStartPos,
@@ -1071,13 +1072,16 @@ abstract class BaseReadAloudService : BaseService(),
         val serviceChapter = readerReadAloudChapter ?: return
         if (input.chapter.index != serviceChapter.chapterIndex) return
         val pagination = ReadBook.readerPagination(input.chapter.index) ?: return
+        val contentSplitMode = readerReadAloudChapter?.contentSplitMode
+                ?: resolveContentSplitMode()
+        val splitPolicy = contentSplitPolicy(contentSplitMode)
         val latestChapter = ReaderReadAloudChapter.create(
             chapterIndex = input.chapter.index,
             title = input.displayTitle,
             semanticContent = input.source.semanticContent,
             pageStarts = pagination.pageStarts,
-            contentSplitMode = readerReadAloudChapter?.contentSplitMode
-                ?: resolveContentSplitMode(),
+            contentSplitMode = contentSplitMode,
+            contentSplitSymbols = splitPolicy.symbols.map { it.toString() },
         )
         val latestPageIndex = latestChapter.pageIndexAt((currentProgress - 1).coerceAtLeast(0))
         readerReadAloudChapter = latestChapter

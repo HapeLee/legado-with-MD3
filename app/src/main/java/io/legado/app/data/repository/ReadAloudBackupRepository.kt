@@ -1,6 +1,7 @@
 package io.legado.app.data.repository
 
 import androidx.room.withTransaction
+import java.io.File
 import io.legado.app.data.AppDatabase
 import io.legado.app.data.entities.BgmPoolEntity
 import io.legado.app.data.entities.BgmPoolGroupEntity
@@ -21,7 +22,8 @@ import io.legado.app.data.entities.VoicePoolMember
 /**
  * 朗读配置的备份快照。
  *
- * 这些表换机后无法重建：云引擎凭据、配音角色、池的成员关系、正则与音效预设、已下载记录。
+ * 这些表换机后无法重建：云引擎配置（凭据不入快照，恢复时沿用本机已有值）、配音角色、
+ * 池的成员关系、正则与音效预设、已下载记录。
  * 章节级派生数据（`chapter_*`、`book_character_*`）刻意不进快照——它们能由重新解析再生，
  * 进备份只会让压缩包随书增长。
  */
@@ -139,9 +141,15 @@ class ReadAloudBackupRepository(
 
         bundle.bgmPoolGroups.forEach { database.bgmPoolDao.insertGroup(it) }
         bundle.bgmPools.forEach { database.bgmPoolDao.insertPool(it) }
-        bundle.bgmTracks.forEach { database.bgmPoolDao.insert(it) }
+        // 备份只带配乐元数据、不带音频文件；目标设备上文件不存在的曲目导进来也播不了，
+        // 反而会在配乐库里留下点开就失败的条目。只恢复本地确有文件的曲目及其池成员。
+        val localBgmTracks = bundle.bgmTracks.filter { File(it.path).isFile }
+        val restoredBgmTrackIds = localBgmTracks.mapTo(mutableSetOf()) { it.id }
+        localBgmTracks.forEach { database.bgmPoolDao.insert(it) }
         if (bundle.bgmPoolMembers.isNotEmpty()) {
-            database.bgmPoolDao.insertMembers(bundle.bgmPoolMembers)
+            database.bgmPoolDao.insertMembers(
+                bundle.bgmPoolMembers.filter { it.trackId in restoredBgmTrackIds }
+            )
         }
 
         bundle.regexGroups.forEach { database.regexCastRuleDao.insertGroup(it) }

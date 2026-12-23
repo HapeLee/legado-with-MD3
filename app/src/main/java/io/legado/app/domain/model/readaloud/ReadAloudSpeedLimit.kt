@@ -19,6 +19,12 @@ object ReadAloudSpeedLimit {
      */
     const val SYSTEM_TTS_MAX = 4.0f
 
+    /** 非 0 用户上限的最小值：滑杆档位从 0.5× 起步，低于它的上限无法表示。 */
+    const val MIN_PLAYBACK_CAP = 0.5f
+
+    fun normalizeCap(userCap: Float): Float =
+        if (!userCap.isFinite() || userCap <= 0f) 0f else userCap.coerceAtLeast(MIN_PLAYBACK_CAP)
+
     /**
      * 把倍率上限换算成 `ttsSpeechRate` 的滑杆档位。
      *
@@ -35,7 +41,7 @@ object ReadAloudSpeedLimit {
      * 设成 9× 不会让 8.0× 的 ExoPlayer 链路跑到 9×，否则界面显示与实速又对不上。
      */
     fun cap(linkMax: Float, userCap: Float): Float =
-        if (userCap <= 0f) linkMax else minOf(linkMax, userCap)
+        if (userCap <= 0f) linkMax else minOf(linkMax, normalizeCap(userCap))
 
     /**
      * 把服务端实际使用的倍率夹进用户上限（[userCap] <= 0 表示不限制）。
@@ -44,5 +50,5 @@ object ReadAloudSpeedLimit {
      * 播放服务若直接读原值，显示 2× 却仍按 8× 播。
      */
     fun clampRate(rate: Float, userCap: Float): Float =
-        if (userCap <= 0f) rate else minOf(rate, userCap)
+        if (userCap <= 0f) rate else minOf(rate, normalizeCap(userCap))
 }

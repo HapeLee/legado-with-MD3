@@ -6,6 +6,7 @@ import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import io.legado.app.constant.AppLog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -80,16 +81,21 @@ class SystemTtsFileSynthesizer(
             val acquired = acquireSlot(engine)
                 ?: return fail(engine, voiceName, "合成器已关闭")
             val slot = acquired.first
-            // 被淘汰的旧槽可能正被别的调用方用着：先等它空出来再关，不拆正在用的实例。
-            acquired.second?.let { old -> old.mutex.withLock { closeSlot(old) } }
             try {
+                // 被淘汰的旧槽可能正被别的调用方用着：先等它空出来再关，不拆正在用的实例。
+                // 取消也不能把旧槽留成没人关闭的半开状态，所以这一段不可取消。
+                acquired.second?.let { old ->
+                    withContext(NonCancellable) {
+                        old.mutex.withLock { closeSlot(old) }
+                    }
+                }
                 val result = slot.mutex.withLock {
                     // 等锁期间槽被淘汰/关闭：不要在已摘掉的槽上 ensureEngine 重建引擎
                     if (slot.retired) null else synthesizeInSlot(slot, voiceName, text, output, speechRate, pitch)
                 }
                 if (result != null) return result
             } finally {
-                releaseSlot(slot)
+                withContext(NonCancellable) { releaseSlot(slot) }
             }
         }
     }
@@ -202,7 +208,9 @@ class SystemTtsFileSynthesizer(
             slots.clear().also { list -> list.forEach { it.retired = true } }
         }
         all.forEach { slot ->
-            slot.mutex.withLock { closeSlot(slot) }
+            withContext(NonCancellable) {
+                slot.mutex.withLock { closeSlot(slot) }
+            }
         }
     }
 

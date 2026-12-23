@@ -171,7 +171,8 @@ fun ReadAloudConfigContent(
                         defaultValue = 0,
                         valueRange = 0f..85f,
                         onValueChange = { value ->
-                            onIntent(ReadBookIntent.SetReadAloudPlaybackSpeedCap(value / 10f))
+                            val tick = if (value in 1..4) 5 else value
+                            onIntent(ReadBookIntent.SetReadAloudPlaybackSpeedCap(tick / 10f))
                         },
                     )
                     ReadAloudNumberSliderItem(

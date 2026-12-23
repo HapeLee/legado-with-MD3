@@ -306,6 +306,12 @@ class HttpReadAloudService : BaseReadAloudService(),
      * 没开拆分或引擎不接受语速参数时，剩余倍数等于全局倍率，与旧行为完全一致。
      */
     private fun playbackSpeedFor(index: Int): Float {
+        // 优先用这一格音频实际烘焙时的倍率：播放中改全局倍速或拆分开关时，队列里旧音频
+        // 的合成倍率不会跟着变，按当前设置重算会把语速叠成 2× 或 4×。
+        val baked = playbackCueBakedSpeeds[index]
+        if (baked != null && baked > 0f) {
+            return ReadAloudSpeedSplit.playerPart(globalPlaybackSpeed, baked)
+        }
         val voice = playbackFallbackVoices[index]
             ?: playbackQueue.cues.getOrNull(index)?.voice
             ?: defaultCloudRouteVoice()
@@ -314,6 +320,15 @@ class HttpReadAloudService : BaseReadAloudService(),
             globalPlaybackSpeed,
             cloudSynthesisSpeedMultiplier(voice),
         )
+    }
+
+    private fun recordCueBakedSpeed(index: Int, voice: ReadAloudVoice) {
+        playbackCueBakedSpeeds[index] = cloudSynthesisSpeedMultiplier(voice)
+    }
+
+    private fun clearPlaybackCueState() {
+        playbackFallbackVoices.clear()
+        playbackCueBakedSpeeds.clear()
     }
 
     /**
@@ -479,6 +494,21 @@ class HttpReadAloudService : BaseReadAloudService(),
     private var paragraphIntervalJob: Coroutine<*>? = null
     private var paragraphResumeJob: Coroutine<*>? = null
     private val playbackFallbackVoices = ConcurrentHashMap<Int, ReadAloudVoice>()
+    private val playbackCueBakedSpeeds = ConcurrentHashMap<Int, Float>()
+    private val fallbackDownloadPresence = ChapterLookupCache<Boolean> { bookUrl, chapterIndex ->
+        runCatching { ReadAloudAudioStore.hasDownload(bookUrl, chapterIndex) }.getOrDefault(false)
+    }
+    private val fallbackDownloadVoices = ChapterLookupCache<List<ReadAloudVoice>> { _, _ ->
+        runCatching { readAloudVoiceGateway.getVoices() }.getOrNull()
+            ?.sortedBy { voice ->
+                if (voice.enabled && voice.available && !voice.excluded) 0 else 1
+            }
+            .orEmpty()
+    }
+    private fun resetFallbackDownloadLookup() {
+        fallbackDownloadPresence.invalidate()
+        fallbackDownloadVoices.invalidate()
+    }
     private val downloadErrorNo = AtomicInteger(0)
     private var playErrorNo = 0
     private val downloadTaskActiveLock = Mutex()
@@ -515,6 +545,7 @@ class HttpReadAloudService : BaseReadAloudService(),
         // 而取消不会走 onError：不在这里收尾，界面会一直显示「下载中」。
         ReadAloudAudioStore.finishProgress()
         resetPitchSchedule()
+        clearPlaybackCueState()
         // 会话效果挂在播放器持有的音频会话上，服务销毁前不放手就留在一条死会话里
         voiceEffectAudio.release()
         exoPlayer.release()
@@ -586,8 +617,14 @@ class HttpReadAloudService : BaseReadAloudService(),
                     launch(Main) { if (index == nowSpeak && !pause) play() }
                     return@execute
                 }
+                if (!playbackCueBakedSpeeds.containsKey(index)) {
+                    recordCueBakedSpeed(index, playbackFallbackVoices[index] ?: synthesis.voice)
+                }
                 resolved
             } else null
+            if (downloaded == null && stream) {
+                recordCueBakedSpeed(index, synthesis.voice)
+            }
             launch(Main) {
                 if (generation != playbackGeneration || index != nowSpeak || pause ||
                     exoPlayer.mediaItemCount != 0
@@ -681,6 +718,8 @@ class HttpReadAloudService : BaseReadAloudService(),
         preDownloadJob?.cancel()
         paragraphIntervalJob?.cancel()
         paragraphResumeJob?.cancel()
+        resetFallbackDownloadLookup()
+        clearPlaybackCueState()
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
         resetPitchSchedule()
@@ -855,6 +894,7 @@ class HttpReadAloudService : BaseReadAloudService(),
             base = end
         }
         ReadAloudAudioStore.record(bookUrl, chapterIndex, prepared.chapterTitle, files, total)
+        resetFallbackDownloadLookup()
         ReadAloudAudioStore.updateProgress {
             it.copy(chapterDone = chapterDone, failed = audioDownloadFailed.get())
         }
@@ -1077,7 +1117,8 @@ class HttpReadAloudService : BaseReadAloudService(),
     ): T = speakFiles.withLock(fileName) { block() }
 
     private fun downloadAndPlayAudios() {
-        playbackFallbackVoices.clear()
+        clearPlaybackCueState()
+        resetFallbackDownloadLookup()
         exoPlayer.clearMediaItems()
         downloadTask?.cancel()
         preDownloadJob?.cancel()
@@ -1100,9 +1141,11 @@ class HttpReadAloudService : BaseReadAloudService(),
                     val fileName = synthesis.fileName
                     val speakText = synthesis.speakText
                     var effectiveFileName = fileName
+                    var bakedMultiplier = cloudSynthesisSpeedMultiplier(routedVoice)
                     if (downloaded == null && speakText.isEmpty()) {
                         AppLog.put("阅读段落内容为空，使用无声音频代替。\n朗读文本：${synthesis.text}")
                         createSilentSound(fileName)
+                        bakedMultiplier = 1f
                     } else if (downloaded == null && !hasSpeakFile(fileName)) {
                         // 等锁、查缓存、合成、分类重试、跨引擎回落都收在同一个函数里，
                         // 实时路径与预合成/听书下载用的是同一套失败处理。
@@ -1128,6 +1171,7 @@ class HttpReadAloudService : BaseReadAloudService(),
                             }
                             is CueSynthesisResult.Success -> {
                                 effectiveFileName = result.fileName
+                                bakedMultiplier = result.bakedSpeedMultiplier
                                 if (result.voice != routedVoice) {
                                     playbackFallbackVoices[index] = result.voice
                                 } else {
@@ -1135,6 +1179,9 @@ class HttpReadAloudService : BaseReadAloudService(),
                                 }
                             }
                         }
+                    }
+                    if (downloaded == null) {
+                        playbackCueBakedSpeeds[index] = bakedMultiplier
                     }
                     if (downloaded == null && speakText.isNotEmpty() && hasSpeakFile(effectiveFileName)) {
                         writeTextIndexEntry(effectiveFileName, speakText)
@@ -1222,14 +1269,15 @@ class HttpReadAloudService : BaseReadAloudService(),
         val prepared = bookSession.prepareChapter(request, content)
         val input = requireNotNull(prepared.input)
         val displayTitle = input.displayTitle
+        val splitPolicy = contentSplitPolicy(contentSplitMode)
         val readAloudChapter = ReaderReadAloudChapter.create(
             chapterIndex = chapter.index,
             title = displayTitle,
             semanticContent = input.source.semanticContent,
             pageStarts = prepared.pagination?.pageStarts.orEmpty(),
             contentSplitMode = contentSplitMode,
+            contentSplitSymbols = splitPolicy.symbols.map { it.toString() },
         )
-        val splitPolicy = contentSplitPolicy(contentSplitMode)
         val plan = buildSpeechPlan(
             bookUrl = book.bookUrl,
             chapterIndex = chapter.index,
@@ -1382,7 +1430,11 @@ class HttpReadAloudService : BaseReadAloudService(),
 
     /** 一次句子合成的结果：成功时记录实际落盘键与产出音频的音色，失败时携带用户可读原因。 */
     private sealed interface CueSynthesisResult {
-        data class Success(val fileName: String, val voice: ReadAloudVoice) : CueSynthesisResult
+        data class Success(
+            val fileName: String,
+            val voice: ReadAloudVoice,
+            val bakedSpeedMultiplier: Float,
+        ) : CueSynthesisResult
         data class Failure(val userReason: String) : CueSynthesisResult
     }
 
@@ -1408,13 +1460,15 @@ class HttpReadAloudService : BaseReadAloudService(),
         while (true) {
             attempt++
             var lastError: Throwable? = null
+            val bakedMultiplier = cloudSynthesisSpeedMultiplier(routedVoice)
             val success = synthesizeCueToFile(
                 routedVoice, cue, speakText, fileName, httpTts,
                 onFailure = { lastError = it },
+                synthesisSpeedMultiplier = bakedMultiplier,
             )
             if (success) {
                 writeTextIndexEntry(fileName, speakText)
-                return CueSynthesisResult.Success(fileName, routedVoice)
+                return CueSynthesisResult.Success(fileName, routedVoice, bakedMultiplier)
             }
             val failure = TtsFailure.of(lastError ?: TtsContentException("未返回音频"))
             when (val decision = retryPolicy.decide(failure, attempt)) {
@@ -1428,15 +1482,21 @@ class HttpReadAloudService : BaseReadAloudService(),
                     val fallback = fallbackVoiceFor(SpeechFallbackChain.engineKey(routedVoice))
                         ?: return CueSynthesisResult.Failure(failure.userReason)
                     val fallbackName = fallbackFileName(fallback)
+                    val fallbackBakedMultiplier = cloudSynthesisSpeedMultiplier(fallback)
                     val fallbackSuccess = synthesizeCueToFile(
                         fallback, cue, speakText, fallbackName, httpTts,
+                        synthesisSpeedMultiplier = fallbackBakedMultiplier,
                     )
                     if (fallbackSuccess) {
                         writeTextIndexEntry(fallbackName, speakText)
                         AppLog.put(
                             "本句已改用「${fallback.displayName.ifBlank { fallback.engineType }}」合成"
                         )
-                        return CueSynthesisResult.Success(fallbackName, fallback)
+                        return CueSynthesisResult.Success(
+                            fallbackName,
+                            fallback,
+                            fallbackBakedMultiplier,
+                        )
                     }
                     return CueSynthesisResult.Failure(failure.userReason)
                 }
@@ -1457,6 +1517,7 @@ class HttpReadAloudService : BaseReadAloudService(),
         fileName: String,
         httpTts: HttpTTS,
         onFailure: (Throwable) -> Unit = {},
+        synthesisSpeedMultiplier: Float = cloudSynthesisSpeedMultiplier(routedVoice),
     ): Boolean {
         val success = withSpeakFileLock(fileName) {
             if (hasSpeakFile(fileName)) {
@@ -1471,7 +1532,7 @@ class HttpReadAloudService : BaseReadAloudService(),
                             styleOverride = cue?.emotion.orEmpty(),
                             characterPerformance = cue?.characterPerformance,
                             roleType = cue?.roleType ?: SpeechRoleType.Unknown,
-                            synthesisSpeedMultiplier = cloudSynthesisSpeedMultiplier(routedVoice),
+                            synthesisSpeedMultiplier = synthesisSpeedMultiplier,
                         )
                     }
                 }
@@ -1537,7 +1598,8 @@ class HttpReadAloudService : BaseReadAloudService(),
     }
 
     private fun downloadAndPlayAudiosStream() {
-        playbackFallbackVoices.clear()
+        clearPlaybackCueState()
+        resetFallbackDownloadLookup()
         exoPlayer.clearMediaItems()
         downloadTask?.cancel()
         preDownloadJob?.cancel()
@@ -1560,6 +1622,9 @@ class HttpReadAloudService : BaseReadAloudService(),
                     val synthesis = cueSynthesisFor(index, httpTts, stream = true)
                         ?: return@forEachIndexed
                     val downloaded = downloadedSpeechItem(bookUrl, synthesis, index)
+                    if (downloaded == null) {
+                        recordCueBakedSpeed(index, synthesis.voice)
+                    }
                     val mediaSource = if (downloaded != null) {
                         DefaultMediaSourceFactory(this@HttpReadAloudService).createMediaSource(downloaded)
                     } else {
@@ -1926,13 +1991,10 @@ class HttpReadAloudService : BaseReadAloudService(),
         synthesis: CueSynthesis,
     ): Pair<File, ReadAloudVoice>? {
         if (bookUrl.isNullOrEmpty()) return null
-        if (!ReadAloudAudioStore.hasDownload(bookUrl, bookSession.chapterIndex)) return null
+        val chapterIndex = bookSession.chapterIndex
+        if (!fallbackDownloadPresence.get(bookUrl, chapterIndex)) return null
         val routedEngineKey = SpeechFallbackChain.engineKey(synthesis.voice)
-        val voices = runCatching { readAloudVoiceGateway.getVoices() }.getOrNull()
-            ?.sortedBy { voice ->
-                if (voice.enabled && voice.available && !voice.excluded) 0 else 1
-            }
-            .orEmpty()
+        val voices = fallbackDownloadVoices.get(bookUrl, chapterIndex)
         val fullText = synthesis.position.spoken.text
         for (voice in voices) {
             if (SpeechFallbackChain.engineKey(voice) == routedEngineKey) continue
@@ -1954,11 +2016,13 @@ class HttpReadAloudService : BaseReadAloudService(),
         var file = ReadAloudAudioStore.downloadedFile(bookUrl, synthesis.downloadedFileName)
         if (file != null) {
             playbackFallbackVoices.remove(index)
+            recordCueBakedSpeed(index, synthesis.voice)
         } else {
             val fallback = fallbackDownloadedFile(bookUrl, synthesis)
             if (fallback != null) {
                 file = fallback.first
                 playbackFallbackVoices[index] = fallback.second
+                recordCueBakedSpeed(index, fallback.second)
             }
         }
         if (file == null) return null

@@ -230,6 +230,7 @@
     <string name="pt_hide_status_bar">Hide Status Bar</string>
     <string name="ps_hide_status_bar">Hide system navigation bar when reading</string>
     <string name="read_aloud">Speech</string>
+    <string name="read_aloud_config">Speech configuration</string>
     <string name="read_aloud_t">Speaking</string>
     <string name="read_aloud_s">Click to open the Reading</string>
     <string name="back_to_speaking_position">Back to speaking position</string>

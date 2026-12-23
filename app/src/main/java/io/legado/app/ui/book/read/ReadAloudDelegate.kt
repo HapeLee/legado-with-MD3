@@ -33,6 +33,7 @@ import io.legado.app.utils.TTSCacheUtils
 import io.legado.app.utils.postEvent
 import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -580,7 +581,7 @@ class ReadAloudDelegate(
     }
 
     fun setPlaybackSpeedCap(value: Float) {
-        val cap = value.coerceIn(0f, 8.5f)
+        val cap = ReadAloudSpeedLimit.normalizeCap(value.coerceIn(0f, 8.5f))
         updateSettings { it.copy(playbackSpeedCap = cap) }
         ReadAloud.upTtsSpeechRate(context)
         host.updateState { it.copy(readAloudPlaybackSpeedCap = cap) }
@@ -602,6 +603,10 @@ class ReadAloudDelegate(
             .normalizeMaxEntries(value)
         updateSettings { it.copy(cacheTextIndexEntries = entries) }
         host.updateState { it.copy(readAloudCacheTextIndexEntries = entries) }
+        scope.launch(Dispatchers.IO) {
+            val dir = java.io.File(context.externalCacheDir ?: context.cacheDir, "httpTTS")
+            io.legado.app.help.readaloud.playback.TtsCacheTextIndex.enforceLimit(dir, entries)
+        }
     }
 
     fun setDefaultInterface(value: String) {

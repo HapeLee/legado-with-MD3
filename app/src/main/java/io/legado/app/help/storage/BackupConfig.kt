@@ -93,6 +93,7 @@ object BackupConfig {
     private const val dbKeyTagGroupRule = "tagGroupRule"
     private const val dbKeyServer = "server"
     private const val dbKeyBookSeries = "bookSeries"
+    private const val dbKeyReadAloudConfig = "readAloudConfig"
 
     val dbIgnoreKeys = arrayOf(
         dbKeyBookmark, dbKeyBookGroup, dbKeyBookSource, dbKeyRssSource,
@@ -100,7 +101,7 @@ object BackupConfig {
         dbKeySourceSub, dbKeyTxtTocRule, dbKeyHttpTts, dbKeyKeyboardAssists,
         dbKeyDictRule, dbKeyHomepageModules, dbKeyHomepageCustomSets,
         dbKeyHighlightRule, dbKeyHighlightTagRule, dbKeyTagGroupRule, dbKeyServer,
-        dbKeyBookSeries
+        dbKeyBookSeries, dbKeyReadAloudConfig
     )
 
     val dbIgnoreTitle = arrayOf(
@@ -123,7 +124,8 @@ object BackupConfig {
         appCtx.getString(R.string.highlight_tag_config),
         appCtx.getString(R.string.tag_group_rules),
         appCtx.getString(R.string.server_config),
-        appCtx.getString(R.string.bookshelf_series)
+        appCtx.getString(R.string.bookshelf_series),
+        appCtx.getString(R.string.read_aloud_config)
     )
 
     val backupDbIgnoreKeys = dbIgnoreKeys

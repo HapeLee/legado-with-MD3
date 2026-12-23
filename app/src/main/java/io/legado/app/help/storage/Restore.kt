@@ -670,6 +670,18 @@ object Restore : KoinComponent {
                         if (name != null) {
                             when (tagName) {
                                 "string" -> map[name] = parser.nextText()
+                                "set" -> {
+                                    val values = linkedSetOf<String>()
+                                    while (true) {
+                                        val next = parser.next()
+                                        if (next == XmlPullParser.END_DOCUMENT) break
+                                        if (next == XmlPullParser.END_TAG && parser.name == "set") break
+                                        if (next == XmlPullParser.START_TAG && parser.name == "string") {
+                                            values += parser.nextText()
+                                        }
+                                    }
+                                    map[name] = values
+                                }
                                 "int" -> map[name] = parser.getAttributeValue(null, "value").toInt()
                                 "long" -> map[name] = parser.getAttributeValue(null, "value").toLong()
                                 "float" -> map[name] = parser.getAttributeValue(null, "value").toFloat()
@@ -712,37 +724,60 @@ object Restore : KoinComponent {
     /**
      * 恢复朗读配置十五张表。
      *
-     * 逐文件读、缺文件即跳过（旧备份没有这些成员），拼成一个快照后交由仓库在**一个事务**里
+     * 逐文件读、缺文件即跳过（旧备份没有这些成员），成员存在但解析失败则中止整次恢复，
+     * 不能把损坏成员当成空表继续写其余成员；全部解析成功后拼成一个快照交由仓库在**一个事务**里
      * 写回，中途失败整体回滚（N-07）。
      */
     private suspend fun restoreReadAloudConfig(path: String) {
-        val bundle = ReadAloudBackup(
-            engines = fileToListT<CloudTtsEngineEntity>(path, ReadAloudBackup.FILE_ENGINES).orEmpty(),
-            voices = fileToListT<ReadAloudVoiceEntity>(path, ReadAloudBackup.FILE_VOICES).orEmpty(),
-            bindings = fileToListT<BookVoiceBindingEntity>(path, ReadAloudBackup.FILE_BINDINGS).orEmpty(),
-            castCharacters = fileToListT<CastCharacter>(path, ReadAloudBackup.FILE_CAST_CHARACTERS).orEmpty(),
-            voicePools = fileToListT<VoicePoolEntity>(path, ReadAloudBackup.FILE_VOICE_POOLS).orEmpty(),
-            voicePoolGroups = fileToListT<VoicePoolGroupEntity>(path, ReadAloudBackup.FILE_VOICE_POOL_GROUPS).orEmpty(),
-            voicePoolMembers = fileToListT<VoicePoolMember>(path, ReadAloudBackup.FILE_VOICE_POOL_MEMBERS).orEmpty(),
-            bgmTracks = fileToListT<BgmTrackEntity>(path, ReadAloudBackup.FILE_BGM_TRACKS).orEmpty(),
-            bgmPools = fileToListT<BgmPoolEntity>(path, ReadAloudBackup.FILE_BGM_POOLS).orEmpty(),
-            bgmPoolGroups = fileToListT<BgmPoolGroupEntity>(path, ReadAloudBackup.FILE_BGM_POOL_GROUPS).orEmpty(),
-            bgmPoolMembers = fileToListT<BgmPoolMember>(path, ReadAloudBackup.FILE_BGM_POOL_MEMBERS).orEmpty(),
-            regexRules = fileToListT<RegexCastRule>(path, ReadAloudBackup.FILE_REGEX_RULES).orEmpty(),
-            regexGroups = fileToListT<RegexCastGroup>(path, ReadAloudBackup.FILE_REGEX_GROUPS).orEmpty(),
-            voiceEffects = fileToListT<VoiceEffectPreset>(path, ReadAloudBackup.FILE_VOICE_EFFECTS).orEmpty(),
-            downloads = fileToListT<ReadAloudAudioDownload>(path, ReadAloudBackup.FILE_DOWNLOADS).orEmpty(),
-        )
         if (ReadAloudBackup.allFileNames.none { File(path, it).exists() }) {
             LogUtils.d(TAG, "备份内没有朗读配置成员，跳过")
             return
         }
+        val bundle = ReadAloudBackup(
+            engines = readAloudBackupListT<CloudTtsEngineEntity>(path, ReadAloudBackup.FILE_ENGINES),
+            voices = readAloudBackupListT<ReadAloudVoiceEntity>(path, ReadAloudBackup.FILE_VOICES),
+            bindings = readAloudBackupListT<BookVoiceBindingEntity>(path, ReadAloudBackup.FILE_BINDINGS),
+            castCharacters = readAloudBackupListT<CastCharacter>(path, ReadAloudBackup.FILE_CAST_CHARACTERS),
+            voicePools = readAloudBackupListT<VoicePoolEntity>(path, ReadAloudBackup.FILE_VOICE_POOLS),
+            voicePoolGroups = readAloudBackupListT<VoicePoolGroupEntity>(path, ReadAloudBackup.FILE_VOICE_POOL_GROUPS),
+            voicePoolMembers = readAloudBackupListT<VoicePoolMember>(path, ReadAloudBackup.FILE_VOICE_POOL_MEMBERS),
+            bgmTracks = readAloudBackupListT<BgmTrackEntity>(path, ReadAloudBackup.FILE_BGM_TRACKS),
+            bgmPools = readAloudBackupListT<BgmPoolEntity>(path, ReadAloudBackup.FILE_BGM_POOLS),
+            bgmPoolGroups = readAloudBackupListT<BgmPoolGroupEntity>(path, ReadAloudBackup.FILE_BGM_POOL_GROUPS),
+            bgmPoolMembers = readAloudBackupListT<BgmPoolMember>(path, ReadAloudBackup.FILE_BGM_POOL_MEMBERS),
+            regexRules = readAloudBackupListT<RegexCastRule>(path, ReadAloudBackup.FILE_REGEX_RULES),
+            regexGroups = readAloudBackupListT<RegexCastGroup>(path, ReadAloudBackup.FILE_REGEX_GROUPS),
+            voiceEffects = readAloudBackupListT<VoiceEffectPreset>(path, ReadAloudBackup.FILE_VOICE_EFFECTS),
+            downloads = readAloudBackupListT<ReadAloudAudioDownload>(path, ReadAloudBackup.FILE_DOWNLOADS),
+        )
         get<ReadAloudBackupRepository>().restore(bundle)
         // 备份只带下载记录、不带音频文件；恢复后按磁盘核对一遍，避免面板与阅读页长期显示
         // 不存在的“已下载”章节。播放进行中不打扰，交给下次启动或面板打开时对账。
         if (!ReadAloudAudioStore.progress.value.running) {
             runCatching { ReadAloudAudioStore.reconcileAll() }
                 .onFailure { e -> AppLog.put("恢复朗读配置后对账音频记录失败", e) }
+        }
+    }
+
+    /**
+     * 朗读配置成员专用读取：缺文件表示旧备份没有这张表，跳过；
+     * 文件存在却解析失败必须让整批恢复失败，不能当成空表继续写其余成员。
+     */
+    private inline fun <reified T> readAloudBackupListT(path: String, fileName: String): List<T> {
+        val file = File(path, fileName)
+        if (!file.exists()) {
+            LogUtils.d(TAG, "阅读恢复备份 $fileName 文件不存在")
+            return emptyList()
+        }
+        return try {
+            LogUtils.d(TAG, "阅读恢复备份 $fileName 文件大小 ${file.length()}")
+            FileInputStream(file).use {
+                GSON.fromJsonArray<T>(it).getOrThrow().also { list ->
+                    LogUtils.d(TAG, "阅读恢复备份 $fileName 列表大小 ${list.size}")
+                }
+            }
+        } catch (e: Exception) {
+            throw IllegalStateException("朗读配置备份 $fileName 读取解析出错", e)
         }
     }
 

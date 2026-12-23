@@ -40,6 +40,15 @@ class ReadAloudSpeedCapTest {
     }
 
     @Test
+    fun `positive cap below minimum clamps to half speed`() {
+        assertEquals(0.5f, ReadAloudSpeedLimit.normalizeCap(0.1f), 0.001f)
+        assertEquals(0.5f, ReadAloudSpeedLimit.normalizeCap(0.5f), 0.001f)
+        assertEquals(0f, ReadAloudSpeedLimit.normalizeCap(0f), 0.001f)
+        assertEquals(0.5f, ReadAloudSpeedLimit.cap(8f, 0.1f), 0.001f)
+        assertEquals(0.5f, ReadAloudSpeedLimit.clampRate(2f, 0.1f), 0.001f)
+    }
+
+    @Test
     fun `systemTtsMaxMatchesEngineCeiling`() {
         assertEquals(4.0f, ReadAloudSpeedLimit.SYSTEM_TTS_MAX, 0.001f)
         assertEquals(35, ReadAloudSpeedLimit.sliderMax(ReadAloudSpeedLimit.SYSTEM_TTS_MAX))

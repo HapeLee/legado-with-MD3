@@ -13,14 +13,15 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import org.koin.core.context.GlobalContext
 import splitties.init.appCtx
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class TtsCacheViewModel : ViewModel() {
+class TtsCacheViewModel(
+    private val readAloudSettingsGateway: ReadAloudSettingsGateway,
+) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TtsCacheUiState())
     val uiState = _uiState.asStateFlow()
@@ -174,7 +175,7 @@ class TtsCacheViewModel : ViewModel() {
         // 删一条会把索引整体重写一遍，重写时按设置里的上限截断，否则用户调小上限后
         // 删一句反而把旧的长尾又写回去了。
         val maxEntries = TtsCacheTextIndex.normalizeMaxEntries(
-            GlobalContext.get().get<ReadAloudSettingsGateway>().currentSettings.cacheTextIndexEntries
+            readAloudSettingsGateway.currentSettings.cacheTextIndexEntries
         )
         ttsCacheDir?.let { TtsCacheTextIndex.remove(it, filename, maxEntries) }
     }

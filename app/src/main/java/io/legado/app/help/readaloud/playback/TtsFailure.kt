@@ -26,13 +26,14 @@ sealed interface TtsFailure {
         val code: Int,
         val retryAfterSeconds: Long?,
         val bodyHead: String,
+        val providerRetryable: Boolean? = null,
     ) : TtsFailure {
         /** 审核/内容合规类：重试必然同样失败，只能换引擎或告知用户。 */
         val moderation: Boolean
             get() = code in MODERATION_CODES && MODERATION_KEYWORDS.any { bodyHead.contains(it, true) }
 
         override val retryable: Boolean
-            get() = !moderation && (code == 403 || code == 408 || code == 429 || code >= 500)
+            get() = providerRetryable ?: (!moderation && (code == 403 || code == 408 || code == 429 || code >= 500))
 
         override val userReason: String
             get() = when {
@@ -67,6 +68,15 @@ sealed interface TtsFailure {
         override val userReason: String get() = "引擎或音色配置问题"
     }
 
+    /** 引擎明确要求不要重发（例如超时、TLS/DNS、客户端错误）。 */
+    data class NonRetryable(
+        val userReasonOverride: String,
+        val cause: Throwable? = null,
+    ) : TtsFailure {
+        override val retryable: Boolean get() = false
+        override val userReason: String get() = userReasonOverride
+    }
+
     companion object {
         private val MODERATION_CODES = setOf(400, 403, 422)
         private val MODERATION_KEYWORDS = listOf(
@@ -75,7 +85,9 @@ sealed interface TtsFailure {
 
         /** 把任意异常归一成分类；未识别的按内容异常处理，宁可多试一次。 */
         fun of(error: Throwable): TtsFailure = when (error) {
-            is TtsHttpStatusException -> HttpStatus(error.code, error.retryAfterSeconds, error.bodyHead)
+            is TtsNonRetryableException -> NonRetryable(error.userReason, error)
+            is TtsHttpStatusException ->
+                HttpStatus(error.code, error.retryAfterSeconds, error.bodyHead, error.retryable)
             is TtsContentException -> Content(error.message.orEmpty())
             is SocketTimeoutException -> Timeout(error)
             is ConnectException, is UnknownHostException -> Network(error)
@@ -91,7 +103,15 @@ class TtsHttpStatusException(
     val code: Int,
     val retryAfterSeconds: Long?,
     val bodyHead: String,
+    val retryable: Boolean? = null,
 ) : IOException("TTS服务器返回 HTTP $code${if (bodyHead.isBlank()) "" else "：$bodyHead"}")
 
 /** 2xx 但内容不是音频。 */
 class TtsContentException(reason: String) : IOException("TTS服务器返回的内容不是音频：$reason")
+
+/** 引擎侧已确认不该再重发的失败。 */
+class TtsNonRetryableException(
+    message: String,
+    val userReason: String = message,
+    cause: Throwable? = null,
+) : IOException(message, cause)

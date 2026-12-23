@@ -201,6 +201,26 @@ class ReaderReadAloudChapterTest {
     }
 
     @Test
+    fun symbolSplitModeCarriesUserSelectedSymbolsIntoChapterUnits() {
+        val chapter = ReaderReadAloudChapter.create(
+            chapterIndex = 0,
+            title = "",
+            semanticContent = "甲乙，丙丁\n戊己\n",
+            pageStarts = listOf(0),
+            contentSplitMode = ReadAloudContentSplitMode.Symbols,
+            contentSplitSymbols = listOf("，"),
+        )
+
+        // 听书页的 textLines 直接取 chapter.paragraphs：创建时就必须应用用户自选标点，
+        // 与服务端 contentSplitPolicy 的切分结果保持一致。
+        assertEquals(
+            listOf("甲乙，", "丙丁", "戊己"),
+            chapter.paragraphs(splitByPage = false).map { it.text },
+        )
+        assertEquals(listOf(0, 3, 6), chapter.paragraphs(splitByPage = false).map { it.chapterPosition })
+    }
+
+    @Test
     fun sanitizeReplacesNoiseButKeepsEveryOffset() {
         // 等长替换是硬约束：chapterPosition 是游标与高亮的唯一坐标来源，
         // 任何缩短字符串的规范化都会让高亮跳字、续听错位。

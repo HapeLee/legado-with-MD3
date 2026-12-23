@@ -2,6 +2,7 @@ package io.legado.app.ui.main
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.legado.app.constant.AppLog
 import io.legado.app.constant.EventBus
 import io.legado.app.domain.gateway.AppShellSettingsGateway
 import io.legado.app.domain.gateway.ThemeSettingsGateway
@@ -11,6 +12,8 @@ import io.legado.app.domain.usecase.AppStartupMaintenanceUseCase
 import io.legado.app.domain.usecase.WebDavBackupUseCase
 import io.legado.app.ui.main.my.PrefClickEvent
 import io.legado.app.utils.eventBus.FlowEventBus
+import io.legado.app.utils.toastOnUi
+import splitties.init.appCtx
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,7 +63,16 @@ class MainViewModel(
     }
 
     fun restoreWebDav(name: String) {
-        viewModelScope.launch { webDavBackupUseCase.restore(name) }
+        viewModelScope.launch {
+            try {
+                webDavBackupUseCase.restore(name)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                appCtx.toastOnUi("恢复备份出错\n${e.localizedMessage}")
+                AppLog.put("恢复备份出错\n${e.localizedMessage}", e)
+            }
+        }
     }
 
     suspend fun getLatestWebDavBackup() = webDavBackupUseCase.getLatestBackup()

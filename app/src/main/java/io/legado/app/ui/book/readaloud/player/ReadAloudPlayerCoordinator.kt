@@ -80,6 +80,7 @@ class ReadAloudPlayerCoordinator(
      * 重建目录列表实例（对照 `AudioPlayCoordinator.chapters` 的同名处理）。
      */
     private val bookState = merge(bookChanges, refreshRequests, configChanges,
+        readAloudSettingsGateway.settings.map { },
         ReadAloud.bookSession.state.map { })
         .map { snapshotBook() }
         .distinctUntilChanged()
@@ -269,6 +270,14 @@ class ReadAloudPlayerCoordinator(
      */
     private fun chapterSnapshot(input: ReaderChapterInput): ChapterSnapshot {
         val settings = readAloudSettingsGateway.currentSettings
+        val contentSplitMode = ContentSplitPolicies.resolve(
+            ReadAloudContentSplitMode.fromStorage(settings.contentSplitMode),
+        )
+        // 与切分实际生效的集合同口径（去空白、去重、按模式归一），避免等价设置触发重复重建。
+        val contentSplitPolicy = ContentSplitPolicies.forMode(
+            contentSplitMode,
+            settings.contentSplitSymbols,
+        )
         val key = ChapterSnapshotKey(
             chapterIndex = input.chapter.index,
             title = input.displayTitle,
@@ -277,10 +286,9 @@ class ReadAloudPlayerCoordinator(
                 ReadAloud.bookSession.pagination?.pageStarts.orEmpty()
             } else ReadBook.readerPagination(input.chapter.index)?.pageStarts.orEmpty(),
             // 与朗读服务同口径：「默认」解析成整段，且与多角色开关无关；
-            // 两侧必须用同一个解析结果，否则听书页展示的文本行会与服务实际播放的单元粒度不一致。
-            contentSplitMode = ContentSplitPolicies.resolve(
-                ReadAloudContentSplitMode.fromStorage(settings.contentSplitMode),
-            ),
+            // 两侧必须用同一个解析结果（含用户自选标点），否则听书页展示的文本行会与服务实际播放的单元粒度不一致。
+            contentSplitMode = contentSplitMode,
+            contentSplitSymbols = contentSplitPolicy.symbols,
         )
         val cached = chapterSnapshotCache
         if (cached != null && chapterSnapshotKey == key) return cached
@@ -290,6 +298,7 @@ class ReadAloudPlayerCoordinator(
             semanticContent = key.semanticContent,
             pageStarts = key.pageStarts,
             contentSplitMode = key.contentSplitMode,
+            contentSplitSymbols = key.contentSplitSymbols.map { it.toString() },
         )
         val snapshot = ChapterSnapshot(
             chapterIndex = chapter.chapterIndex,
@@ -535,6 +544,7 @@ class ReadAloudPlayerCoordinator(
         val semanticContent: String,
         val pageStarts: List<Int>,
         val contentSplitMode: ReadAloudContentSplitMode,
+        val contentSplitSymbols: Set<Char>,
     )
 
     /** 听书页展示需要的章节派生结果。 */

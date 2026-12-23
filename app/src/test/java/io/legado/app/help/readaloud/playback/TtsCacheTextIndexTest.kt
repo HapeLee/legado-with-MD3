@@ -201,6 +201,19 @@ class TtsCacheTextIndexTest {
         assertEquals("第 3 线程第 39 句", index["k-3-39"])
     }
 
+    @Test
+    fun `调小上限后立即按新上限压缩索引`() {
+        val dir = folder.root
+        repeat(250) { i -> TtsCacheTextIndex.append(dir, "k$i", "第${i}句") }
+
+        assertTrue(TtsCacheTextIndex.enforceLimit(dir, maxEntries = 200))
+
+        val index = TtsCacheTextIndex.read(dir)
+        assertEquals(200, index.size)
+        assertTrue(index.containsKey("k249"))
+        assertFalse(index.containsKey("k0"))
+    }
+
     /** 非法上限落到默认，下端夹到 200，上端夹到 40000。 */
     @Test
     fun `非法上限被夹进可用区间`() {

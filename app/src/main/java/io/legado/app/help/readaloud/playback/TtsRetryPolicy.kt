@@ -63,6 +63,7 @@ class TtsRetryPolicy(
         is TtsFailure.Network -> "网络不可用"
         is TtsFailure.Content -> "返回内容不是音频：${failure.reason.take(60)}"
         is TtsFailure.Config -> "配置问题：${failure.reason.take(60)}"
+        is TtsFailure.NonRetryable -> "不再重试：${failure.userReason.take(60)}"
     }
 
     companion object {

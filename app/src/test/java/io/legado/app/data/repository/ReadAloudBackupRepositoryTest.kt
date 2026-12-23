@@ -20,9 +20,13 @@ import io.legado.app.support.InMemoryAppDatabaseFixture
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import java.io.File
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
@@ -47,10 +51,14 @@ class ReadAloudBackupRepositoryTest {
     private val db get() = fixture.database
     private val bookUrl = "https://example.com/book/1"
 
+    @get:Rule val tempFolder = TemporaryFolder()
+    private lateinit var bgmFile: File
+
     @Before fun setUp() {
         val app = RuntimeEnvironment.getApplication()
         app.injectAsAppCtx()
         fixture = InMemoryAppDatabaseFixture(app)
+        bgmFile = tempFolder.newFile("night-rain.mp3").apply { writeBytes(byteArrayOf(1, 2, 3)) }
     }
 
     @After fun tearDown() {
@@ -101,7 +109,7 @@ class ReadAloudBackupRepositoryTest {
         )
         database.bgmPoolDao.insert(
             BgmTrackEntity(
-                id = "bt-1", name = "夜雨", path = "/data/bgm/night-rain.mp3",
+                id = "bt-1", name = "夜雨", path = bgmFile.absolutePath,
                 durationMs = 61_000L, sizeBytes = 1_024L, volume = 0.8f,
                 createdAt = 1L, updatedAt = 2L,
             ),
@@ -225,5 +233,22 @@ class ReadAloudBackupRepositoryTest {
         val after = repository.snapshot()
         assertEquals(2f, after.voiceEffects.single().pitch, 0f)
         assertEquals(snapshot.engines.single().name, after.engines.single().name)
+    }
+
+    @Test fun `目标设备不存在的配乐文件不恢复也不保留悬空池成员`() = runBlocking {
+        val repository = ReadAloudBackupRepository(db)
+        seed(repository)
+        val snapshot = repository.snapshot()
+        // 模拟目标设备：没有这条配乐记录，文件也不存在。
+        db.bgmPoolDao.clearTrackMembership("bt-1")
+        db.bgmPoolDao.delete(db.bgmPoolDao.getTrack("bt-1")!!)
+        assertTrue(bgmFile.delete())
+
+        repository.restore(snapshot)
+
+        val after = repository.snapshot()
+        assertEquals(0, after.bgmTracks.size)
+        assertEquals(0, after.bgmPoolMembers.size)
+        assertEquals(1, after.bgmPools.size)
     }
 }

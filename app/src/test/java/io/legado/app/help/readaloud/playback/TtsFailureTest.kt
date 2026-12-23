@@ -13,6 +13,21 @@ import org.junit.Test
 class TtsFailureTest {
 
     @Test
+    fun `引擎显式标记不可重试时覆盖按状态码的默认判断`() {
+        val failure = TtsFailure.of(TtsHttpStatusException(503, null, "", retryable = false))
+        assertTrue(failure is TtsFailure.HttpStatus)
+        assertFalse(failure.retryable)
+    }
+
+    @Test
+    fun `引擎明确不重发的异常归类为 NonRetryable 并保留原因`() {
+        val failure = TtsFailure.of(TtsNonRetryableException("超时", "连接超时"))
+        assertTrue(failure is TtsFailure.NonRetryable)
+        assertFalse(failure.retryable)
+        assertEquals("连接超时", failure.userReason)
+    }
+
+    @Test
     fun `429 可重试并保留 Retry-After`() {
         val failure = TtsFailure.of(TtsHttpStatusException(429, 12, "too many"))
         assertTrue(failure is TtsFailure.HttpStatus)

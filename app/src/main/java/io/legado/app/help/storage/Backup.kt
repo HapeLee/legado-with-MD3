@@ -292,34 +292,21 @@ object Backup {
                     if (legacy) "1" else "0"
             }
         }
-        val xmlBuilder = StringBuilder()
-        xmlBuilder.append("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n")
-        xmlBuilder.append("<map>\n")
-        configMap.forEach { (key, value) ->
-            // 这些旧键在其他 Legado 变体中有不同类型或含义，备份只导出独立键。
-            if (key !in setOf(
+        val xml = buildConfigXml(
+            configMap = configMap,
+            keyIsExported = { key ->
+                key !in setOf(
                     PreferKey.saveTabPosition,
                     PreferKey.showBrightnessView,
                     PreferKey.brightnessVwPos
-                )
-                && BackupConfig.keyIsNotIgnore(key, true)
-            ) {
-                val finalValue = if (key == PreferKey.webDavPassword) {
-                    aes.runCatching { encryptBase64(value.toString()) }.getOrDefault(value.toString())
-                } else value
-
-                when (finalValue) {
-                    is String -> xmlBuilder.append("    <string name=\"$key\">${finalValue.replace("&", "&amp;").replace("<", "&lt;")}</string>\n")
-                    is Int -> xmlBuilder.append("    <int name=\"$key\" value=\"$finalValue\" />\n")
-                    is Long -> xmlBuilder.append("    <long name=\"$key\" value=\"$finalValue\" />\n")
-                    is Float -> xmlBuilder.append("    <float name=\"$key\" value=\"$finalValue\" />\n")
-                    is Boolean -> xmlBuilder.append("    <boolean name=\"$key\" value=\"$finalValue\" />\n")
-                }
-            }
-        }
-        xmlBuilder.append("</map>")
+                ) && BackupConfig.keyIsNotIgnore(key, true)
+            },
+            encryptPassword = { value ->
+                aes.runCatching { encryptBase64(value) }.getOrDefault(value)
+            },
+        )
         FileUtils.createFileIfNotExist(backupPath + File.separator + "config.xml")
-            .writeText(xmlBuilder.toString())
+            .writeText(xml)
 
         currentCoroutineContext().ensureActive()
         backupBubblePackages(backupPath)
@@ -477,4 +464,42 @@ object Backup {
         FileUtils.delete(backupPath)
         FileUtils.delete(zipFilePath)
     }
+}
+
+private fun escapeXmlText(value: String): String =
+    value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+internal fun buildConfigXml(
+    configMap: Map<String, Any?>,
+    keyIsExported: (String) -> Boolean,
+    encryptPassword: (String) -> String,
+): String {
+    val xmlBuilder = StringBuilder()
+    xmlBuilder.append("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n")
+    xmlBuilder.append("<map>\n")
+    configMap.forEach { (key, value) ->
+        if (!keyIsExported(key)) return@forEach
+        val finalValue = if (key == PreferKey.webDavPassword) {
+            encryptPassword(value.toString())
+        } else value
+
+        when (finalValue) {
+            is String -> xmlBuilder.append(
+                "    <string name=\"$key\">${escapeXmlText(finalValue)}</string>\n"
+            )
+            is Set<*> -> {
+                xmlBuilder.append("    <set name=\"$key\">\n")
+                finalValue.forEach { item ->
+                    xmlBuilder.append("        <string>${escapeXmlText(item.toString())}</string>\n")
+                }
+                xmlBuilder.append("    </set>\n")
+            }
+            is Int -> xmlBuilder.append("    <int name=\"$key\" value=\"$finalValue\" />\n")
+            is Long -> xmlBuilder.append("    <long name=\"$key\" value=\"$finalValue\" />\n")
+            is Float -> xmlBuilder.append("    <float name=\"$key\" value=\"$finalValue\" />\n")
+            is Boolean -> xmlBuilder.append("    <boolean name=\"$key\" value=\"$finalValue\" />\n")
+        }
+    }
+    xmlBuilder.append("</map>")
+    return xmlBuilder.toString()
 }

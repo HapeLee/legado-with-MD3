@@ -1,6 +1,7 @@
 package io.legado.app.data.repository
 
 import androidx.room.withTransaction
+import io.legado.app.constant.AppLog
 import io.legado.app.data.AppDatabase
 import io.legado.app.data.dao.ReadAloudVoiceDao
 import io.legado.app.data.entities.BookVoiceBindingEntity
@@ -10,6 +11,7 @@ import io.legado.app.data.entities.ReadAloudVoiceEntity
 import io.legado.app.domain.gateway.ReadAloudVoiceGateway
 import io.legado.app.domain.model.readaloud.BookVoiceBinding
 import io.legado.app.domain.model.readaloud.ReadAloudVoice
+import io.legado.app.help.readaloud.playback.ReadAloudAudioStore
 import io.legado.app.help.readaloud.playback.ReadAloudVoiceAvailability
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -98,14 +100,18 @@ class ReadAloudVoiceRepository(
      * 只删 `read_aloud_voices` 会留下三类悬空引用：池成员抽到不存在的音色、角色 `voiceId`
      * 指向已删音色、书籍绑定绑着已删音色。三者都在同一事务里处理，避免删一半。
      * 角色本身保留（用户建的），只把音色置空。
+     *
+     * 下载区音频按音色键落盘且文件名是内容哈希，无法单篇反查属于哪个音色；被删音色直接绑定过
+     * （书籍绑定/配音角色）的书，其旧下载记录和目录一并清掉，避免继续显示“已下载”却只能重合成。
+     * 正在下载的书跳过文件清理，避免删掉活跃下载正在写入的文件。
      */
     override suspend fun deleteVoice(voice: ReadAloudVoice) = withContext(Dispatchers.IO) {
-        database.withTransaction {
-            database.voicePoolDao.deleteMembersByVoiceId(voice.id)
-            database.castCharacterDao.clearVoiceId(voice.id)
-            database.readAloudVoiceDao.deleteBindingsByVoiceId(voice.id)
+        val affectedBookUrls = database.withTransaction {
+            val books = collectAndClearVoiceReferences(database, listOf(voice.id))
             dao.deleteVoice(voice.toEntity())
+            books
         }
+        cleanupVoiceDownloadBooks(affectedBookUrls)
     }
 
     override fun observeBindings(bookUrl: String): Flow<List<BookVoiceBinding>> =
@@ -132,6 +138,40 @@ class ReadAloudVoiceRepository(
 
     override suspend fun deleteBinding(binding: BookVoiceBinding) = withContext(Dispatchers.IO) {
         dao.deleteBinding(binding.toEntity())
+    }
+}
+
+internal suspend fun collectAndClearVoiceReferences(
+    database: AppDatabase,
+    voiceIds: Collection<String>,
+): Set<String> {
+    if (voiceIds.isEmpty()) return emptySet()
+    val books = linkedSetOf<String>()
+    val dao = database.readAloudVoiceDao
+    voiceIds.forEach { voiceId ->
+        books += dao.getBoundBookUrlsByVoiceId(voiceId)
+        books += database.castCharacterDao.getBookUrlsByVoiceId(voiceId)
+        database.voicePoolDao.deleteMembersByVoiceId(voiceId)
+        database.castCharacterDao.clearVoiceId(voiceId)
+        database.regexCastRuleDao.clearRoleVoiceReferences(voiceId)
+        dao.deleteBindingsByVoiceId(voiceId)
+    }
+    return books
+}
+
+internal suspend fun cleanupVoiceDownloadBooks(bookUrls: Collection<String>) {
+    if (bookUrls.isEmpty()) return
+    val progress = ReadAloudAudioStore.progress.value
+    bookUrls.forEach { bookUrl ->
+        val activeDownload = progress.running &&
+            (progress.bookUrl.isBlank() || progress.bookUrl == bookUrl)
+        if (activeDownload) return@forEach
+        runCatching {
+            ReadAloudAudioStore.deleteBook(bookUrl)
+            ReadAloudAudioStore.deleteAudioDir(bookUrl)
+        }.onFailure { error ->
+            AppLog.put("删音色后清理听书下载失败：$bookUrl", error)
+        }
     }
 }
 

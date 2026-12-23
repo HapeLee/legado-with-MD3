@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import splitties.init.appCtx
 import java.io.File
@@ -40,6 +42,9 @@ object ReadAloudAudioStore {
 
     /** 同一目标串行提交；固定数量的锁避免为每个句子永久保留一份锁对象。 */
     private val fileLocks = Array(32) { Any() }
+
+    /** 对账、记录与删除共用一把锁：避免对账拿着旧快照覆盖下载刚写入的记录。 */
+    private val storeMutex = Mutex()
 
     /**
      * 单文件时长探测（毫秒）。下载记录要写出「这一章一共几秒」，解码失败一律返回 0，
@@ -190,7 +195,7 @@ object ReadAloudAudioStore {
 
     suspend fun record(
         bookUrl: String, chapterIndex: Int, title: String, files: List<String>, totalSentences: Int,
-    ) {
+    ) = storeMutex.withLock {
         val dir = dirOf(bookUrl)
         val audioFiles = files.map { File(dir, "$it.mp3") }
         appDb.readAloudAudioDownloadDao.upsert(
@@ -208,12 +213,12 @@ object ReadAloudAudioStore {
     }
 
     /** 删掉一章的下载音频与记录，返回删掉的句子数。 */
-    suspend fun delete(bookUrl: String, chapterIndex: Int): Int {
-        val row = appDb.readAloudAudioDownloadDao.getOne(bookUrl, chapterIndex) ?: return 0
+    suspend fun delete(bookUrl: String, chapterIndex: Int): Int = storeMutex.withLock {
+        val row = appDb.readAloudAudioDownloadDao.getOne(bookUrl, chapterIndex) ?: return@withLock 0
         val dir = dirOf(bookUrl)
         row.fileNames.forEach { File(dir, "$it.mp3").delete() }
         appDb.readAloudAudioDownloadDao.delete(bookUrl, chapterIndex)
-        return row.sentenceCount
+        row.sentenceCount
     }
 
     /** 删掉若干章的下载音频，返回删掉的句子数（目录页长按菜单用）。 */
@@ -232,12 +237,12 @@ object ReadAloudAudioStore {
         dirOf(bookUrl).deleteRecursively()
 
     /** 整本书的下载音频全清（书架/缓存管理里用）。 */
-    suspend fun deleteBook(bookUrl: String): Int {
+    suspend fun deleteBook(bookUrl: String): Int = storeMutex.withLock {
         val rows = appDb.readAloudAudioDownloadDao.getForBook(bookUrl)
         val dir = dirOf(bookUrl)
         rows.flatMap { it.fileNames }.forEach { File(dir, "$it.mp3").delete() }
         appDb.readAloudAudioDownloadDao.deleteForBook(bookUrl)
-        return rows.sumOf { it.sentenceCount }
+        rows.sumOf { it.sentenceCount }
     }
 
     /** 一次对账的结果，用于日志与界面提示。 */
@@ -269,16 +274,17 @@ object ReadAloudAudioStore {
      *
      * [orphanGraceMs]：刚落盘、还没来得及写记录的文件不能被当成孤儿删掉，所以只清「安静超过这个时长」的。
      */
-    suspend fun reconcile(bookUrl: String, orphanGraceMs: Long = 60_000L): ReconcileResult {
+    suspend fun reconcile(bookUrl: String, orphanGraceMs: Long = 60_000L): ReconcileResult =
+        storeMutex.withLock {
         // 下载进行中不碰下载区：新落盘的文件要等整章结束才写记录，孤儿判定会误删。
-        if (progress.value.running) return ReconcileResult()
+        if (progress.value.running) return@withLock ReconcileResult()
         val dir = dirOf(bookUrl)
         val rows = appDb.readAloudAudioDownloadDao.getForBook(bookUrl)
         if (!dir.isDirectory) {
             // 目录整个没了，记录全部失效
-            if (rows.isEmpty()) return ReconcileResult()
+            if (rows.isEmpty()) return@withLock ReconcileResult()
             appDb.readAloudAudioDownloadDao.deleteForBook(bookUrl)
-            return ReconcileResult(droppedRecords = rows.size)
+            return@withLock ReconcileResult(droppedRecords = rows.size)
         }
 
         var missing = 0
@@ -321,7 +327,8 @@ object ReadAloudAudioStore {
         // 跳过孤儿/半截清理，避免把尚未写入记录的新文件或正在 copy 的 .part 删掉。
         if (!progress.value.running) {
             dir.listFiles()?.forEach { file ->
-                if (!file.isFile) return@forEach
+                // 扫描期间用户可能刚点下载：每处理一个文件前再确认一次，避免删掉新写入的 .part
+                if (progress.value.running || !file.isFile) return@forEach
                 when {
                     file.name.endsWith(".part") -> {
                         if (file.delete()) parts++
@@ -339,7 +346,7 @@ object ReadAloudAudioStore {
             }
         }
 
-        return ReconcileResult(
+        return@withLock ReconcileResult(
             missingFiles = missing,
             orphanFiles = orphan,
             partFiles = parts,

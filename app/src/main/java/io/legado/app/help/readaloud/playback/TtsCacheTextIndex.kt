@@ -68,7 +68,24 @@ object TtsCacheTextIndex {
         if (!dir.isDirectory && !dir.mkdirs()) return@runCatching false
         val file = File(dir, FILE_NAME_JSONL)
         file.appendText(buildLine(fileName, shorten(text)))
-        if (file.length() > COMPACT_BYTES) compact(file, maxEntries)
+        val limit = normalizeMaxEntries(maxEntries)
+        val overConfiguredLimit = limit < DEFAULT_MAX_ENTRIES &&
+            runCatching { file.useLines { lines -> lines.count() } }.getOrDefault(0) > limit
+        if (file.length() > COMPACT_BYTES || overConfiguredLimit) compact(file, limit)
+        true
+    }.getOrDefault(false)
+
+    /** 设置里的条数上限调小后立即按新上限压缩一次，而不是等下一条写入或文件涨到 2 MB。 */
+    @Synchronized
+    fun enforceLimit(
+        dir: File,
+        maxEntries: Int = DEFAULT_MAX_ENTRIES,
+    ): Boolean = runCatching {
+        if (!dir.isDirectory) return@runCatching false
+        val entries = read(dir)
+        val limit = normalizeMaxEntries(maxEntries)
+        if (entries.size <= limit) return@runCatching false
+        rewrite(dir, entries, dropLegacy = true, maxEntries = limit)
         true
     }.getOrDefault(false)
 

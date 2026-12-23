@@ -95,6 +95,7 @@ data class ReaderReadAloudChapter(
             semanticContent: String,
             pageStarts: List<Int>,
             contentSplitMode: ReadAloudContentSplitMode = ReadAloudContentSplitMode.Paragraph,
+            contentSplitSymbols: Collection<String> = emptySet(),
         ): ReaderReadAloudChapter {
             val normalizedStarts = pageStarts
                 .asSequence()
@@ -103,7 +104,7 @@ data class ReaderReadAloudChapter(
                 .sorted()
                 .toList()
                 .ifEmpty { listOf(0) }
-            val policy = ContentSplitPolicies.forMode(contentSplitMode)
+            val policy = ContentSplitPolicies.forMode(contentSplitMode, contentSplitSymbols)
             val units = ReadAloudContentSplitter.splitLines(semanticContent, policy)
             val paragraphs = units.map { it.toParagraph(isParagraphEnd = true) }
             // 页边界用整段单元切分，保证 pageParagraphs 与 paragraphs 粒度一致：
