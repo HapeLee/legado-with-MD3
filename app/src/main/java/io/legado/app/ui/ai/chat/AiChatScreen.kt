@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -107,6 +108,7 @@ import io.legado.app.ui.widget.components.card.GlassCard
 import io.legado.app.ui.widget.components.card.NormalCard
 import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.ui.widget.components.text.LocalMarkdownContentUpdateListener
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -270,10 +272,15 @@ fun AiChatScreen(
             val bottomAnchorIndex = state.messages.size +
                 if (state.streamingMessage != null) 1 else 0
             val latestBottomAnchorIndex = rememberUpdatedState(bottomAnchorIndex)
-            val requestFollowBottom: () -> Unit = remember(listState) {
+            val requestFollowBottom: () -> Unit = remember(listState, scope) {
                 {
                     if (followBottom && !selfScrolling && !listState.isScrollInProgress) {
-                        listState.requestScrollToItem(latestBottomAnchorIndex.value)
+                        // Run undispatched so the follow scroll lands in the same frame
+                        // as the content change.
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            listState.scrollToItem(latestBottomAnchorIndex.value)
+                            listState.clearLookaheadScrollBack()
+                        }
                     }
                 }
             }
@@ -554,6 +561,7 @@ fun AiChatScreen(
                                                     listState.layoutInfo.totalItemsCount - 1
                                                 if (lastIndex >= 0) {
                                                     listState.animateScrollToItem(lastIndex)
+                                                    listState.clearLookaheadScrollBack()
                                                 }
                                             } finally {
                                                 selfScrolling = false
@@ -1171,4 +1179,16 @@ private class FollowSnapshot {
     var systemBottomPadding: Dp = Dp.Unspecified
     var followBottom: Boolean = true
     var selfScrolling: Boolean = false
+}
+
+/**
+ * LazyList clamps a programmatic scroll to the list end and leaves that clamped
+ * distance as scrollBackAmount in the lookahead measure result. Under a lookahead
+ * root such as SharedTransitionLayout, a subsequent drag can feed the stale value
+ * into LazyLayoutScrollDeltaBetweenPasses and flash the list back to its previous
+ * position. Re-requesting the resolved position clears scrollBackAmount on the next
+ * measure.
+ */
+private fun LazyListState.clearLookaheadScrollBack() {
+    requestScrollToItem(firstVisibleItemIndex, firstVisibleItemScrollOffset)
 }
