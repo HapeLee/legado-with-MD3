@@ -1724,6 +1724,7 @@
     <string name="ai_recent_chats">最近對話</string>
     <string name="ai_regenerate">重新生成</string>
     <string name="ai_replying">AI 正在回覆…</string>
+    <string name="ai_awaiting_confirmation">等待確認工具操作</string>
     <string name="ai_retry_count">重試次數</string>
     <string name="ai_save_and_sync_models">儲存並同步模型</string>
     <string name="ai_save_default_model">儲存預設模型</string>

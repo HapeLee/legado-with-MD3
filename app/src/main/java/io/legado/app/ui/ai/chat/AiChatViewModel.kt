@@ -7,6 +7,7 @@ import io.legado.app.data.entities.AiChatConversation
 import io.legado.app.data.entities.AiChatMessage
 import io.legado.app.domain.gateway.AiChatGateway
 import io.legado.app.domain.gateway.AiProfileGateway
+import io.legado.app.domain.model.AiChatRunNotice
 import io.legado.app.domain.model.AiChatRunSnapshot
 import io.legado.app.domain.model.AiChatRunState
 import io.legado.app.domain.model.AiMessagePart
@@ -57,7 +58,7 @@ class AiChatViewModel(
     init {
         observeConversations()
         observeCurrentMessages()
-        observeRunNotices()
+        observePendingNotices()
     }
 
     fun onIntent(intent: AiChatIntent) {
@@ -68,6 +69,7 @@ class AiChatViewModel(
             is AiChatIntent.StopGenerating -> stopGenerating(intent.runId)
             is AiChatIntent.ConfirmPendingTool -> confirmPendingTool(intent.runId)
             is AiChatIntent.RejectPendingTool -> rejectPendingTool(intent.runId)
+            is AiChatIntent.AcknowledgeNotice -> acknowledgeNotice(intent.noticeId)
             is AiChatIntent.UpdateReasoningLevel -> updateReasoningLevel(intent.level)
             is AiChatIntent.RegenerateMessage -> regenerateMessage(intent.messageId)
             is AiChatIntent.SwitchBranch -> switchBranch(intent.messageId)
@@ -88,31 +90,30 @@ class AiChatViewModel(
                 conversations.filterNot { it.id in deleting }
             }
                 .onEach(::ensureValidConversationSelection)
-            val replyingIds = runManager.activeRuns
-                .map { runs ->
-                    runs.values
-                        .filter { it.state is AiChatRunState.Running }
-                        .map { it.conversationId }
-                        .toSet()
-                }
-                .distinctUntilChanged()
-            combine(conversationFlow, replyingIds) { conversations, ids ->
-                conversations to ids
-            }.collect { (conversations, replyingIds) ->
+            combine(conversationFlow, runManager.activeRuns) { conversations, runs ->
+                conversations to runs
+            }.collect { (conversations, runs) ->
                 val selectedId = currentConversationId.value
                 _uiState.update { current ->
                     val previousConversations = current.conversations.associateBy { it.id }
                     current.copy(
-                        conversations = conversations.map {
-                            val previous = previousConversations[it.id]
+                        conversations = conversations.map { conversation ->
+                            val previous = previousConversations[conversation.id]
+                            val activity = when (runs[conversation.id]?.state) {
+                                null -> AiChatConversationActivity.Idle
+                                is AiChatRunState.Running ->
+                                    AiChatConversationActivity.Generating
+                                is AiChatRunState.AwaitingToolConfirmation ->
+                                    AiChatConversationActivity.AwaitingConfirmation
+                            }
                             AiChatConversationUi(
-                                id = it.id,
-                                title = it.title,
-                                updatedAt = it.updatedAt,
-                                isSelected = it.id == selectedId,
+                                id = conversation.id,
+                                title = conversation.title,
+                                updatedAt = conversation.updatedAt,
+                                isSelected = conversation.id == selectedId,
                                 providerName = previous?.providerName.orEmpty(),
                                 modelName = previous?.modelName.orEmpty(),
-                                isReplying = it.id in replyingIds
+                                activity = activity
                             )
                         }.toImmutableList()
                     )
@@ -152,6 +153,7 @@ class AiChatViewModel(
                 currentConversationId = null,
                 streamingMessage = null,
                 pendingToolConfirmation = null,
+                pendingNotice = null,
                 isSending = false,
                 isRunActive = false,
                 activeRunId = null
@@ -208,15 +210,27 @@ class AiChatViewModel(
         }
     }
 
-    private fun observeRunNotices() {
+    private fun observePendingNotices() {
         viewModelScope.launch {
-            runManager.notices.collect { notice ->
-                if (notice.conversationId == currentConversationId.value) {
-                    _effects.tryEmit(AiChatEffect.ShowMessage(notice.message))
-                }
+            combine(currentConversationId, runManager.notices) { conversationId, notices ->
+                conversationId
+                    ?.let { notices[it]?.firstOrNull() }
+                    ?.toUiNotice()
             }
+                .distinctUntilChanged()
+                .collect { notice ->
+                    _uiState.update { it.copy(pendingNotice = notice) }
+                }
         }
     }
+
+    private fun acknowledgeNotice(noticeId: String) {
+        val conversationId = currentConversationId.value ?: return
+        runManager.acknowledgeNotice(conversationId, noticeId)
+    }
+
+    private fun AiChatRunNotice.toUiNotice(): AiChatNoticeUi =
+        AiChatNoticeUi(id = id, message = message)
 
     private fun createConversation() {
         if (creatingConversation) return
@@ -239,12 +253,14 @@ class AiChatViewModel(
         currentConversationId.value = id
         streamingToolTraceCache = null
         val active = runManager.activeRuns.value[id]
+        val pendingNotice = runManager.notices.value[id]?.firstOrNull()?.toUiNotice()
         _uiState.update { current ->
             current.copy(
                 messages = persistentListOf(),
                 currentConversationId = id,
                 streamingMessage = active?.toUiMessage(),
                 pendingToolConfirmation = active.toPendingConfirmation(),
+                pendingNotice = pendingNotice,
                 isSending = active?.state is AiChatRunState.Running,
                 isRunActive = active != null,
                 activeRunId = active?.runId,

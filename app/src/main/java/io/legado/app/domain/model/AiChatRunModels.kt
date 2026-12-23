@@ -35,6 +35,7 @@ sealed interface AiChatRunState {
 }
 
 data class AiChatRunNotice(
+    val id: String,
     val conversationId: String,
     val message: String
 )

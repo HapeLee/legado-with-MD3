@@ -7,6 +7,10 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +47,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -82,6 +87,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
@@ -188,6 +194,13 @@ fun AiChatScreen(
         LegadoTheme.colorScheme.secondaryContainer,
         generationGradientProgress
     )
+    val isKeyboardVisible =
+        WindowInsets.ime.asPaddingValues().calculateBottomPadding() > 0.dp
+    val horizontalPadding by animateDpAsState(
+        targetValue = if (isKeyboardVisible) 16.dp else 46.dp,
+        animationSpec = tween(durationMillis = 250),
+        label = "AiChatBottomHorizontalPadding"
+    )
 
     LaunchedEffect(Unit) {
         effects.collectLatest { effect ->
@@ -203,6 +216,18 @@ fun AiChatScreen(
                 }
             }
         }
+    }
+
+    LaunchedEffect(state.pendingNotice?.id) {
+        val notice = state.pendingNotice ?: return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = notice.message,
+            actionLabel = snackbarActionLabel
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+            errorDialogMessage = notice.message
+        }
+        onIntent(AiChatIntent.AcknowledgeNotice(notice.id))
     }
 
     ModalNavigationDrawer(
@@ -468,26 +493,57 @@ fun AiChatScreen(
                                 Spacer(modifier = Modifier.height(8.dp))
                             }
 
-                            state.pendingToolConfirmation?.let { confirmation ->
-                                PendingToolConfirmationCard(
-                                    confirmation = confirmation,
-                                    onConfirm = {
-                                        onIntent(AiChatIntent.ConfirmPendingTool(confirmation.runId))
-                                    },
-                                    onReject = {
-                                        onIntent(AiChatIntent.RejectPendingTool(confirmation.runId))
-                                    }
-                                )
+                            val pendingConfirmation = state.pendingToolConfirmation
+                            var lastConfirmation by remember {
+                                mutableStateOf<AiToolConfirmationUi?>(null)
+                            }
+                            LaunchedEffect(pendingConfirmation) {
+                                if (pendingConfirmation != null) {
+                                    lastConfirmation = pendingConfirmation
+                                }
+                            }
+                            AnimatedVisibility(
+                                visible = pendingConfirmation != null,
+                                enter = fadeIn(tween(durationMillis = 200)) +
+                                    expandVertically(
+                                        expandFrom = Alignment.Bottom,
+                                        animationSpec = tween(durationMillis = 220)
+                                    ),
+                                exit = fadeOut(tween(durationMillis = 160)) +
+                                    shrinkVertically(
+                                        shrinkTowards = Alignment.Bottom,
+                                        animationSpec = tween(durationMillis = 200)
+                                    )
+                            ) {
+                                val confirmation = pendingConfirmation ?: lastConfirmation
+                                if (confirmation != null) {
+                                    PendingToolConfirmationCard(
+                                        confirmation = confirmation,
+                                        horizontalPadding = horizontalPadding,
+                                        onConfirm = {
+                                            onIntent(
+                                                AiChatIntent.ConfirmPendingTool(confirmation.runId)
+                                            )
+                                        },
+                                        onReject = {
+                                            onIntent(
+                                                AiChatIntent.RejectPendingTool(confirmation.runId)
+                                            )
+                                        }
+                                    )
+                                }
                             }
                             state.readingContext?.let { ctx ->
                                 ReadingContextBar(
                                     context = ctx,
+                                    horizontalPadding = horizontalPadding,
                                     onClear = { onIntent(AiChatIntent.SetReadingContext(null)) }
                                 )
                             }
                             ChatInputBar(
                                 value = draft,
-                                isSending = state.isSending,
+                                horizontalPadding = horizontalPadding,
+                                showStop = state.isRunActive,
                                 isLocked = state.isRunActive || state.currentConversationId == null,
                                 reasoningLevel = state.reasoningLevel,
                                 onValueChange = { draft = it },
@@ -606,14 +662,19 @@ fun AiChatScreen(
 @Composable
 private fun PendingToolConfirmationCard(
     confirmation: AiToolConfirmationUi,
+    horizontalPadding: Dp,
     onConfirm: () -> Unit,
     onReject: () -> Unit
 ) {
     GlassCard(
-        containerColor = LegadoTheme.colorScheme.tertiaryContainer,
+        containerColor = LegadoTheme.colorScheme.tertiaryContainer.copy(alpha = 0.88f),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp)
+            .padding(
+                start = horizontalPadding,
+                end = horizontalPadding,
+                bottom = 8.dp
+            )
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             AppText(
@@ -775,12 +836,25 @@ private fun RecentChatsDrawer(
                                 modifier = Modifier.size(16.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (conversation.isReplying) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(14.dp),
-                                        color = LegadoTheme.colorScheme.primary,
-                                        strokeWidth = 2.dp
-                                    )
+                                when (conversation.activity) {
+                                    AiChatConversationActivity.Generating -> {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            color = LegadoTheme.colorScheme.primary,
+                                            strokeWidth = 2.dp
+                                        )
+                                    }
+                                    AiChatConversationActivity.AwaitingConfirmation -> {
+                                        Icon(
+                                            imageVector = Icons.Outlined.HourglassEmpty,
+                                            contentDescription = stringResource(
+                                                R.string.ai_awaiting_confirmation
+                                            ),
+                                            tint = LegadoTheme.colorScheme.tertiary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    AiChatConversationActivity.Idle -> Unit
                                 }
                             }
                         }
@@ -880,15 +954,9 @@ private fun ChatMessageItem(
 @Composable
 private fun ReadingContextBar(
     context: AiChatReadingContext,
+    horizontalPadding: Dp,
     onClear: () -> Unit
 ) {
-    val isKeyboardVisible =
-        WindowInsets.ime.asPaddingValues().calculateBottomPadding() > 0.dp
-    val horizontalPadding by animateDpAsState(
-        targetValue = if (isKeyboardVisible) 16.dp else 46.dp,
-        animationSpec = tween(durationMillis = 250),
-        label = "AiChatContextHorizontalPadding"
-    )
     val label = remember(context) {
         buildString {
             append(context.bookName)
@@ -948,7 +1016,8 @@ private fun ReadingContextBar(
 @Composable
 private fun ChatInputBar(
     value: String,
-    isSending: Boolean,
+    horizontalPadding: Dp,
+    showStop: Boolean,
     isLocked: Boolean,
     reasoningLevel: AiReasoningLevel,
     onValueChange: (String) -> Unit,
@@ -958,11 +1027,6 @@ private fun ChatInputBar(
 ) {
     val isKeyboardVisible =
         WindowInsets.ime.asPaddingValues().calculateBottomPadding() > 0.dp
-    val horizontalPadding by animateDpAsState(
-        targetValue = if (isKeyboardVisible) 16.dp else 46.dp,
-        animationSpec = tween(durationMillis = 250),
-        label = "AiChatInputHorizontalPadding"
-    )
     val bottomPadding by animateDpAsState(
         targetValue = if (isKeyboardVisible) 16.dp else 32.dp,
         animationSpec = tween(durationMillis = 250),
@@ -1027,7 +1091,7 @@ private fun ChatInputBar(
             )
 
             // Send/Stop button
-            if (isSending) {
+            if (showStop) {
                 MediumTonalButton(
                     onClick = onStop,
                     icon = Icons.Default.Stop,

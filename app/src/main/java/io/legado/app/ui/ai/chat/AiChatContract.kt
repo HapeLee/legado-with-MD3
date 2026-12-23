@@ -18,8 +18,16 @@ data class AiChatUiState(
     val activeRunId: String? = null,
     val streamingMessage: AiChatMessageUi? = null,
     val pendingToolConfirmation: AiToolConfirmationUi? = null,
+    val pendingNotice: AiChatNoticeUi? = null,
     val readingContext: AiChatReadingContext? = null
 )
+
+@Stable
+enum class AiChatConversationActivity {
+    Idle,
+    Generating,
+    AwaitingConfirmation
+}
 
 @Stable
 data class AiChatConversationUi(
@@ -29,7 +37,7 @@ data class AiChatConversationUi(
     val isSelected: Boolean,
     val providerName: String = "",
     val modelName: String = "",
-    val isReplying: Boolean = false
+    val activity: AiChatConversationActivity = AiChatConversationActivity.Idle
 )
 
 @Stable
@@ -67,6 +75,12 @@ data class AiToolConfirmationUi(
     val description: String
 )
 
+@Stable
+data class AiChatNoticeUi(
+    val id: String,
+    val message: String
+)
+
 sealed interface AiChatIntent {
     data object NewConversation : AiChatIntent
     data class SelectConversation(val id: String) : AiChatIntent
@@ -74,6 +88,7 @@ sealed interface AiChatIntent {
     data class StopGenerating(val runId: String) : AiChatIntent
     data class ConfirmPendingTool(val runId: String) : AiChatIntent
     data class RejectPendingTool(val runId: String) : AiChatIntent
+    data class AcknowledgeNotice(val noticeId: String) : AiChatIntent
     data class UpdateReasoningLevel(val level: AiReasoningLevel) : AiChatIntent
     data class RegenerateMessage(val messageId: String) : AiChatIntent
     data class SwitchBranch(val messageId: String) : AiChatIntent

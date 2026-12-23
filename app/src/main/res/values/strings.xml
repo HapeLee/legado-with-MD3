@@ -2378,6 +2378,7 @@
     <string name="ai_recent_chats">Recent Chats</string>
     <string name="ai_new_chat">New Chat</string>
     <string name="ai_replying">AI is replying…</string>
+    <string name="ai_awaiting_confirmation">Waiting for tool confirmation</string>
     <string name="ai_send">Send</string>
     <string name="ai_chat_input_hint">Ask anything…</string>
     <string name="ai_chat_empty">Start a conversation</string>
