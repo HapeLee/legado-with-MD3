@@ -105,6 +105,9 @@ internal fun ReadAloudPlayerViewModel.applyReadBookConfigIntent(
         is ReadBookIntent.SetReadAloudSystemMediaCompat ->
             onConfigIntent(ReadAloudConfigOption.SystemMediaCompat, selected = intent.value)
 
+        is ReadBookIntent.SetReadAloudLoudnessBalance ->
+            onConfigIntent(ReadAloudConfigOption.LoudnessBalance, selected = intent.value)
+
         is ReadBookIntent.SetReadAloudStreamAudio ->
             onConfigIntent(ReadAloudConfigOption.StreamAudio, selected = intent.value)
 

@@ -1743,6 +1743,9 @@
     <string name="official_version">Official</string>
     <string name="beta_release_version">Beta</string>
     <string name="beta_releaseA_version">Coexist Version</string>
+    <string name="read_aloud_loudness_balance">Balance voice loudness</string>
+    <string name="read_aloud_loudness_balance_summary">Balance volume between voices</string>
+    <string name="read_aloud_loudness_balance_unavailable">Unavailable with direct system TTS</string>
     <string name="stream_read_aloud_audio">Stream Audio Playback</string>
     <string name="stream_read_aloud_audio_summary">Play while downloading; may stutter on poor networks. Works only with TTS source</string>
     <string name="pause_read_aloud_while_phone_calls_title">Pause Reading Aloud During Calls</string>
@@ -2378,6 +2381,7 @@
     <string name="ai_recent_chats">Recent Chats</string>
     <string name="ai_new_chat">New Chat</string>
     <string name="ai_replying">AI is replying…</string>
+    <string name="ai_awaiting_confirmation">Waiting for tool confirmation</string>
     <string name="ai_send">Send</string>
     <string name="ai_chat_input_hint">Ask anything…</string>
     <string name="ai_chat_empty">Start a conversation</string>

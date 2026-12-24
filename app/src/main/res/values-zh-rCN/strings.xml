@@ -1683,6 +1683,9 @@
     <string name="official_version">正式版</string>
     <string name="beta_release_version">测试版</string>
     <string name="beta_releaseA_version">共存版</string>
+    <string name="read_aloud_loudness_balance">响度平衡</string>
+    <string name="read_aloud_loudness_balance_summary">减小不同音色的音量差异</string>
+    <string name="read_aloud_loudness_balance_unavailable">系统 TTS 直读时不可用</string>
     <string name="stream_read_aloud_audio">流式播放音频</string>
     <string name="stream_read_aloud_audio_summary">即边下边播，网络不好时播放会断断续续，仅TTS源有效</string>
     <string name="pause_read_aloud_while_phone_calls_title">来电期间暂停朗读</string>
@@ -2443,6 +2446,7 @@
     <string name="ai_recent_chats">最近对话</string>
     <string name="ai_new_chat">新建对话</string>
     <string name="ai_replying">AI 正在回复…</string>
+    <string name="ai_awaiting_confirmation">等待确认工具操作</string>
     <string name="ai_send">发送</string>
     <string name="ai_chat_input_hint">输入问题…</string>
     <string name="ai_chat_empty">开始一段对话</string>

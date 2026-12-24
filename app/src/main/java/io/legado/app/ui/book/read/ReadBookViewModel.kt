@@ -1379,12 +1379,11 @@ class ReadBookViewModel(
                 readAloudDelegate.setMediaButtonPerNext(intent.value)
             is ReadBookIntent.SetReadAloudContentSplitMode ->
                 readAloudDelegate.setContentSplitMode(intent.value)
-            is ReadBookIntent.SetReadAloudSystemMediaCompat ->
-                readAloudDelegate.setSystemMediaCompat(intent.value)
+            is ReadBookIntent.SetReadAloudSystemMediaCompat -> readAloudDelegate.setSystemMediaCompat(intent.value)
             is ReadBookIntent.SetReadAloudAndroidMediaControl ->
                 readAloudDelegate.setAndroidMediaControl(intent.value)
-            is ReadBookIntent.SetReadAloudStreamAudio ->
-                readAloudDelegate.setStreamAudio(intent.value)
+            is ReadBookIntent.SetReadAloudLoudnessBalance -> readAloudDelegate.setLoudnessBalance(intent.value)
+            is ReadBookIntent.SetReadAloudStreamAudio -> readAloudDelegate.setStreamAudio(intent.value)
             is ReadBookIntent.ReadAloudPrevParagraph -> readAloudDelegate.prevParagraph()
             is ReadBookIntent.ReadAloudTogglePause -> _effects.tryEmit(ReadBookEffect.ToggleReadAloud)
             is ReadBookIntent.ReadAloudStop -> readAloudDelegate.stop()

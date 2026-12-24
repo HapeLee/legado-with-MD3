@@ -100,6 +100,8 @@ private data class MarkdownImageHandlers(
 
 private val LocalMarkdownImageHandlers = staticCompositionLocalOf { MarkdownImageHandlers() }
 
+val LocalMarkdownContentUpdateListener = staticCompositionLocalOf<(() -> Unit)?> { null }
+
 private fun parseMarkdown(content: String): MarkdownParseResult {
     return MarkdownParseResult(content, parser.buildMarkdownTreeFromString(content))
 }
@@ -123,6 +125,8 @@ fun MarkdownBlock(
     onImageLongClick: (String) -> Unit = {},
 ) {
     var data by remember { mutableStateOf(parseMarkdown(content)) }
+    val contentUpdateListener = LocalMarkdownContentUpdateListener.current
+    val currentContentUpdateListener by rememberUpdatedState(contentUpdateListener)
 
     val updatedContent by rememberUpdatedState(content)
     LaunchedEffect(Unit) {
@@ -131,7 +135,11 @@ fun MarkdownBlock(
             .mapLatest { parseMarkdown(it) }
             .catch { it.printStackTrace() }
             .flowOn(Dispatchers.Default)
-            .collect { data = it }
+            .collect { parsed ->
+                val changed = parsed.content != data.content
+                data = parsed
+                if (changed) currentContentUpdateListener?.invoke()
+            }
     }
 
     CompositionLocalProvider(
