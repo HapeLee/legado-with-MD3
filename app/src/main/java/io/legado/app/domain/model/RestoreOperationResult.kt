@@ -32,6 +32,7 @@ enum class RestoreFailureReason {
     WEBDAV_AUTHENTICATION,
     NETWORK,
     REMOTE_SERVICE,
+    WEBDAV_CONFIG_CHANGED,
     WEBDAV_UNKNOWN,
     UNKNOWN,
 }

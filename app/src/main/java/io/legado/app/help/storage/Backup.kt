@@ -1049,20 +1049,25 @@ object Backup {
 
         val resourceCategories = buildList {
             fun addDirectoryCategory(id: String, dirName: String) {
+                if (id == "backgroundResources" && BackupConfig.backupIgnoreReadConfig) {
+                    return
+                }
                 val count = File(path, dirName)
                     .takeIf { it.isDirectory }
                     ?.walkTopDown()
                     ?.count { it.isFile }
                     ?: 0
-                if (count > 0) {
-                    add(
-                        BackupManifestCategory(
-                            id = id,
-                            status = BACKUP_MANIFEST_STATUS_DATA,
-                            itemCount = count,
-                        )
+                add(
+                    BackupManifestCategory(
+                        id = id,
+                        status = if (count > 0) {
+                            BACKUP_MANIFEST_STATUS_DATA
+                        } else {
+                            BACKUP_MANIFEST_STATUS_EMPTY
+                        },
+                        itemCount = count,
                     )
-                }
+                )
             }
             BackupRestoreCategoryCatalog.resourceDirByCategoryId.forEach { (id, dirName) ->
                 addDirectoryCategory(id, dirName)

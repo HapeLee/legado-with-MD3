@@ -62,5 +62,6 @@ fun WebDavFailureKind.messageRes(): Int = when (this) {
     WebDavFailureKind.AUTHENTICATION -> R.string.webdav_failure_authentication
     WebDavFailureKind.NETWORK -> R.string.webdav_failure_network
     WebDavFailureKind.REMOTE_SERVICE -> R.string.webdav_failure_remote
+    WebDavFailureKind.CONFIG_CHANGED -> R.string.webdav_config_changed
     WebDavFailureKind.UNKNOWN -> R.string.webdav_failure_unknown
 }

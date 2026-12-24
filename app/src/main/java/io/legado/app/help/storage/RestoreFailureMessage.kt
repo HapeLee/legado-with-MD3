@@ -21,6 +21,7 @@ internal fun RestoreFailureReason?.messageRes(): Int = when (this) {
     RestoreFailureReason.WEBDAV_AUTHENTICATION -> R.string.webdav_restore_reason_auth_failed
     RestoreFailureReason.NETWORK -> R.string.webdav_restore_reason_network
     RestoreFailureReason.REMOTE_SERVICE -> R.string.webdav_restore_reason_server
+    RestoreFailureReason.WEBDAV_CONFIG_CHANGED -> R.string.webdav_config_changed
     RestoreFailureReason.WEBDAV_UNKNOWN -> R.string.webdav_restore_reason_unknown
     RestoreFailureReason.UNKNOWN,
     null -> R.string.restore_failure_unknown

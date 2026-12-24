@@ -110,6 +110,7 @@ class WebDavFailureClassifierTest {
             WebDavFailureKind.AUTHENTICATION to R.string.webdav_failure_authentication,
             WebDavFailureKind.NETWORK to R.string.webdav_failure_network,
             WebDavFailureKind.REMOTE_SERVICE to R.string.webdav_failure_remote,
+            WebDavFailureKind.CONFIG_CHANGED to R.string.webdav_config_changed,
             WebDavFailureKind.UNKNOWN to R.string.webdav_failure_unknown,
         )
         assertEquals(WebDavFailureKind.entries.toSet(), expected.keys)
@@ -134,6 +135,10 @@ class WebDavFailureClassifierTest {
         assertEquals(
             WebDavFailureKind.NETWORK,
             classifyWebDavFailure(IllegalStateException("outer", IOException("reset"))).kind,
+        )
+        assertEquals(
+            WebDavFailureKind.CONFIG_CHANGED,
+            classifyWebDavFailure(WebDavFailureException(WebDavFailureKind.CONFIG_CHANGED)).kind,
         )
     }
 }

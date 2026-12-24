@@ -54,9 +54,9 @@
 
 | 类别 ID | 目录 | 在预览页展示 | 恢复规则 |
 |---|---|---|---|
-| `bubblePackages` | `bubblePackages/`（兼容旧 `bubblePackages.zip`） | 显示在「独立资源」 | 可独立勾选恢复 |
-| `backgroundResources` | `background/` | 不单独展示（配置关联资源） | 随 `readSettings` 自动带入；备份与恢复均受 `ignoreReadConfig` 与 `KEEP_APPLICATION` 约束 |
-| `configResources` | `resources/`（恢复到应用 `config-resources/`） | 不单独展示（配置关联资源） | 仅按已选配置/高亮规则中实际引用的 `backup-resource:` 相对路径恢复，避免恢复或误删无关文件 |
+| `bubblePackages` | `bubblePackages/`（兼容旧 `bubblePackages.zip`） | 显示在「独立资源」 | 可独立勾选恢复；新备份空时显式记为 `EMPTY`，清空模式会清空本机气泡包 |
+| `backgroundResources` | `background/` | 不单独展示（配置关联资源） | 随 `readSettings` 自动带入；备份与恢复均受 `ignoreReadConfig` 与 `KEEP_APPLICATION` 约束；新备份未忽略且为空时显式记为 `EMPTY`，清空模式且 `readSettings` 选中时会清空本机 `bg/` |
+| `configResources` | `resources/`（恢复到应用 `config-resources/`） | 不单独展示（配置关联资源） | 新备份为空时显式记为 `EMPTY`；部分勾选时仅按已选配置/高亮规则中实际引用的 `backup-resource:` 相对路径同步，不删除未选类别可能仍在用的共享文件；仅在全部未忽略依赖类别均清空恢复（或单独恢复 `configResources` / 无预览全量清空）且备份显式包含 `resources/` 或 `EMPTY` 时，才清理本机 `config-resources/` 中不在备份内的旧文件 |
 
 ### 2.4 用户清单（`manifest.json`）
 
@@ -74,7 +74,7 @@
 |---|---|---|---|
 | 默认合并恢复 | `USE_BACKUP` | 备份记录更新匹配项、补充缺失项，保留本机独有记录 | 以当前设置为底座，仅覆盖备份中存在的字段 |
 | 自定义恢复（逐类选策略） | `BY_CATEGORY` | 每类独立选择「保留应用内容 (`KEEP_APPLICATION`)」或「使用备份内容 (`USE_BACKUP`)」（数据类保留时仍会合并补充本机缺少的备份记录） | `KEEP_APPLICATION` 保持本机现状；`USE_BACKUP` 按备份覆盖 |
-| 清空恢复 | `CLEAR_THEN_RESTORE` | 二次确认后，仅清空「已选 + 存在 + 可解析 + 未忽略」类别再按备份写入（显式空备份会清空本机） | 先以默认值为底座重置再写入备份 |
+| 清空恢复 | `CLEAR_THEN_RESTORE` | 二次确认后，仅清空「已选 + 存在 + 可解析 + 未忽略」类别再按备份写入（显式空备份会清空本机） | 先以默认值为底座重置再写入备份；显式空/含目录资源按第 2.3 节保护共享目录边界 |
 
 ### 关键安全与原子性边界
 
@@ -95,7 +95,7 @@
 4. **WebDAV 连通性预检与错误分类**：
    - `WebDav.check()` / `checkOrThrow()` / `existsOrThrow()` / `ensureDirectory()` 强制走网并禁用客户端缓存，校验真实 HTTP 2xx 与有效 WebDAV 目录 XML（`isWebDavCollection`），离线、登录页 HTML、空响应或 401/403/404/5xx 不再误报成功；`AppWebDav` 与 `WebDavManager` 均通过 `ensureDirectory()` 校验并确保目录可访问；
    - `AppWebDav.upConfig()` 校验全部 4 个远端目录 `makeAsDir()` 返回值并保留原始异常；`ensureConfigured()` 在 URL/目录/账号/密码变化时自动重新校验；
-   - `WebDavFailureKind` 统一区分 `INVALID_ADDRESS`、`CREDENTIALS_EMPTY`、`ACCOUNT_EMPTY`、`PASSWORD_EMPTY`、`AUTHENTICATION`、`NETWORK`、`REMOTE_SERVICE`、`UNKNOWN`；
+   - `WebDavFailureKind` 统一区分 `INVALID_ADDRESS`、`CREDENTIALS_EMPTY`、`ACCOUNT_EMPTY`、`PASSWORD_EMPTY`、`AUTHENTICATION`、`NETWORK`、`REMOTE_SERVICE`、`CONFIG_CHANGED`、`UNKNOWN`；
    - `AppWebDav.lastBackUp()` 在已配置账号但断网或初始化失败时返回 `Result.failure`，使首页卡片正确展示失败重试与设置入口而非误报「暂无备份」。
 5. **多入口协同**：
    - 首页 WebDAV 卡片接入统一 `BackupRestoreWorkflowHost`，并订阅 `BackupSettingsGateway` 变更与 `BackupRestoreProgressBus` 完成事件自动刷新；
@@ -127,7 +127,7 @@
 | 项目 | 现状与位置 | 本次不改原因 | 后续演进方向 |
 |---|---|---|---|
 | `ImportOldData` 入口边界 | 仅增量处理 `myBookShelf.json`、`myBookSource.json`、`myBookReplaceRule.json`，冲突保留本机数据；`importOldBookshelf` 按 `bookUrl` 与 `(name, author)` 去重 | 属于历史遗留独立导入工具，与普通备份/恢复职责分离 | 保持独立小工具定位 |
-| 遗留 `WebDavManager` 与 `OnboardingViewModel` | 仓库中仍保留无调用方的 `WebDavManager`；新手引导页 `OnboardingViewModel` 仍直写 `LocalConfig.password`、直调 `Restore.restore` 且支持中途取消 | 涉及非备份模块与引导流程，不在本分支职责范围内 | 在独立清理 PR 中移除 `WebDavManager`，并将 `OnboardingViewModel` 迁至 `BackupRestoreUseCase` 与 Gateway |
+| 遗留 `WebDavManager` 与 `OnboardingViewModel` | 仓库中仍保留无调用方的 `WebDavManager`（其 `restoreWebDav` 已对齐 `BackupZipExtractor` 与 `RestoreOperationResult`）；新手引导页 `OnboardingViewModel` 仍直写 `LocalConfig.password`、直调 `Restore.restore` 且支持中途取消 | 涉及非备份模块与引导流程，不在本分支职责范围内 | 在独立清理 PR 中移除 `WebDavManager`，并将 `OnboardingViewModel` 迁至 `BackupRestoreUseCase` 与 Gateway |
 | 非备份模块二级 WebDAV 入口与覆盖进度提示 | 远程书籍、导书、`LocalBook`、WebService 等二级入口尚未全部按 `AppWebDav.ensureConfigured()` 统一初始化；阅读器 `MenuCoverProgress` 静默处理部分上传失败 | 改动面跨多个非备份业务模块，与本次备份/恢复主题无关 | 按模块逐一接入 `AppWebDav.ensureConfigured()` 与统一 `WebDavFailureKind` 错误反馈 |
 | 全局共享组件与次要 UI 细节 | 全局共享组件次要交互（`MediumTonalButton` 触控热区 < 48dp、`SeriesButton` 未显式设 `selected`、`CollapsibleHeader` 缺合并语义）未顺带修改；`OptionCard` 已支持 `selected` 语义与 `heightIn`、`CheckboxItem` 已补省略号，备份清单与恢复预览分组标题已加 `heading()`；`BackupResultDialog`/`RestoreResultDialog` 在 `result == null` 时提前 `return` 跳过退场动画；部分历史零引用旧 string key 尚未全量清扫 | 修改其余全局共享组件会影响全应用无关页面；次要动画与全仓 string 清扫违背最小垂直切片原则 | 在单独的 UI 基础组件无障碍/字体缩放专项与资源清理 PR 中统一治理，并为结果弹窗改用 `show` 驱动退场动画 |
 | 配置架构门禁范围 | `build.gradle.kts` 中 `verifyConfigArchitecture` 已将 `io/legado/app/feature/` 纳入 UI 层 DAO 访问检查，但 `legacyPreferenceCallBaseline` 仍无自动下调棘轮 | 门禁脚本属于全仓架构治理基线，超出备份恢复 PR 边界 | 在架构门禁专项中补齐基线棘轮 |

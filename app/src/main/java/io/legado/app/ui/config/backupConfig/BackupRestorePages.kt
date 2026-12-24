@@ -297,42 +297,10 @@ internal fun restoreCategoryDetailText(item: RestoreCategoryResult): String {
 }
 
 @Composable
-internal fun restoreCategoryTitle(categoryId: String): String = when (categoryId) {
-    "bookshelf" -> stringResource(R.string.bookshelf)
-    "bookmark" -> stringResource(R.string.backup_bookmark)
-    "bookGroup" -> stringResource(R.string.book_group)
-    "bookSeries" -> stringResource(R.string.bookshelf_series)
-    "bookSource" -> stringResource(R.string.book_source)
-    "rssSource" -> stringResource(R.string.rss_source)
-    "rssStar" -> stringResource(R.string.rss_star)
-    "replaceRule" -> stringResource(R.string.replace_rule)
-    "readRecord" -> stringResource(R.string.read_record)
-    "searchHistory" -> stringResource(R.string.search_history)
-    "sourceSub" -> stringResource(R.string.source_sub)
-    "txtTocRule" -> stringResource(R.string.txt_toc_rule)
-    "httpTTS" -> stringResource(R.string.http_tts)
-    "keyboardAssists" -> stringResource(R.string.keyboard_assists)
-    "dictRule" -> stringResource(R.string.dict_rule)
-    "homepageModules" -> stringResource(R.string.backup_homepage_modules)
-    "homepageCustomSets" -> stringResource(R.string.backup_homepage_custom_sets)
-    "highlightRule" -> stringResource(R.string.highlight_rule_config)
-    "highlightTagRule" -> stringResource(R.string.highlight_tag_config)
-    "tagGroupRule" -> stringResource(R.string.tag_group_rules)
-    "server" -> stringResource(R.string.server_config)
-    "directLinkUploadRule" -> stringResource(R.string.direct_link_upload_config)
-    "readSettings" -> stringResource(R.string.restore_read_settings)
-    "themeConfig" -> stringResource(R.string.backup_theme_settings)
-    "coverConfig" -> stringResource(R.string.backup_cover_settings)
-    "mainNavigation" -> stringResource(R.string.backup_main_navigation_settings)
-    "homepageSettings" -> stringResource(R.string.backup_homepage_settings)
-    "bookshelfSettings" -> stringResource(R.string.backup_bookshelf_settings)
-    "mangaSettings" -> stringResource(R.string.backup_manga_settings)
-    "settings" -> stringResource(R.string.backup_app_settings)
-    "bubblePackages" -> stringResource(R.string.backup_bubble_packages)
-    "backgroundResources" -> stringResource(R.string.restore_background_resources)
-    "configResources" -> stringResource(R.string.restore_config_resources)
-    else -> categoryId
-}
+internal fun restoreCategoryTitle(categoryId: String): String =
+    BackupRestoreCategoryCatalog.titleResById[categoryId]
+        ?.let { stringResource(it) }
+        ?: categoryId
 
 @Composable
 internal fun BackupResultDialog(

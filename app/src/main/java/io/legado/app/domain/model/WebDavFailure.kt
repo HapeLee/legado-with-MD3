@@ -9,6 +9,7 @@ enum class WebDavFailureKind {
     AUTHENTICATION,
     NETWORK,
     REMOTE_SERVICE,
+    CONFIG_CHANGED,
     UNKNOWN,
 }
 

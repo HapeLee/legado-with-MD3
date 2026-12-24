@@ -17,19 +17,9 @@ import java.security.MessageDigest
  */
 internal object RestoreChangeStatsCalculator {
 
-    private val mapCategories = setOf(
-        "settings",
-        "themeConfig",
-        "coverConfig",
-        "readSettings",
-        "mainNavigation",
-        "homepageSettings",
-        "bookshelfSettings",
-        "mangaSettings",
-        "backgroundResources",
-        "configResources",
-        "bubblePackages",
-    )
+    private val mapCategories: Set<String>
+        get() = (BackupRestoreCategoryCatalog.configGroupCategoryIds - "directLinkUploadRule") +
+            BackupRestoreCategoryCatalog.resourceGroupCategoryIds
 
     private val singletonSnapshotKeys = setOf(
         "coverConfigExtras",

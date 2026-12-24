@@ -166,7 +166,7 @@ object AppWebDav {
             currentCoroutineContext().ensureActive()
             // 初始化耗时较长，期间已改过配置时，交给设置监听重新初始化。
             if (config != currentConfig()) {
-                lastConfigError = NoStackTraceException(appCtx.getString(R.string.webdav_config_changed))
+                lastConfigError = WebDavFailureException(WebDavFailureKind.CONFIG_CHANGED)
                 _configState.value = WebDavConfigState.Idle
                 return@withLock null
             }
@@ -450,7 +450,16 @@ object AppWebDav {
             if (!File(normalizedRoot, "manifest.json").isFile) {
                 downloadLegacyBackgrounds(config, File(normalizedRoot, Backup.backgroundDirName))
             }
-            return Restore.previewUnzipped(normalizedRoot.absolutePath)
+            return Restore.previewUnzipped(normalizedRoot.absolutePath).also {
+                BackupRestoreProgressBus.emit(
+                    BackupRestoreProgress(
+                        operationId = resolvedOperationId,
+                        stage = BackupRestoreStage.COMPLETE,
+                        current = 3,
+                        total = 3,
+                    )
+                )
+            }
         } finally {
             FileUtils.delete(previewDir)
         }
@@ -553,7 +562,7 @@ object AppWebDav {
 
     private fun checkBackupConfig(config: AppliedWebDavConfig) {
         if (config != currentConfig()) {
-            throw NoStackTraceException(appCtx.getString(R.string.webdav_config_changed))
+            throw WebDavFailureException(WebDavFailureKind.CONFIG_CHANGED)
         }
     }
 

@@ -458,6 +458,7 @@ class BackupConfigViewModel(
                 WebDavFailureKind.AUTHENTICATION -> RestoreFailureReason.WEBDAV_AUTHENTICATION
                 WebDavFailureKind.NETWORK -> RestoreFailureReason.NETWORK
                 WebDavFailureKind.REMOTE_SERVICE -> RestoreFailureReason.REMOTE_SERVICE
+                WebDavFailureKind.CONFIG_CHANGED -> RestoreFailureReason.WEBDAV_CONFIG_CHANGED
                 WebDavFailureKind.UNKNOWN -> RestoreFailureReason.WEBDAV_UNKNOWN
             }
         }

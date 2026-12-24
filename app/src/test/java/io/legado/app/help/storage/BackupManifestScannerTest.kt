@@ -356,4 +356,42 @@ class BackupManifestScannerTest {
         assertEquals(null, byId.getValue("bookshelf").itemCount)
         assertEquals(BACKUP_MANIFEST_STATUS_MISSING, byId.getValue("bookSource").status)
     }
+
+    @Test
+    fun `explicit empty resource categories in manifest are preserved when directories are absent`() {
+        val root = folder.root
+        File(root, BACKUP_MANIFEST_FILE_NAME).writeText(
+            BackupManifestCodec.toJson(
+                BackupManifestDocument(
+                    appVersion = "3.26.28",
+                    createdAt = 1_764_950_400_000L,
+                    categories = listOf(
+                        BackupManifestCategory("bubblePackages", BACKUP_MANIFEST_STATUS_EMPTY, 0),
+                        BackupManifestCategory("backgroundResources", BACKUP_MANIFEST_STATUS_EMPTY, 0),
+                        BackupManifestCategory("configResources", BACKUP_MANIFEST_STATUS_EMPTY, 0),
+                    ),
+                ),
+            ),
+        )
+
+        val byId = BackupManifestScanner.scan(root).categories.associateBy { it.id }
+
+        listOf("bubblePackages", "backgroundResources", "configResources").forEach { id ->
+            assertEquals(BACKUP_MANIFEST_STATUS_EMPTY, byId.getValue(id).status)
+            assertEquals(0, byId.getValue(id).itemCount)
+            assertTrue(byId.getValue(id).files.isEmpty())
+        }
+    }
+
+    @Test
+    fun `legacy backup without manifest omits missing resource directories`() {
+        val root = folder.root
+        File(root, "bookshelf.json").writeText("[]")
+
+        val byId = BackupManifestScanner.scan(root).categories.associateBy { it.id }
+
+        assertFalse("bubblePackages" in byId)
+        assertFalse("backgroundResources" in byId)
+        assertFalse("configResources" in byId)
+    }
 }

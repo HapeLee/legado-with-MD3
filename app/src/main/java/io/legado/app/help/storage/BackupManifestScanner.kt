@@ -29,11 +29,8 @@ data class BackupScanResult(
  */
 object BackupManifestScanner {
 
-    private val directoryCategories = listOf(
-        "bubblePackages",
-        "backgroundResources",
-        "configResources",
-    )
+    private val directoryCategories: Set<String>
+        get() = BackupRestoreCategoryCatalog.resourceDirByCategoryId.keys
 
     fun scan(root: File): BackupScanResult {
         val manifest = readManifest(root)
@@ -268,10 +265,12 @@ object BackupManifestScanner {
             else -> null
         }
         if (directory == null) {
-            return if (manifestStatus != null && manifestStatus != BACKUP_MANIFEST_STATUS_EMPTY) {
-                BackupScanCategory(id, BACKUP_MANIFEST_STATUS_MISSING, null, emptyList())
-            } else {
-                null
+            return when {
+                manifestStatus == BACKUP_MANIFEST_STATUS_EMPTY ->
+                    BackupScanCategory(id, BACKUP_MANIFEST_STATUS_EMPTY, 0, emptyList())
+                manifestStatus != null ->
+                    BackupScanCategory(id, BACKUP_MANIFEST_STATUS_MISSING, null, emptyList())
+                else -> null
             }
         }
         val itemCount = if (directory.isFile) {

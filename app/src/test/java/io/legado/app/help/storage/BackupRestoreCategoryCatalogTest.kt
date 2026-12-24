@@ -33,11 +33,37 @@ class BackupRestoreCategoryCatalogTest {
 
     @Test
     fun `config and db ignore keys match catalog definitions`() {
-        assertTrue(BackupConfig.configCategoryIds.all { it in BackupRestoreCategoryCatalog.configGroupCategoryIds })
+        assertEquals(
+            BackupRestoreCategoryCatalog.configGroupCategoryIds,
+            BackupConfig.configCategoryIds + setOf("readSettings", "directLinkUploadRule"),
+        )
+        assertEquals(
+            BackupConfig.configCategoryIds - BackupConfig.configCategorySettings,
+            BackupConfigPayloadCodec.preferenceFileByCategory.keys,
+        )
+        BackupConfigPayloadCodec.preferenceFileByCategory.forEach { (categoryId, fileName) ->
+            assertEquals(
+                listOf(fileName),
+                BackupRestoreCategoryCatalog.filesByCategory[categoryId],
+            )
+        }
+        assertEquals(
+            BackupConfig.dbIgnoreKeys.size,
+            BackupConfig.dbIgnoreKeys.toSet().size,
+        )
         assertEquals(
             BackupConfig.dbIgnoreKeys.toSet(),
             BackupRestoreCategoryCatalog.dbIgnorableCategoryIds.toSet(),
         )
+    }
+
+    @Test
+    fun `every catalog category has a title resource`() {
+        val titleResById = BackupRestoreCategoryCatalog.titleResById
+        assertEquals(BackupRestoreCategoryCatalog.allCategoryIds.toSet(), titleResById.keys)
+        titleResById.forEach { (id, resId) ->
+            assertTrue("Category $id must have a valid titleRes", resId != 0)
+        }
     }
 
     @Test
@@ -51,6 +77,10 @@ class BackupRestoreCategoryCatalogTest {
 
     @Test
     fun `resource directory names match backup directory constants`() {
+        assertEquals(
+            BackupRestoreCategoryCatalog.resourceGroupCategoryIds,
+            BackupRestoreCategoryCatalog.resourceDirByCategoryId.keys,
+        )
         assertEquals(
             mapOf(
                 "bubblePackages" to Backup.bubblePackagesDirName,
