@@ -248,6 +248,19 @@ fun ReadAloudConfigContent(
                             onIntent(ReadBookIntent.SetReadAloudStreamAudio(it))
                         },
                     )
+                    TinySwitchSettingItem(
+                        title = stringResource(R.string.read_aloud_loudness_balance),
+                        description = if (playerState.supportsLoudnessBalance) {
+                            stringResource(R.string.read_aloud_loudness_balance_summary)
+                        } else {
+                            stringResource(R.string.read_aloud_loudness_balance_unavailable)
+                        },
+                        enabled = playerState.supportsLoudnessBalance,
+                        checked = playerState.supportsLoudnessBalance && state.readAloudLoudnessBalance,
+                        onCheckedChange = {
+                            onIntent(ReadBookIntent.SetReadAloudLoudnessBalance(it))
+                        },
+                    )
                     TinyClickableSettingItem(
                         title = stringResource(R.string.reset_read_aloud_capsule_position),
                         description = stringResource(R.string.reset_read_aloud_capsule_position_summary),
