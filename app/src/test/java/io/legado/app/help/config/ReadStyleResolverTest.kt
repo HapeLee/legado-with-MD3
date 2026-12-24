@@ -18,14 +18,38 @@ class ReadStyleResolverTest {
     }
 
     @Test
-    fun `e ink uses its own reading style in light mode and the night style in dark mode`() {
+    fun `e ink follows the day style in light mode and the night style in dark mode`() {
         assertEquals(
-            ReadStyleResolver.ReadStyleMode.EInk,
+            ReadStyleResolver.ReadStyleMode.Day,
             resolveReadStyleMode(isEInkMode = true, isNightTheme = false)
         )
         assertEquals(
             ReadStyleResolver.ReadStyleMode.Night,
             resolveReadStyleMode(isEInkMode = true, isNightTheme = true)
+        )
+    }
+
+    @Test
+    fun `e ink reads the same background as day and night`() {
+        val config = ReadBookConfig.Config(
+            bgStr = "#111111",
+            bgStrNight = "#222222",
+            bgStrEInk = "#333333",
+        )
+        // 电纸书模式不再读取 bgStrEInk / bgTypeEInk，日间取白天配置，夜间取夜间配置
+        assertEquals(
+            ReadStyleResolver.ReadBackground(config.bgType, "#111111"),
+            ReadStyleResolver.currentBackground(
+                config,
+                resolveReadStyleMode(isEInkMode = true, isNightTheme = false)
+            )
+        )
+        assertEquals(
+            ReadStyleResolver.ReadBackground(config.bgTypeNight, "#222222"),
+            ReadStyleResolver.currentBackground(
+                config,
+                resolveReadStyleMode(isEInkMode = true, isNightTheme = true)
+            )
         )
     }
 }
