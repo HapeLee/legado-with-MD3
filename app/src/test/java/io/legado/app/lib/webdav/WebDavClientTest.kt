@@ -548,6 +548,21 @@ class WebDavClientTest {
         assertNotNull(AppWebDav.authorization)
     }
 
+    @Test
+    fun `downloadTo deletes partial file when HTTP response fails`() = runBlocking {
+        handlerRef.set { exchange -> respond(exchange, 500, "Server error") }
+        val target = File(RuntimeEnvironment.getApplication().cacheDir, "partial-download-test.bin")
+        target.writeText("stale")
+
+        val error = runCatching {
+            WebDav("${baseUrl}broken.zip", Authorization("user", "pass"))
+                .downloadTo(target.absolutePath, replaceExisting = true)
+        }.exceptionOrNull()
+
+        assertTrue(error is WebDavHttpException)
+        assertFalse("下载失败后不得残留未完成文件", target.exists())
+    }
+
     private val davCollectionXml = """
         <d:multistatus xmlns:d="DAV:">
           <d:response>

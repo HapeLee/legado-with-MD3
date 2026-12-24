@@ -55,8 +55,8 @@
 | 类别 ID | 目录 | 在预览页展示 | 恢复规则 |
 |---|---|---|---|
 | `bubblePackages` | `bubblePackages/`（兼容旧 `bubblePackages.zip`） | 显示在「独立资源」 | 可独立勾选恢复；新备份空时显式记为 `EMPTY`，清空模式会清空本机气泡包 |
-| `backgroundResources` | `background/` | 不单独展示（配置关联资源） | 随 `readSettings` 自动带入；备份与恢复均受 `ignoreReadConfig` 与 `KEEP_APPLICATION` 约束；新备份未忽略且为空时显式记为 `EMPTY`，清空模式且 `readSettings` 选中时会清空本机 `bg/` |
-| `configResources` | `resources/`（恢复到应用 `config-resources/`） | 不单独展示（配置关联资源） | 新备份为空时显式记为 `EMPTY`；部分勾选时仅按已选配置/高亮规则中实际引用的 `backup-resource:` 相对路径同步，不删除未选类别可能仍在用的共享文件；仅在全部未忽略依赖类别均清空恢复（或单独恢复 `configResources` / 无预览全量清空）且备份显式包含 `resources/` 或 `EMPTY` 时，才清理本机 `config-resources/` 中不在备份内的旧文件 |
+| `backgroundResources` | `background/` | 不单独展示（配置关联资源） | 随 `readSettings` 自动带入；备份与恢复均受 `ignoreReadConfig` 与 `KEEP_APPLICATION` 约束；新备份未忽略且为空时显式记为 `EMPTY`，清空模式且 `readSettings` 未忽略、已选、备份中存在/显式为空并通过校验（或单独恢复 `backgroundResources`）时才会清空本机 `bg/` |
+| `configResources` | `resources/`（恢复到应用 `config-resources/`） | 不单独展示（配置关联资源） | 新备份为空时显式记为 `EMPTY`；部分勾选时仅按已选配置/高亮规则中实际引用的 `backup-resource:` 相对路径同步，不删除未选或被忽略类别可能仍在用的共享文件；仅在全部依赖类别均未忽略、已选、备份中存在/显式为空并通过校验且清空恢复（或单独恢复 `configResources`）且备份显式包含 `resources/` 或 `EMPTY` 时，才清理本机 `config-resources/` 中不在备份内的旧文件 |
 
 ### 2.4 用户清单（`manifest.json`）
 

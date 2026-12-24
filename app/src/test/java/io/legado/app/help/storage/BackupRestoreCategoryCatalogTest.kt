@@ -63,6 +63,7 @@ class BackupRestoreCategoryCatalogTest {
         assertEquals(BackupRestoreCategoryCatalog.allCategoryIds.toSet(), titleResById.keys)
         titleResById.forEach { (id, resId) ->
             assertTrue("Category $id must have a valid titleRes", resId != 0)
+            assertEquals(resId, BackupRestoreCategoryCatalog.titleResFor(id))
         }
     }
 

@@ -315,6 +315,7 @@ object Backup {
         val aes = BackupAES()
         emitBackupProgress(BackupRestoreStage.EXPORT_DATABASE)
         var localBackupError: String? = null
+        var cancelled = false
         val result: BackupOperationResult
         try {
             FileUtils.delete(backupPath)
@@ -802,12 +803,20 @@ object Backup {
             // 所有本次选中的目标全部完成后才推进自动备份时间，避免部分失败被跳过重试。
             LocalConfig.lastBackup = System.currentTimeMillis()
         }
+        } catch (e: CancellationException) {
+            cancelled = true
+            throw e
         } finally {
+            if (!cancelled) {
+                emitBackupProgress(
+                    BackupRestoreStage.COMPLETE,
+                    failures = listOfNotNull(localBackupError, webDavError).size,
+                )
+            }
             // 异常或协程取消时也必须清理明文缓存目录与临时 zip，避免明文配置残留磁盘。
             clearCacheLocked()
         }
         currentCoroutineContext().ensureActive()
-        emitBackupProgress(BackupRestoreStage.COMPLETE, failures = listOfNotNull(localBackupError, webDavError).size)
         return result
     }
 

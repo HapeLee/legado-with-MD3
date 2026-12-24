@@ -25,10 +25,6 @@ import io.legado.app.utils.GSON
 import io.legado.app.utils.NetworkUtils
 import io.legado.app.utils.UrlUtil
 import io.legado.app.utils.fromJsonObject
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import splitties.init.appCtx
-import java.util.UUID
 import io.legado.app.utils.isJson
 import io.legado.app.utils.normalizeFileName
 import kotlinx.coroutines.CoroutineDispatcher
@@ -37,6 +33,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,7 +44,9 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.core.context.GlobalContext
+import splitties.init.appCtx
 import java.io.File
+import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 
 data class WebDavConfig(
@@ -145,26 +145,27 @@ class WebDavManager(
         val rootUrl = buildRootUrl(configFlow.value)
         val webDav = WebDav(rootUrl + name, auth)
         val scopeContext = currentCoroutineContext()
-        return BackupRestoreLock.withLock {
-            val stagingRoot = File(appCtx.cacheDir, "webdav-manager-restore-${UUID.randomUUID()}")
-            val zipFile = File(stagingRoot, "backup.zip")
-            val extractDir = File(stagingRoot, "extracted")
-            try {
-                stagingRoot.mkdirs()
-                webDav.downloadTo(zipFile.absolutePath, true)
-                zipFile.inputStream().use { input ->
-                    BackupZipExtractor.extract(input, extractDir) {
-                        scopeContext.ensureActive()
-                    }
+        val stagingRoot = File(appCtx.cacheDir, "webdav-manager-restore-${UUID.randomUUID()}")
+        val zipFile = File(stagingRoot, "backup.zip")
+        val extractDir = File(stagingRoot, "extracted")
+        try {
+            stagingRoot.mkdirs()
+            webDav.downloadTo(zipFile.absolutePath, true)
+            scopeContext.ensureActive()
+            zipFile.inputStream().use { input ->
+                BackupZipExtractor.extract(input, extractDir) {
+                    scopeContext.ensureActive()
                 }
+            }
+            return BackupRestoreLock.withLock {
                 val result = Restore.restoreUnzipped(extractDir.absolutePath)
                 if (result.success) {
                     LocalConfig.lastBackup = System.currentTimeMillis()
                 }
                 result
-            } finally {
-                FileUtils.delete(stagingRoot)
             }
+        } finally {
+            FileUtils.delete(stagingRoot)
         }
     }
 

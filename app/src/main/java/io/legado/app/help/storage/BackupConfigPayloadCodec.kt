@@ -137,17 +137,6 @@ internal object BackupConfigPayloadCodec {
         return CategoryPayload(values, extras)
     }
 
-    fun countCategoryItems(root: File, fileName: String): Int? {
-        val payload = readCategoryPayload(root, fileName) ?: return null
-        return payload.values.size + payload.extras.values.sumOf { element ->
-            when {
-                element.isJsonArray -> element.asJsonArray.size()
-                element.isJsonObject -> if (element.asJsonObject.entrySet().isEmpty()) 0 else 1
-                element.isJsonPrimitive -> 1
-                else -> 0
-            }
-        }
-    }
     fun readCategoryPayload(root: File, fileName: String): CategoryPayload? {
         val file = File(root, fileName)
         if (!file.isFile) return null

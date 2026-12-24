@@ -2,7 +2,6 @@ package io.legado.app.feature.onboarding
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.core.net.toUri
 import io.legado.app.R
 import io.legado.app.constant.AppLog
 import io.legado.app.domain.gateway.AppShellSettingsGateway
@@ -246,7 +245,10 @@ class OnboardingViewModel(
                     _uiState.update {
                         it.copy(
                             busyText = null,
-                            restoreErrorMessage = appCtx.getString(R.string.webdav_no_backup_file),
+                            restoreErrorMessage = appCtx.getString(
+                                R.string.webdav_restore_fallback_message,
+                                appCtx.getString(R.string.webdav_no_backup_file),
+                            ),
                         )
                     }
                     return@launch

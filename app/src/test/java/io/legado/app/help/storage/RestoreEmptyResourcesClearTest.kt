@@ -1,7 +1,13 @@
 package io.legado.app.help.storage
 
 import android.app.Application
+import io.legado.app.constant.PreferKey
+import io.legado.app.data.repository.HighlightRuleRepository
+import io.legado.app.data.repository.ReadStyleConfigStore
+import io.legado.app.data.repository.ReadStyleRepository
 import io.legado.app.data.repository.SettingsRepository
+import io.legado.app.help.config.ReadBookConfig
+import io.legado.app.support.InMemoryAppDatabaseFixture
 import io.legado.app.domain.gateway.AppLocaleGateway
 import io.legado.app.domain.gateway.AppShellSettingsGateway
 import io.legado.app.domain.gateway.ReadSettingsGateway
@@ -12,14 +18,13 @@ import io.legado.app.domain.model.RestoreMode
 import io.legado.app.domain.model.settings.AppShellSettings
 import io.legado.app.domain.model.settings.ReadSettings
 import io.legado.app.help.config.AppConfigStore
+import io.legado.app.model.BookCover
 import io.legado.app.utils.externalFiles
 import io.legado.app.utils.getFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
@@ -56,6 +61,7 @@ class RestoreEmptyResourcesClearTest {
     private lateinit var bgDir: File
     private lateinit var configResourceDir: File
     private var previousHighlightIgnored: Boolean? = null
+    private lateinit var database: InMemoryAppDatabaseFixture
 
     @Before
     fun setUp() {
@@ -66,6 +72,13 @@ class RestoreEmptyResourcesClearTest {
         val readSettings = MutableStateFlow(ReadSettings())
         val shellSettings = MutableStateFlow(AppShellSettings())
         val locale = MutableStateFlow("auto")
+        val readSettingsGateway = object : ReadSettingsGateway {
+            override val currentSettings: ReadSettings get() = readSettings.value
+            override val settings = readSettings
+            override suspend fun update(transform: (ReadSettings) -> ReadSettings) {
+                readSettings.value = transform(readSettings.value)
+            }
+        }
         startKoin {
             modules(
                 module {
@@ -88,15 +101,7 @@ class RestoreEmptyResourcesClearTest {
                             override fun migrateLegacyLanguage(language: String) {}
                         }
                     }
-                    single<ReadSettingsGateway> {
-                        object : ReadSettingsGateway {
-                            override val currentSettings: ReadSettings get() = readSettings.value
-                            override val settings = readSettings
-                            override suspend fun update(transform: (ReadSettings) -> ReadSettings) {
-                                readSettings.value = transform(readSettings.value)
-                            }
-                        }
-                    }
+                    single<ReadSettingsGateway> { readSettingsGateway }
                     single<ReadStyleGateway> {
                         Proxy.newProxyInstance(
                             ReadStyleGateway::class.java.classLoader,
@@ -113,6 +118,9 @@ class RestoreEmptyResourcesClearTest {
                 }
             )
         }
+        database = InMemoryAppDatabaseFixture(app)
+        val styleRepo = ReadStyleRepository(HighlightRuleRepository(database.database.highlightRuleDao, app))
+        ReadBookConfig.initialize(ReadStyleConfigStore(styleRepo), readSettingsGateway)
         previousHighlightIgnored = BackupConfig.dbIgnoreConfig["highlightRule"]
         bgDir = appCtx.externalFiles.getFile("bg").apply {
             deleteRecursively()
@@ -126,6 +134,7 @@ class RestoreEmptyResourcesClearTest {
 
     @After
     fun tearDown() {
+        database.close()
         Dispatchers.resetMain()
         val prev = previousHighlightIgnored
         if (prev == null) {
@@ -175,23 +184,57 @@ class RestoreEmptyResourcesClearTest {
     }
 
     @Test
-    fun `ui path full clearThenRestore clears stale config resources when all non ignored dependents clear`() = runBlocking {
+    fun `ui path clearThenRestore preserves config resources when any dependent is ignored`() = runBlocking {
         BackupConfig.dbIgnoreConfig["highlightRule"] = true
         val staleFont = File(configResourceDir, "stale/old_font.ttf").apply {
             parentFile?.mkdirs()
             writeText("stale-font")
         }
-        val nonIgnoredDependents = BackupRestoreCategoryCatalog.resourceDependenciesByCategory
+        val allDependents = BackupRestoreCategoryCatalog.resourceDependenciesByCategory
             .filterValues { "configResources" in it }
             .keys
-            .filter { it != "highlightRule" }
-        val backup = folder.newFolder("ui-full-clear-empty-config-res")
+        val backup = folder.newFolder("ui-ignored-dependent-empty-config-res")
+        File(backup, BACKUP_MANIFEST_FILE_NAME).writeText(
+            BackupManifestCodec.toJson(
+                BackupManifestDocument(
+                    appVersion = "3.26.28",
+                    createdAt = 1_764_950_400_000L,
+                    categories = (allDependents + "configResources").map { id ->
+                        BackupManifestCategory(id, BACKUP_MANIFEST_STATUS_EMPTY, 0)
+                    },
+                )
+            )
+        )
+
+        val result = Restore.restoreUnzipped(
+            backup.absolutePath,
+            RestoreMode.CLEAR_THEN_RESTORE,
+            selectedCategories = (allDependents + "configResources").toSet(),
+        )
+
+        assertTrue(result.success)
+        assertTrue("任一依赖类别被忽略时不得清空本机 config-resources/", staleFont.isFile)
+    }
+
+    @Test
+    fun `ui path clearThenRestore preserves resources when dependents are absent from backup`() = runBlocking {
+        BackupConfig.dbIgnoreConfig["highlightRule"] = false
+        val localBg = File(bgDir, "keep_bg.png").apply { writeText("bg") }
+        val staleFont = File(configResourceDir, "stale/old_font.ttf").apply {
+            parentFile?.mkdirs()
+            writeText("stale-font")
+        }
+        val allDependents = BackupRestoreCategoryCatalog.resourceDependenciesByCategory
+            .filterValues { "configResources" in it }
+            .keys
+        val backup = folder.newFolder("ui-absent-dependents-empty-res")
         File(backup, BACKUP_MANIFEST_FILE_NAME).writeText(
             BackupManifestCodec.toJson(
                 BackupManifestDocument(
                     appVersion = "3.26.28",
                     createdAt = 1_764_950_400_000L,
                     categories = listOf(
+                        BackupManifestCategory("backgroundResources", BACKUP_MANIFEST_STATUS_EMPTY, 0),
                         BackupManifestCategory("configResources", BACKUP_MANIFEST_STATUS_EMPTY, 0),
                     ),
                 )
@@ -201,11 +244,45 @@ class RestoreEmptyResourcesClearTest {
         val result = Restore.restoreUnzipped(
             backup.absolutePath,
             RestoreMode.CLEAR_THEN_RESTORE,
-            selectedCategories = (nonIgnoredDependents + "configResources").toSet(),
+            selectedCategories = (allDependents + "configResources" + "backgroundResources").toSet(),
         )
 
         assertTrue(result.success)
-        assertFalse("全部未忽略依赖类别清空且 manifest 显式为空时应清理旧配置资源", staleFont.exists())
+        assertTrue("readSettings 未包含在备份中时不得清空本机 bg/", localBg.isFile)
+        assertTrue("依赖类别未包含在备份中时不得清空本机 config-resources/", staleFont.isFile)
+    }
+
+    @Test
+    fun `ui path full clearThenRestore clears stale config resources when all dependents are unignored and empty`() = runBlocking {
+        BackupConfig.dbIgnoreConfig["highlightRule"] = false
+        val staleFont = File(configResourceDir, "stale/old_font.ttf").apply {
+            parentFile?.mkdirs()
+            writeText("stale-font")
+        }
+        val allDependents = BackupRestoreCategoryCatalog.resourceDependenciesByCategory
+            .filterValues { "configResources" in it }
+            .keys
+        val backup = folder.newFolder("ui-full-clear-all-dependents-empty-config-res")
+        File(backup, BACKUP_MANIFEST_FILE_NAME).writeText(
+            BackupManifestCodec.toJson(
+                BackupManifestDocument(
+                    appVersion = "3.26.28",
+                    createdAt = 1_764_950_400_000L,
+                    categories = (allDependents + "configResources").map { id ->
+                        BackupManifestCategory(id, BACKUP_MANIFEST_STATUS_EMPTY, 0)
+                    },
+                )
+            )
+        )
+
+        val result = Restore.restoreUnzipped(
+            backup.absolutePath,
+            RestoreMode.CLEAR_THEN_RESTORE,
+            selectedCategories = (allDependents + "configResources").toSet(),
+        )
+
+        assertTrue(result.success)
+        assertFalse("全部依赖类别均未忽略、显式为空且清空恢复时应清理旧配置资源", staleFont.exists())
     }
 
     @Test
@@ -325,5 +402,74 @@ class RestoreEmptyResourcesClearTest {
         assertEquals(BackupRestoreStage.COMPLETE, last.stage)
         assertEquals(2, last.total)
         assertEquals(2, last.current)
+    }
+
+    @Test
+    fun `direct clearThenRestore with missing or invalid readSettings does not wipe local resources`() = runBlocking {
+        val localBg = File(bgDir, "keep_bg.png").apply { writeText("bg") }
+        val localConfigRes = File(configResourceDir, "keep_font.ttf").apply { writeText("font") }
+        val backup = folder.newFolder("invalid-read-settings-backup")
+        File(backup, BackupRestoreCategoryCatalog.readSettingsFileName).writeText("{broken")
+        File(backup, BACKUP_MANIFEST_FILE_NAME).writeText(
+            BackupManifestCodec.toJson(
+                BackupManifestDocument(
+                    appVersion = "3.26.28",
+                    createdAt = 1_764_950_400_000L,
+                    categories = listOf(
+                        BackupManifestCategory("readSettings", BACKUP_MANIFEST_STATUS_CONFIGURED, 1),
+                        BackupManifestCategory("backgroundResources", BACKUP_MANIFEST_STATUS_EMPTY, 0),
+                        BackupManifestCategory("configResources", BACKUP_MANIFEST_STATUS_EMPTY, 0),
+                    ),
+                )
+            )
+        )
+
+        Restore.restoreUnzipped(
+            path = backup.absolutePath,
+            mode = RestoreMode.CLEAR_THEN_RESTORE,
+            selectedCategories = emptySet(),
+        )
+
+        assertTrue("readSettings 损坏时不得清空本机背景图", localBg.isFile)
+        assertTrue("readSettings 损坏时不得清空本机配置资源", localConfigRes.isFile)
+    }
+
+    @Test
+    fun `restoring homepageSettings alone does not overwrite bookshelfHeaderStyle`() = runBlocking {
+        AppConfigStore.putAllAndAwait(mapOf(PreferKey.bookshelfHeaderStyle to "full"))
+        val backup = folder.newFolder("homepage-only-backup")
+        val payload = BackupConfigPayloadCodec.encodeCategory(
+            values = mapOf("homeDashboardSections" to "recent,stats"),
+        ).json!!
+        File(backup, BackupConfigPayloadCodec.homepageSettingsFileName).writeText(payload)
+
+        val result = Restore.restoreUnzipped(
+            path = backup.absolutePath,
+            mode = RestoreMode.USE_BACKUP,
+            selectedCategories = setOf(BackupConfig.configCategoryHomepage),
+        )
+
+        assertTrue(result.success)
+        assertEquals(
+            "full",
+            AppConfigStore.preferences.asMap().entries
+                .firstOrNull { it.key.name == PreferKey.bookshelfHeaderStyle }
+                ?.value,
+        )
+    }
+
+    @Test
+    fun `coverConfig restore accepts empty json object and clears existing rule`() = runBlocking {
+        BookCover.saveCoverRule("""{"enable":true,"searchUrl":"https://example.com","coverRule":"img"}""")
+        val backup = folder.newFolder("empty-cover-rule-backup")
+        File(backup, BookCover.configFileName).writeText("{}")
+
+        val result = Restore.restoreUnzipped(
+            path = backup.absolutePath,
+            mode = RestoreMode.CLEAR_THEN_RESTORE,
+            selectedCategories = setOf(BackupConfig.configCategoryCover),
+        )
+
+        assertTrue(result.success)
     }
 }

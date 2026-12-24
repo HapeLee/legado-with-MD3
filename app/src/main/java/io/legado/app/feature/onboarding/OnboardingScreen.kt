@@ -207,7 +207,7 @@ private fun RestoreErrorDialog(state: OnboardingUiState, onIntent: (OnboardingIn
         onDismissRequest = { onIntent(OnboardingIntent.DismissRestoreError) },
         title = stringResource(R.string.restore),
         text = message,
-        confirmText = stringResource(R.string.ok),
+        confirmText = stringResource(R.string.restore_from_local),
         onConfirm = { onIntent(OnboardingIntent.StartLocalRestore) },
         onDismiss = { onIntent(OnboardingIntent.DismissRestoreError) }
     )

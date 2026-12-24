@@ -202,9 +202,6 @@ internal object RestoreChangeStatsCalculator {
             primaryKeyCandidates
                 .firstOrNull { obj.has(it) }
                 ?.let { return "$snapshotKey:$it:${obj.get(it)}" }
-            if (obj.has("name") && obj.has("pattern")) {
-                return "$snapshotKey:name-pattern:${obj.get("name")}:${obj.get("pattern")}"
-            }
         }
         if (category in mapCategories) return "$snapshotKey:$index"
         return "$snapshotKey:$index:${digestElement(item)}"

@@ -219,7 +219,7 @@ class BubblePackageTreeRestoreTest {
         val backup = folder.newFolder("backup")
         val original = File(ThemeConfigStore.configFilePath).apply { writeText("[]") }
         File(backup, ThemeConfigStore.configFileName).writeText("[{}]")
-        File(backup, BookCover.configFileName).writeText("{}")
+        File(backup, BookCover.configFileName).writeText("""{"broken""")
         File(backup, ReadBookConfig.configFileName).writeText("[]")
         File(backup, ReadBookConfig.shareConfigFileName).writeText("broken")
         File(backup, Backup.bubblePackagesDirName + "/demo").mkdirs()

@@ -12,7 +12,7 @@
     <string name="menu_import_old">Import Legado data</string>
     <string name="webdav_cache_backup">Offline cache book backup</string>
     <string name="webdav_cache_backup_s">When exporting locally, also back up to the books/ folder in your WebDAV directory</string>
-    <string name="webdav_config_changed">The WebDAV settings changed. Please back up again.</string>
+    <string name="webdav_config_changed">The WebDAV settings changed. Please try again.</string>
 
     <!-- 备份与恢复入口 -->
 

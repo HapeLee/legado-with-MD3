@@ -3,7 +3,6 @@ package io.legado.app.lib.webdav
 import android.annotation.SuppressLint
 import android.net.Uri
 import io.legado.app.constant.AppLog
-import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.http.newCallResponse
 import io.legado.app.help.http.okHttpClient
 import io.legado.app.help.http.text
@@ -42,7 +41,6 @@ import java.net.URLEncoder
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.coroutineContext
 
 @Suppress("unused", "MemberVisibilityCanBePrivate")
 open class WebDav(
@@ -329,7 +327,7 @@ open class WebDav(
      * 校验远端文件/目录是否存在：2xx 返回 true，404 返回 false，其他 HTTP/网络异常原样抛出。
      */
     @Throws(Exception::class)
-    suspend fun existsOrThrow(): Boolean {
+    private suspend fun existsOrThrow(): Boolean {
         return probe().use { response ->
             when {
                 response.isSuccessful -> true
@@ -376,7 +374,7 @@ open class WebDav(
      * 401/403 与其他非成功状态一律抛 [WebDavHttpException]，非 WebDAV XML 响应抛 [WebDavException]。
      */
     @Throws(Exception::class)
-    suspend fun checkOrThrow() {
+    internal suspend fun checkOrThrow() {
         directoryExists()
     }
 
@@ -410,7 +408,7 @@ open class WebDav(
 
     /** 创建远端目录并保留原始 HTTP/网络异常，避免 401/断网被吞后误判为服务端故障。 */
     @Throws(Exception::class)
-    suspend fun makeAsDirOrThrow() {
+    internal suspend fun makeAsDirOrThrow() {
         ensureDirectory()
     }
 
@@ -439,6 +437,7 @@ open class WebDav(
                 runCatching { response.close() }
             }
         }
+        var completed = false
         try {
             response.use { res ->
                 checkResult(res)
@@ -454,6 +453,7 @@ open class WebDav(
                             }
                         }
                     }
+                    completed = true
                 }
             }
         } catch (e: IOException) {
@@ -461,6 +461,9 @@ open class WebDav(
             throw e
         } finally {
             cancelHandle.dispose()
+            if (!completed) {
+                runCatching { file.delete() }
+            }
         }
     }
 

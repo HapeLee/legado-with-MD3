@@ -2,6 +2,8 @@ package io.legado.app.ui.main
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.legado.app.R
+import io.legado.app.constant.AppLog
 import io.legado.app.constant.EventBus
 import io.legado.app.domain.gateway.AppShellSettingsGateway
 import io.legado.app.domain.gateway.ThemeSettingsGateway
@@ -10,11 +12,16 @@ import io.legado.app.domain.model.settings.AppShellSettings
 import io.legado.app.domain.model.settings.ThemeSettings
 import io.legado.app.domain.usecase.AppStartupMaintenanceUseCase
 import io.legado.app.domain.usecase.WebDavBackupUseCase
+import io.legado.app.help.classifyWebDavFailure
+import io.legado.app.help.config.LocalConfig
+import io.legado.app.help.messageRes
+import io.legado.app.help.storage.formatQuickRestoreToast
+import io.legado.app.utils.toastOnUi
+import splitties.init.appCtx
 import io.legado.app.ui.main.my.PrefClickEvent
 import io.legado.app.utils.eventBus.FlowEventBus
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -69,9 +76,9 @@ class MainViewModel(
         FlowEventBus.post(EventBus.UP_ALL_BOOK_TOC, Unit)
     }
 
-    suspend fun restoreWebDav(name: String): Result<RestoreOperationResult> {
-        startupRestoreDeferred?.takeIf { it.isActive }?.let { return it.await() }
-        val deferred = viewModelScope.async(start = CoroutineStart.LAZY) {
+    fun startStartupRestore(name: String, lastModify: Long) {
+        if (startupRestoreDeferred?.isActive == true) return
+        val deferred = viewModelScope.async {
             try {
                 Result.success(webDavBackupUseCase.restore(name))
             } catch (error: CancellationException) {
@@ -83,7 +90,24 @@ class MainViewModel(
             }
         }
         startupRestoreDeferred = deferred
-        return deferred.await()
+        viewModelScope.launch {
+            deferred.await()
+                .onSuccess { result ->
+                    if (result.success) {
+                        if (LocalConfig.lastBackup < lastModify) {
+                            LocalConfig.lastBackup = lastModify
+                        }
+                        appCtx.toastOnUi(R.string.restore_success)
+                    } else {
+                        appCtx.toastOnUi(result.formatQuickRestoreToast(appCtx))
+                    }
+                }
+                .onFailure { error ->
+                    AppLog.put("WebDav恢复出错\n${error.localizedMessage}", error)
+                    val reason = appCtx.getString(classifyWebDavFailure(error).kind.messageRes())
+                    appCtx.toastOnUi(appCtx.getString(R.string.restore_fail_reason, reason))
+                }
+        }
     }
 
     suspend fun getLatestWebDavBackup() = webDavBackupUseCase.getLatestBackup()

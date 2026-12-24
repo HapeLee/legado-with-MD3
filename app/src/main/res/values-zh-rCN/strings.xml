@@ -11,7 +11,7 @@
     <string name="menu_import_old">导入阅读数据</string>
     <string name="webdav_cache_backup">离线缓存书籍备份</string>
     <string name="webdav_cache_backup_s">导出到本地时，同时备份到 WebDAV 目录下的 books/ 文件夹</string>
-    <string name="webdav_config_changed">WebDAV 配置已更改，请重新备份。</string>
+    <string name="webdav_config_changed">WebDAV 配置已更改，请重试。</string>
 
     <!-- 备份与恢复入口 -->
 

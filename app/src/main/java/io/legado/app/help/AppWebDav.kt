@@ -13,7 +13,6 @@ import io.legado.app.domain.model.RestoreMode
 import io.legado.app.domain.model.RestoreOperationResult
 import io.legado.app.domain.model.WebDavFailureException
 import io.legado.app.domain.model.WebDavFailureKind
-import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.storage.Backup
 import io.legado.app.help.storage.BackupRestoreLock
@@ -271,8 +270,16 @@ object AppWebDav {
         }
         applyConfig()?.let { return it }
         configMutex.withLock {
+            val latest = currentConfig()
+            if (!latest.isConfigured) {
+                throw WebDavFailureException(latest.missingConfigKind())
+            }
             throw lastConfigError?.let(::classifyWebDavFailure)
-                ?: WebDavFailureException(WebDavFailureKind.UNKNOWN)
+                ?: if (latest != config) {
+                    WebDavFailureException(WebDavFailureKind.CONFIG_CHANGED)
+                } else {
+                    WebDavFailureException(WebDavFailureKind.UNKNOWN)
+                }
         }
     }
 
@@ -283,6 +290,7 @@ object AppWebDav {
         private val dir: String,
     ) {
         val isConfigured = account.isNotBlank() && password.isNotEmpty()
+        private val validUrl: Boolean = url.trim().let { it.isEmpty() || isValidHttpUrl(it) }
         val rootUrl: String
         val authorization by lazy { Authorization(account, password) }
 
@@ -292,10 +300,7 @@ object AppWebDav {
             rootUrl = if (folder.isEmpty()) base else "$base$folder/"
         }
 
-        fun hasValidUrl(): Boolean {
-            val trimmed = url.trim()
-            return trimmed.isEmpty() || isValidHttpUrl(trimmed)
-        }
+        fun hasValidUrl(): Boolean = validUrl
 
         fun missingConfigKind(): WebDavFailureKind {
             val accountEmpty = account.isBlank()
@@ -306,6 +311,23 @@ object AppWebDav {
                 passwordEmpty -> WebDavFailureKind.PASSWORD_EMPTY
                 else -> WebDavFailureKind.UNKNOWN
             }
+        }
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is AppliedWebDavConfig) return false
+            return validUrl == other.validUrl &&
+                rootUrl == other.rootUrl &&
+                account == other.account &&
+                password == other.password
+        }
+
+        override fun hashCode(): Int {
+            var result = validUrl.hashCode()
+            result = 31 * result + rootUrl.hashCode()
+            result = 31 * result + account.hashCode()
+            result = 31 * result + password.hashCode()
+            return result
         }
 
         override fun toString() = "AppliedWebDavConfig(isConfigured=$isConfigured)"
@@ -420,6 +442,8 @@ object AppWebDav {
         val previewDir = File(appCtx.cacheDir, "webdav-preview-$resolvedOperationId")
         val zipFile = File(previewDir, "preview.zip")
         val extractDir = File(previewDir, "extracted")
+        var completeEmitted = false
+        var cancelled = false
         try {
             val scopeContext = currentCoroutineContext()
             BackupRestoreProgressBus.emit(
@@ -451,6 +475,7 @@ object AppWebDav {
                 downloadLegacyBackgrounds(config, File(normalizedRoot, Backup.backgroundDirName))
             }
             return Restore.previewUnzipped(normalizedRoot.absolutePath).also {
+                completeEmitted = true
                 BackupRestoreProgressBus.emit(
                     BackupRestoreProgress(
                         operationId = resolvedOperationId,
@@ -460,7 +485,21 @@ object AppWebDav {
                     )
                 )
             }
+        } catch (e: CancellationException) {
+            cancelled = true
+            throw e
         } finally {
+            if (!completeEmitted && !cancelled) {
+                BackupRestoreProgressBus.emit(
+                    BackupRestoreProgress(
+                        operationId = resolvedOperationId,
+                        stage = BackupRestoreStage.COMPLETE,
+                        current = 3,
+                        total = 3,
+                        failures = 1,
+                    )
+                )
+            }
             FileUtils.delete(previewDir)
         }
     }
@@ -517,12 +556,19 @@ object AppWebDav {
         return try {
             val applied = applyConfig(force = true)
             if (applied == expected) return true
+            if (applied != null) {
+                throw WebDavFailureException(WebDavFailureKind.CONFIG_CHANGED)
+            }
             val failure = configMutex.withLock {
                 if (_configState.value == WebDavConfigState.Unconfigured) {
                     return@withLock WebDavFailureException(currentConfig().missingConfigKind())
                 }
                 lastConfigError?.let(::classifyWebDavFailure)
-                    ?: WebDavFailureException(WebDavFailureKind.REMOTE_SERVICE)
+                    ?: if (expected != currentConfig()) {
+                        WebDavFailureException(WebDavFailureKind.CONFIG_CHANGED)
+                    } else {
+                        WebDavFailureException(WebDavFailureKind.REMOTE_SERVICE)
+                    }
             }
             throw failure
         } catch (error: CancellationException) {
@@ -572,11 +618,17 @@ object AppWebDav {
         targetDir: File,
     ) {
         if (!isLoopbackWebDavUrl(config.rootUrl) && !NetworkUtils.isAvailable()) return
-        targetDir.mkdirs()
+        val existedBefore = targetDir.isDirectory
+        var createdDir = false
         val canonicalRoot = targetDir.canonicalFile
-        getAllBgWebDavFiles(config).getOrNull()?.forEach { remote ->
+        val remoteFiles = getAllBgWebDavFiles(config).getOrElse { error ->
+            AppLog.put("获取旧版云端背景列表失败，已跳过背景目录同步\n${error.localizedMessage}", error)
+            return
+        }
+        remoteFiles.forEach { remote ->
+            if (remote.isDir) return@forEach
             val name = remote.displayName
-            if (name.isBlank() || '/' in name || '\\' in name || name == "." || name == "..") {
+            if (name.isBlank() || '/' in name || '\\' in name || '\u0000' in name || name == "." || name == "..") {
                 AppLog.put("跳过非法旧版背景文件名：$name")
                 return@forEach
             }
@@ -585,14 +637,21 @@ object AppWebDav {
                 AppLog.put("跳过越界旧版背景文件名：$name")
                 return@forEach
             }
+            if (!targetDir.isDirectory) {
+                createdDir = targetDir.mkdirs() || targetDir.isDirectory
+            }
             webDavRunCatching {
                 config.background(name).downloadTo(
                     targetFile.absolutePath,
                     true,
                 )
             }.onFailure { error ->
+                FileUtils.delete(targetFile)
                 AppLog.put("下载旧版背景失败：$name\n${error.localizedMessage}", error)
             }
+        }
+        if (createdDir && !existedBefore && targetDir.isDirectory && targetDir.list().isNullOrEmpty()) {
+            FileUtils.delete(targetDir)
         }
     }
 
@@ -602,7 +661,7 @@ object AppWebDav {
     private suspend fun getAllBgWebDavFiles(config: AppliedWebDavConfig): Result<List<WebDavFile>> {
         return webDavRunCatching {
             if (!isLoopbackWebDavUrl(config.rootUrl) && !NetworkUtils.isAvailable()) {
-                throw NoStackTraceException("网络未连接")
+                throw WebDavFailureException(WebDavFailureKind.NETWORK)
             }
             config.background().listFiles()
         }
@@ -665,6 +724,18 @@ object AppWebDav {
             return
         }
         val configCandidate = currentConfig()
+        if (!configCandidate.isConfigured) {
+            if (toast) {
+                appCtx.toastOnUi(configCandidate.missingConfigKind().messageRes())
+            }
+            return
+        }
+        if (!configCandidate.hasValidUrl()) {
+            if (toast) {
+                appCtx.toastOnUi(WebDavFailureKind.INVALID_ADDRESS.messageRes())
+            }
+            return
+        }
         if (!isLoopbackWebDavUrl(configCandidate.rootUrl) && !NetworkUtils.isAvailable()) {
             if (toast) {
                 appCtx.toastOnUi(R.string.webdav_failure_network)
@@ -714,6 +785,8 @@ object AppWebDav {
             config.progress(name).upload(json.toByteArray(), "application/json")
             onSuccess?.invoke()
             return true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             AppLog.put("上传进度失败\n${e.localizedMessage}", e)

@@ -10,7 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -298,7 +299,7 @@ internal fun restoreCategoryDetailText(item: RestoreCategoryResult): String {
 
 @Composable
 internal fun restoreCategoryTitle(categoryId: String): String =
-    BackupRestoreCategoryCatalog.titleResById[categoryId]
+    BackupRestoreCategoryCatalog.titleResFor(categoryId)
         ?.let { stringResource(it) }
         ?: categoryId
 
@@ -504,7 +505,9 @@ internal fun adaptiveBackupDialogHeight(
     chromeReserve: Dp = 0.dp,
     minHeight: Dp = 160.dp,
 ): Dp {
-    val screenHeight = LocalConfiguration.current.screenHeightDp.dp
+    val screenHeight = with(LocalDensity.current) {
+        LocalWindowInfo.current.containerSize.height.toDp()
+    }
     // Miuix 在横屏/宽屏（width >= 600dp）将弹窗总高度上限压至 2/3 屏高；
     // 预留标题、内外边距与底部双按钮高度，避免 minHeight 在横屏时反向撑爆弹窗裁切按钮。
     val maxSafeHeight = (screenHeight * 0.62f - 172.dp).coerceAtLeast(72.dp)

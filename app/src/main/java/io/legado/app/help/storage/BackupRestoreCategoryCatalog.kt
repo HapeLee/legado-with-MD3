@@ -26,7 +26,7 @@ internal object BackupRestoreCategoryCatalog {
         val id: String,
         val group: CategoryGroup,
         val displayName: String,
-        @param:StringRes val titleRes: Int,
+        @param:StringRes @get:StringRes val titleRes: Int,
         val payloadFiles: List<String> = emptyList(),
         val legacyPayloadFiles: List<String> = emptyList(),
         val resourceDirName: String? = null,
@@ -195,6 +195,11 @@ internal object BackupRestoreCategoryCatalog {
 
     val displayNameById: Map<String, String> = categories
         .associateTo(linkedMapOf()) { it.id to it.displayName }
+
+    private val categoriesById: Map<String, CategoryMeta> = categories.associateBy { it.id }
+
+    @StringRes
+    fun titleResFor(categoryId: String): Int? = categoriesById[categoryId]?.titleRes
 
     val titleResById: Map<String, Int> = categories
         .associateTo(linkedMapOf()) { it.id to it.titleRes }
