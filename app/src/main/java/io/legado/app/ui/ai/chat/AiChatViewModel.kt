@@ -3,8 +3,13 @@ package io.legado.app.ui.ai.chat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.gson.JsonObject
+import io.legado.app.data.entities.AiChatConversation
+import io.legado.app.data.entities.AiChatMessage
 import io.legado.app.domain.gateway.AiChatGateway
 import io.legado.app.domain.gateway.AiProfileGateway
+import io.legado.app.domain.model.AiChatRunNotice
+import io.legado.app.domain.model.AiChatRunSnapshot
+import io.legado.app.domain.model.AiChatRunState
 import io.legado.app.domain.model.AiMessagePart
 import io.legado.app.domain.model.AiMessagePartJson
 import io.legado.app.domain.model.AiMessageRole
@@ -14,22 +19,21 @@ import io.legado.app.domain.model.AiToolApprovalState
 import io.legado.app.domain.model.reasoningContent
 import io.legado.app.domain.model.textContent
 import io.legado.app.domain.model.toolParts
-import io.legado.app.domain.usecase.AiChatGenerationUseCase
-import io.legado.app.domain.usecase.PendingToolRun
-import io.legado.app.domain.usecase.ToolTraceBuilder
+import io.legado.app.domain.usecase.AiChatRunManager
 import io.legado.app.utils.GSON
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -37,14 +41,15 @@ import kotlinx.coroutines.launch
 class AiChatViewModel(
     private val aiChatGateway: AiChatGateway,
     private val aiProfileGateway: AiProfileGateway,
-    private val generationUseCase: AiChatGenerationUseCase
+    private val runManager: AiChatRunManager
 ) : ViewModel() {
 
     private val currentConversationId = MutableStateFlow<String?>(null)
-    private var lastMessages: List<AiChatMessageUi> = emptyList()
-    private var streamingJob: Job? = null
-    private var pendingToolRun: PendingToolRun? = null
-    private var thinkingStartTime: Long = 0L
+    private var creatingConversation = false
+    private var pendingCreatedConversationId: String? = null
+    private var streamingToolTraceCache: StreamingToolTraceCache? = null
+    private var handoffMessage: AiChatMessageUi? = null
+    private var handoffConversationId: String? = null
 
     private val _uiState = MutableStateFlow(AiChatUiState())
     val uiState = _uiState.asStateFlow()
@@ -55,6 +60,7 @@ class AiChatViewModel(
     init {
         observeConversations()
         observeCurrentMessages()
+        observePendingNotices()
     }
 
     fun onIntent(intent: AiChatIntent) {
@@ -62,128 +68,252 @@ class AiChatViewModel(
             AiChatIntent.NewConversation -> createConversation()
             is AiChatIntent.SelectConversation -> selectConversation(intent.id)
             is AiChatIntent.SendMessage -> sendMessage(intent.content)
-            AiChatIntent.StopGenerating -> stopGenerating()
-            AiChatIntent.ConfirmPendingTool -> confirmPendingTool()
-            AiChatIntent.RejectPendingTool -> rejectPendingTool()
+            is AiChatIntent.StopGenerating -> stopGenerating(intent.runId)
+            is AiChatIntent.ConfirmPendingTool -> confirmPendingTool(intent.runId)
+            is AiChatIntent.RejectPendingTool -> rejectPendingTool(intent.runId)
+            is AiChatIntent.AcknowledgeNotice -> acknowledgeNotice(intent.noticeId)
             is AiChatIntent.UpdateReasoningLevel -> updateReasoningLevel(intent.level)
             is AiChatIntent.RegenerateMessage -> regenerateMessage(intent.messageId)
             is AiChatIntent.SwitchBranch -> switchBranch(intent.messageId)
             is AiChatIntent.DeleteConversation -> deleteConversation(intent.id)
             is AiChatIntent.RenameConversation -> renameConversation(intent.id, intent.title)
-            is AiChatIntent.SetReadingContext -> _uiState.update { it.copy(readingContext = intent.context) }
+            is AiChatIntent.SetReadingContext -> _uiState.update {
+                it.copy(readingContext = intent.context)
+            }
         }
     }
 
-    // ---- Conversation lifecycle ----
-
     private fun observeConversations() {
         viewModelScope.launch {
-            aiChatGateway.observeConversations().collect { conversations ->
+            val conversationFlow = combine(
+                aiChatGateway.observeConversations(),
+                runManager.deletingConversations
+            ) { conversations, deleting ->
+                conversations.filterNot { it.id in deleting }
+            }
+                .onEach(::ensureValidConversationSelection)
+            combine(conversationFlow, runManager.activeRuns) { conversations, runs ->
+                conversations to runs
+            }.collect { (conversations, runs) ->
                 val selectedId = currentConversationId.value
                 _uiState.update { current ->
                     val previousConversations = current.conversations.associateBy { it.id }
                     current.copy(
-                        conversations = conversations.map {
-                            val previous = previousConversations[it.id]
+                        conversations = conversations.map { conversation ->
+                            val previous = previousConversations[conversation.id]
+                            val activity = when (runs[conversation.id]?.state) {
+                                null -> AiChatConversationActivity.Idle
+                                is AiChatRunState.Running ->
+                                    AiChatConversationActivity.Generating
+                                is AiChatRunState.AwaitingToolConfirmation ->
+                                    AiChatConversationActivity.AwaitingConfirmation
+                            }
                             AiChatConversationUi(
-                                id = it.id,
-                                title = it.title,
-                                updatedAt = it.updatedAt,
-                                isSelected = it.id == selectedId,
+                                id = conversation.id,
+                                title = conversation.title,
+                                updatedAt = conversation.updatedAt,
+                                isSelected = conversation.id == selectedId,
                                 providerName = previous?.providerName.orEmpty(),
-                                modelName = previous?.modelName.orEmpty()
+                                modelName = previous?.modelName.orEmpty(),
+                                activity = activity
                             )
                         }.toImmutableList()
                     )
                 }
-                if (selectedId == null) {
-                    conversations.firstOrNull()?.let { selectConversation(it.id) }
-                        ?: createConversation()
-                }
             }
+        }
+    }
+
+    private fun ensureValidConversationSelection(conversations: List<AiChatConversation>) {
+        val pendingId = pendingCreatedConversationId
+        if (pendingId != null && conversations.any { it.id == pendingId }) {
+            pendingCreatedConversationId = null
+        }
+        val selectedId = currentConversationId.value
+        if (selectedId != null &&
+            (selectedId == pendingCreatedConversationId || conversations.any { it.id == selectedId })
+        ) {
+            return
+        }
+        val next = conversations.firstOrNull()
+        if (next != null) {
+            selectConversation(next.id)
+        } else {
+            if (selectedId != null) {
+                clearConversationSelection()
+            }
+            createConversation()
+        }
+    }
+
+    private fun clearConversationSelection() {
+        currentConversationId.value = null
+        streamingToolTraceCache = null
+        handoffMessage = null
+        handoffConversationId = null
+        _uiState.update {
+            it.copy(
+                messages = persistentListOf(),
+                currentConversationId = null,
+                streamingMessage = null,
+                pendingToolConfirmation = null,
+                pendingNotice = null,
+                isSending = false,
+                isRunActive = false,
+                activeRunId = null
+            )
         }
     }
 
     private fun observeCurrentMessages() {
         viewModelScope.launch {
             currentConversationId
-                .filterNotNull()
-                .flatMapLatest { aiChatGateway.observeSelectedMessages(it) }
-                .collect { messages ->
-                    lastMessages = messages.map { msg ->
-                        val parts = AiMessagePartJson.decode(msg.partsJson)
-                        AiChatMessageUi(
-                            id = msg.id,
-                            role = msg.role,
-                            parts = parts.toImmutableList(),
-                            content = parts.textContent(),
-                            reasoning = parts.reasoningContent(),
-                            toolTrace = parts.toolTraceText(),
-                            createdAt = msg.createdAt,
-                            thinkingDuration = msg.thinkingDuration,
-                            bookResults = parts.bookResults().toImmutableList(),
-                            branchIndex = msg.branchIndex,
-                            totalBranches = 1, // will be updated below
-                            parentMessageId = msg.parentMessageId
+                .flatMapLatest<String?, SelectedContent?> { conversationId ->
+                    if (conversationId == null) {
+                        flowOf(null)
+                    } else {
+                        val persistedMessages = aiChatGateway
+                            .observeSelectedMessages(conversationId)
+                            .map { messages ->
+                                val branchCounts = runCatching {
+                                    aiChatGateway.getBranchCounts(conversationId)
+                                }.getOrNull()
+                                messages.map { it.toUiMessage(branchCounts) }
+                            }
+                        val activeRun = runManager.activeRuns
+                            .map { it[conversationId] }
+                            .distinctUntilChanged()
+                        val failedSave = runManager.failedSaveMessageIds
+                            .map { it[conversationId] }
+                            .distinctUntilChanged()
+                        combine(persistedMessages, activeRun, failedSave) { messages, run, failedId ->
+                            SelectedContent(conversationId, messages, run, failedId)
+                        }
+                    }
+                }
+                .collect { content ->
+                    if (content == null) return@collect
+                    if (currentConversationId.value != content.conversationId) return@collect
+                    val active = content.activeRun
+                    val activeMessage = active?.toUiMessage()
+                    if (active == null) {
+                        streamingToolTraceCache = null
+                    }
+                    if (activeMessage != null) {
+                        handoffMessage = activeMessage
+                        handoffConversationId = content.conversationId
+                    } else {
+                        val handoff = handoffMessage?.takeIf {
+                            handoffConversationId == content.conversationId
+                        }
+                        if (handoff != null &&
+                            (content.messages.any { it.id == handoff.id } ||
+                                handoff.id == content.failedSaveMessageId ||
+                                !handoff.hasMeaningfulContent())
+                        ) {
+                            handoffMessage = null
+                            handoffConversationId = null
+                        }
+                    }
+                    val handoff = handoffMessage?.takeIf {
+                        active == null && handoffConversationId == content.conversationId
+                    }
+                    val visibleMessages = if (active != null) {
+                        content.messages.filterNot { it.id == active.assistantMessageId }
+                    } else {
+                        content.messages
+                    }
+                    _uiState.update { state ->
+                        state.copy(
+                            messages = visibleMessages.toImmutableList(),
+                            isSending = active?.state is AiChatRunState.Running,
+                            isRunActive = active != null,
+                            activeRunId = active?.runId,
+                            streamingMessage = activeMessage ?: handoff,
+                            pendingToolConfirmation = active.toPendingConfirmation()
                         )
                     }
-                    // Update totalBranches for assistant messages with parent (batch query)
-                    val conversationId = currentConversationId.value
-                    val branchCounts = if (conversationId != null) {
-                        runCatching { aiChatGateway.getBranchCounts(conversationId) }.getOrNull()
-                    } else null
-                    lastMessages = lastMessages.map { msg ->
-                        if (msg.role == AiMessageRole.ASSISTANT && msg.parentMessageId != null) {
-                            val count = branchCounts?.get(msg.parentMessageId) ?: 1
-                            msg.copy(totalBranches = count)
-                        } else msg
-                    }
-                    _uiState.update { it.copy(messages = lastMessages.toImmutableList()) }
                 }
         }
     }
 
-    private fun createConversation() {
+    private fun observePendingNotices() {
         viewModelScope.launch {
-            runCatching {
-                aiChatGateway.createConversation()
-            }.onSuccess {
-                selectConversation(it.id)
-            }.onFailure { error ->
-                _effects.tryEmit(AiChatEffect.ShowMessage(error.message ?: "Failed to create chat"))
+            combine(currentConversationId, runManager.notices) { conversationId, notices ->
+                conversationId
+                    ?.let { notices[it]?.firstOrNull() }
+                    ?.toUiNotice()
+            }
+                .distinctUntilChanged()
+                .collect { notice ->
+                    _uiState.update { it.copy(pendingNotice = notice) }
+                }
+        }
+    }
+
+    private fun acknowledgeNotice(noticeId: String) {
+        val conversationId = currentConversationId.value ?: return
+        runManager.acknowledgeNotice(conversationId, noticeId)
+    }
+
+    private fun AiChatRunNotice.toUiNotice(): AiChatNoticeUi =
+        AiChatNoticeUi(id = id, message = message)
+
+    private fun createConversation() {
+        if (creatingConversation) return
+        creatingConversation = true
+        viewModelScope.launch {
+            try {
+                val conversation = aiChatGateway.createConversation()
+                pendingCreatedConversationId = conversation.id
+                selectConversation(conversation.id)
+            } catch (e: Exception) {
+                _effects.tryEmit(AiChatEffect.ShowMessage(e.message ?: "Failed to create chat"))
+            } finally {
+                creatingConversation = false
             }
         }
     }
 
     private fun selectConversation(id: String) {
-        streamingJob?.cancel()
-        pendingToolRun = null
+        if (currentConversationId.value == id) return
         currentConversationId.value = id
+        streamingToolTraceCache = null
+        handoffMessage = null
+        handoffConversationId = null
+        val active = runManager.activeRuns.value[id]
+        val pendingNotice = runManager.notices.value[id]?.firstOrNull()?.toUiNotice()
+        _uiState.update { current ->
+            current.copy(
+                messages = persistentListOf(),
+                currentConversationId = id,
+                streamingMessage = active?.toUiMessage(),
+                pendingToolConfirmation = active.toPendingConfirmation(),
+                pendingNotice = pendingNotice,
+                isSending = active?.state is AiChatRunState.Running,
+                isRunActive = active != null,
+                activeRunId = active?.runId,
+                conversations = current.conversations.map {
+                    it.copy(isSelected = it.id == id)
+                }.toImmutableList()
+            )
+        }
         viewModelScope.launch {
-            val conversation = aiChatGateway.getConversation(id)
+            val conversation = aiChatGateway.getConversation(id) ?: return@launch
             val preset = aiProfileGateway.getTaskPreset(AiTaskType.CHAT)
                 ?: aiProfileGateway.getTaskPreset(AiTaskType.TRANSLATE_CHAPTER)
             val providerName = preset?.model?.provider?.name.orEmpty()
             val modelName = preset?.model?.displayName.orEmpty()
-
+            val level = conversation.reasoningLevel.toReasoningLevel()
+            if (currentConversationId.value != id) return@launch
             _uiState.update { current ->
                 current.copy(
-                    currentConversationId = id,
-                    reasoningLevel = conversation?.reasoningLevel?.let {
-                        runCatching { AiReasoningLevel.valueOf(it.uppercase()) }.getOrNull()
-                    } ?: current.reasoningLevel,
-                    streamingMessage = null,
-                    pendingToolConfirmation = null,
-                    isSending = false,
+                    reasoningLevel = level ?: current.reasoningLevel,
                     conversations = current.conversations.map {
                         if (it.id == id) {
-                            it.copy(
-                                isSelected = true,
-                                providerName = providerName,
-                                modelName = modelName
-                            )
+                            it.copy(providerName = providerName, modelName = modelName)
                         } else {
-                            it.copy(isSelected = false)
+                            it
                         }
                     }.toImmutableList()
                 )
@@ -191,74 +321,54 @@ class AiChatViewModel(
         }
     }
 
-    // ---- Generation ----
-
-    private fun stopGenerating() {
-        streamingJob?.cancel()
-    }
-
-    private fun confirmPendingTool() {
-        val pending = pendingToolRun ?: return
-        pendingToolRun = null
-        streamingJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(isSending = true, pendingToolConfirmation = null)
-            }
-            continueAfterToolApproval(pending)
-        }
-    }
-
-    private fun rejectPendingTool() {
-        val pending = pendingToolRun ?: return
-        pendingToolRun = null
-        val rejectionText = "工具调用已被你拒绝，我不会执行这些操作。还需要我继续帮你做什么？"
-        val assistantText = buildString {
-            pending.fullText.trim().takeIf { it.isNotBlank() }?.let {
-                append(it)
-                append("\n\n")
-            }
-            append(rejectionText)
-        }
-        val rejectedToolParts = pending.deniedToolParts()
-        val reasoning = pending.fullReasoning.takeIf { it.isNotBlank() }
-        streamingJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isSending = false,
-                    pendingToolConfirmation = null,
-                    streamingMessage = AiChatMessageUi(
-                        id = "tool_rejected_temp",
-                        role = AiMessageRole.ASSISTANT,
-                        content = assistantText,
-                        reasoning = reasoning,
-                        toolTrace = null,
-                        createdAt = System.currentTimeMillis()
-                    ).withDisplayParts(rejectedToolParts)
-                )
-            }
-            val saveResult = runCatching {
-                pending.conversationId?.let { conversationId ->
-                    aiChatGateway.saveMessage(
-                        conversationId = conversationId,
-                        role = AiMessageRole.ASSISTANT,
-                        parts = buildList {
-                            reasoning?.let { add(AiMessagePart.Reasoning(it)) }
-                            add(AiMessagePart.Text(assistantText))
-                            addAll(rejectedToolParts)
-                        },
-                        parentMessageId = pending.parentMessageId
+    private fun sendMessage(rawContent: String) {
+        val content = rawContent.trim()
+        if (content.isBlank() || _uiState.value.isRunActive) return
+        val conversationId = currentConversationId.value
+        if (conversationId == null) {
+            if (creatingConversation) return
+            creatingConversation = true
+            viewModelScope.launch {
+                try {
+                    val conversation = aiChatGateway.createConversation()
+                    pendingCreatedConversationId = conversation.id
+                    selectConversation(conversation.id)
+                    runManager.startNewMessage(
+                        conversationId = conversation.id,
+                        content = content,
+                        reasoningLevel = conversation.reasoningLevel.toReasoningLevel()
+                            ?: _uiState.value.reasoningLevel,
+                        readingContext = _uiState.value.readingContext
                     )
+                } catch (e: Exception) {
+                    _effects.tryEmit(AiChatEffect.ShowMessage(e.message ?: "Failed to create chat"))
+                } finally {
+                    creatingConversation = false
                 }
             }
-            saveResult.onSuccess {
-                _uiState.update { it.copy(streamingMessage = null) }
-            }.onFailure { error ->
-                _effects.tryEmit(AiChatEffect.ShowMessage(error.message ?: "Failed to save rejected tool response"))
-            }
-            if (streamingJob == currentCoroutineContext()[Job]) {
-                streamingJob = null
-            }
+            return
         }
+        runManager.startNewMessage(
+            conversationId = conversationId,
+            content = content,
+            reasoningLevel = _uiState.value.reasoningLevel,
+            readingContext = _uiState.value.readingContext
+        )
+    }
+
+    private fun stopGenerating(runId: String) {
+        val conversationId = currentConversationId.value ?: return
+        runManager.stop(conversationId, runId)
+    }
+
+    private fun confirmPendingTool(runId: String) {
+        val conversationId = currentConversationId.value ?: return
+        runManager.confirmTool(conversationId, runId)
+    }
+
+    private fun rejectPendingTool(runId: String) {
+        val conversationId = currentConversationId.value ?: return
+        runManager.rejectTool(conversationId, runId)
     }
 
     private fun updateReasoningLevel(level: AiReasoningLevel) {
@@ -269,130 +379,19 @@ class AiChatViewModel(
         }
     }
 
-    private fun deleteConversation(conversationId: String) {
-        viewModelScope.launch {
-            aiChatGateway.deleteConversation(conversationId)
-            if (currentConversationId.value == conversationId) {
-                currentConversationId.value = null
-                _uiState.update { it.copy(messages = persistentListOf(), currentConversationId = null) }
-                createConversation()
-            }
-        }
-    }
-
-    private fun renameConversation(conversationId: String, title: String) {
-        viewModelScope.launch {
-            aiChatGateway.updateConversationTitle(conversationId, title)
-        }
-    }
-
-    private fun generateConversationTitle(conversationId: String, userContent: String, assistantContent: String) {
-        viewModelScope.launch {
-            try {
-                val state = _uiState.value
-                val shortTitle = generationUseCase.generateTitle(
-                    userContent = userContent,
-                    assistantContent = assistantContent,
-                    reasoningLevel = state.reasoningLevel,
-                    conversationId = conversationId
-                )
-                if (shortTitle.isNotBlank()) {
-                    aiChatGateway.updateConversationTitle(conversationId, shortTitle)
-                }
-            } catch (_: Exception) {
-                // Fallback to truncated user message
-                aiChatGateway.updateConversationTitle(conversationId, userContent.take(24))
-            }
-        }
-    }
-
     private fun regenerateMessage(messageId: String) {
-        val message = lastMessages.find { it.id == messageId }
-            ?: return
-        if (message.role != AiMessageRole.ASSISTANT || message.parentMessageId == null) return
-        val parentUserMsg = lastMessages.find { it.id == message.parentMessageId }
-            ?: return
-        val historyBeforeParent = lastMessages.filter { it.createdAt < parentUserMsg.createdAt }
-        streamingJob?.cancel()
-        streamingJob = viewModelScope.launch {
-            _uiState.update { it.copy(isSending = true) }
-            val conversationId = currentConversationId.value ?: return@launch
-            val fullText = StringBuilder()
-            val fullReasoning = StringBuilder()
-            val toolTrace = ToolTraceBuilder()
-            var failureMessage: String? = null
-            var wasCancelled = false
-            var waitingForToolConfirmation = false
-            try {
-                val state = _uiState.value
-                val request = generationUseCase.buildRequest(
-                    userContent = parentUserMsg.content,
-                    history = historyBeforeParent,
-                    reasoningLevel = state.reasoningLevel,
-                    conversationId = conversationId,
-                    readingContext = state.readingContext
-                )
-                setStreamingPlaceholder()
-                try {
-                    collectStream(request, fullText, fullReasoning, toolTrace)
-                    waitingForToolConfirmation = continueToolRounds(
-                        conversationId = conversationId,
-                        request = request,
-                        fullText = fullText,
-                        fullReasoning = fullReasoning,
-                        toolTrace = toolTrace,
-                        startRound = 0,
-                        assistantTextStart = 0,
-                        parentMessageId = message.parentMessageId
-                    )
-                } catch (e: CancellationException) {
-                    wasCancelled = true
-                    throw e
-                } catch (e: Exception) {
-                    failureMessage = "Stream interrupted: ${e.message ?: "unknown error"}"
-                    _effects.tryEmit(AiChatEffect.ShowMessage(failureMessage))
-                }
-            } catch (e: CancellationException) {
-                wasCancelled = true
-                throw e
-            } catch (e: Exception) {
-                failureMessage = e.message ?: "AI chat failed"
-                _effects.tryEmit(AiChatEffect.ShowMessage(failureMessage))
-            } finally {
-                val assistantContent = when {
-                    waitingForToolConfirmation -> null
-                    fullText.isNotEmpty() -> fullText.toString()
-                    !wasCancelled && !failureMessage.isNullOrBlank() -> "请求失败：$failureMessage"
-                    else -> null
-                }
-                if (assistantContent != null) {
-                    val duration = _uiState.value.streamingMessage?.thinkingDuration ?: 0
-                    runCatching {
-                        aiChatGateway.saveRegeneratedMessage(
-                            conversationId = conversationId,
-                            role = AiMessageRole.ASSISTANT,
-                            parts = generationUseCase.buildAssistantParts(
-                                text = assistantContent,
-                                reasoning = fullReasoning.toString(),
-                                toolTrace = toolTrace
-                            ),
-                            parentMessageId = message.parentMessageId,
-                            thinkingDuration = duration
-                        )
-                    }
-                }
-                _uiState.update {
-                    if (waitingForToolConfirmation) it
-                    else it.copy(isSending = false, streamingMessage = null)
-                }
-                if (streamingJob == currentCoroutineContext()[Job]) {
-                    streamingJob = null
-                }
-            }
-        }
+        if (_uiState.value.isRunActive) return
+        val conversationId = currentConversationId.value ?: return
+        runManager.regenerate(
+            conversationId = conversationId,
+            assistantMessageId = messageId,
+            reasoningLevel = _uiState.value.reasoningLevel,
+            readingContext = _uiState.value.readingContext
+        )
     }
 
     private fun switchBranch(messageId: String) {
+        if (_uiState.value.isRunActive) return
         viewModelScope.launch {
             runCatching {
                 aiChatGateway.selectBranch(messageId)
@@ -402,325 +401,90 @@ class AiChatViewModel(
         }
     }
 
-    private fun sendMessage(rawContent: String) {
-        val content = rawContent.trim()
-        if (content.isBlank() || _uiState.value.isSending) return
-        streamingJob?.cancel()
-        val historySnapshot = lastMessages
-        streamingJob = viewModelScope.launch {
-            _uiState.update { it.copy(isSending = true) }
-            var conversationIdForMsg: String? = null
-            var parentMessageId: String? = null
-            val fullText = StringBuilder()
-            val fullReasoning = StringBuilder()
-            val toolTrace = ToolTraceBuilder()
-            var failureMessage: String? = null
-            var wasCancelled = false
-            var waitingForToolConfirmation = false
-            try {
-                val conversationId = currentConversationId.value
-                    ?: aiChatGateway.createConversation().id.also {
-                        currentConversationId.value = it
-                    }
-                val userMessage = aiChatGateway.saveMessage(
-                    conversationId = conversationId,
-                    role = AiMessageRole.USER,
-                    parts = listOf(AiMessagePart.Text(content))
-                )
-                conversationIdForMsg = userMessage.conversationId
-                parentMessageId = userMessage.id
-                val state = _uiState.value
-                val request = generationUseCase.buildRequest(
-                    userContent = content,
-                    history = historySnapshot,
-                    reasoningLevel = state.reasoningLevel,
-                    conversationId = conversationIdForMsg,
-                    readingContext = state.readingContext
-                )
-                setStreamingPlaceholder()
-                try {
-                    collectStream(request, fullText, fullReasoning, toolTrace)
-                    waitingForToolConfirmation = continueToolRounds(
-                        conversationId = conversationIdForMsg,
-                        request = request,
-                        fullText = fullText,
-                        fullReasoning = fullReasoning,
-                        toolTrace = toolTrace,
-                        startRound = 0,
-                        assistantTextStart = 0,
-                        parentMessageId = parentMessageId
-                    )
-                } catch (e: CancellationException) {
-                    wasCancelled = true
-                    throw e
-                } catch (e: Exception) {
-                    failureMessage = "Stream interrupted: ${e.message ?: "unknown error"}"
-                    _effects.tryEmit(AiChatEffect.ShowMessage(failureMessage))
-                }
-            } catch (e: CancellationException) {
-                wasCancelled = true
-                throw e
-            } catch (e: Exception) {
-                failureMessage = e.message ?: "AI chat failed"
-                _effects.tryEmit(AiChatEffect.ShowMessage(failureMessage))
-            } finally {
-                val assistantContent = when {
-                    waitingForToolConfirmation -> null
-                    fullText.isNotEmpty() -> fullText.toString()
-                    !wasCancelled && !failureMessage.isNullOrBlank() -> "请求失败：$failureMessage"
-                    else -> null
-                }
-                if (conversationIdForMsg != null && assistantContent != null) {
-                    val duration = _uiState.value.streamingMessage?.thinkingDuration ?: 0
-                    runCatching {
-                        aiChatGateway.saveMessage(
-                            conversationId = conversationIdForMsg,
-                            role = AiMessageRole.ASSISTANT,
-                            parts = generationUseCase.buildAssistantParts(
-                                text = assistantContent,
-                                reasoning = fullReasoning.toString(),
-                                toolTrace = toolTrace
-                            ),
-                            parentMessageId = parentMessageId,
-                            thinkingDuration = duration
-                        )
-                    }
-                    // Generate AI title for first conversation
-                    if (historySnapshot.none { it.role == AiMessageRole.ASSISTANT }) {
-                        generateConversationTitle(conversationIdForMsg, content, assistantContent)
-                    }
-                }
-                _uiState.update {
-                    if (waitingForToolConfirmation) it
-                    else it.copy(isSending = false, streamingMessage = null)
-                }
-                if (streamingJob == currentCoroutineContext()[Job]) {
-                    streamingJob = null
-                }
-            }
+    private fun deleteConversation(conversationId: String) {
+        if (pendingCreatedConversationId == conversationId) {
+            pendingCreatedConversationId = null
+        }
+        runManager.deleteConversation(conversationId)
+    }
+
+    private fun renameConversation(conversationId: String, title: String) {
+        viewModelScope.launch {
+            aiChatGateway.updateConversationTitle(conversationId, title)
         }
     }
 
-    private suspend fun continueAfterToolApproval(pending: PendingToolRun) {
-        val fullText = StringBuilder(pending.fullText)
-        val fullReasoning = StringBuilder(pending.fullReasoning)
-        var waitingForToolConfirmation = false
-        try {
-            val assistantContent = fullText.substring(pending.assistantTextStart)
-            val followUpRequest = generationUseCase.executeToolCalls(
-                request = pending.request,
-                assistantContent = assistantContent,
-                toolTrace = pending.toolTrace,
-                toolCalls = pending.toolCalls,
-                onToolTraceUpdate = { updateStreamingToolTrace(pending.toolTrace) }
-            )
-            val nextAssistantTextStart = fullText.length
-            collectStream(followUpRequest, fullText, fullReasoning, pending.toolTrace)
-            waitingForToolConfirmation = continueToolRounds(
-                conversationId = pending.conversationId,
-                request = followUpRequest,
-                fullText = fullText,
-                fullReasoning = fullReasoning,
-                toolTrace = pending.toolTrace,
-                startRound = pending.round + 1,
-                assistantTextStart = nextAssistantTextStart,
-                parentMessageId = pending.parentMessageId
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            _effects.tryEmit(AiChatEffect.ShowMessage(e.message ?: "AI tool failed"))
-        } finally {
-            if (!waitingForToolConfirmation && pending.conversationId != null && fullText.isNotEmpty()) {
-                val duration = _uiState.value.streamingMessage?.thinkingDuration ?: 0
-                runCatching {
-                    aiChatGateway.saveMessage(
-                        conversationId = pending.conversationId,
-                        role = AiMessageRole.ASSISTANT,
-                        parts = generationUseCase.buildAssistantParts(
-                            text = fullText.toString(),
-                            reasoning = fullReasoning.toString(),
-                            toolTrace = pending.toolTrace
-                        ),
-                        parentMessageId = pending.parentMessageId,
-                        thinkingDuration = duration
-                    )
-                }
-            }
-            _uiState.update {
-                if (waitingForToolConfirmation) it
-                else it.copy(isSending = false, streamingMessage = null)
-            }
-            if (streamingJob == currentCoroutineContext()[Job]) {
-                streamingJob = null
-            }
-        }
-    }
-
-    private suspend fun continueToolRounds(
-        conversationId: String?,
-        request: io.legado.app.domain.model.AiGenerateRequest,
-        fullText: StringBuilder,
-        fullReasoning: StringBuilder,
-        toolTrace: ToolTraceBuilder,
-        startRound: Int,
-        assistantTextStart: Int,
-        parentMessageId: String? = null
-    ): Boolean {
-        var currentRequest = request
-        var currentRound = startRound
-        var currentAssistantTextStart = assistantTextStart
-        while (true) {
-            val toolCalls = toolTrace.pendingToolCalls()
-            if (toolCalls.isEmpty()) return false
-            if (toolCalls.any { generationUseCase.requiresConfirmation(it.name) }) {
-                pendingToolRun = PendingToolRun(
-                    conversationId = conversationId,
-                    request = currentRequest,
-                    fullText = fullText.toString(),
-                    fullReasoning = fullReasoning.toString(),
-                    toolTrace = toolTrace,
-                    toolCalls = toolCalls,
-                    assistantTextStart = currentAssistantTextStart,
-                    round = currentRound,
-                    parentMessageId = parentMessageId
-                )
-                _uiState.update {
-                    it.copy(
-                        isSending = false,
-                        pendingToolConfirmation = AiToolConfirmationUi(
-                            title = toolCalls.joinToString { call -> call.name },
-                            description = toolTrace.toString().take(2000)
-                        )
-                    )
-                }
-                return true
-            }
-            currentRequest = generationUseCase.executeToolCalls(
-                request = currentRequest,
-                assistantContent = fullText.substring(currentAssistantTextStart),
-                toolTrace = toolTrace,
-                toolCalls = toolCalls,
-                onToolTraceUpdate = { updateStreamingToolTrace(toolTrace) }
-            )
-            currentRound += 1
-            currentAssistantTextStart = fullText.length
-            collectStream(currentRequest, fullText, fullReasoning, toolTrace)
-        }
-    }
-
-    // ---- Streaming helpers ----
-
-    private suspend fun collectStream(
-        request: io.legado.app.domain.model.AiGenerateRequest,
-        fullText: StringBuilder,
-        fullReasoning: StringBuilder,
-        toolTrace: ToolTraceBuilder
-    ) {
-        generationUseCase.collectStream(
-            request = request,
-            toolTrace = toolTrace,
-            onContent = { delta ->
-                // First content token: freeze thinking duration
-                if (fullText.isEmpty() && thinkingStartTime > 0) {
-                    val duration = ((System.currentTimeMillis() - thinkingStartTime) / 1000).toInt()
-                    _uiState.update { state ->
-                        state.streamingMessage?.let { msg ->
-                            state.copy(streamingMessage = msg.copy(thinkingDuration = duration))
-                        } ?: state
-                    }
-                }
-                fullText.append(delta)
-                _uiState.update { state ->
-                    state.streamingMessage?.let { msg ->
-                        state.copy(
-                            streamingMessage = msg.copy(content = fullText.toString())
-                                .withDisplayParts()
-                        )
-                    } ?: state
-                }
-            },
-            onReasoning = { delta ->
-                // First reasoning token: record start time
-                if (fullReasoning.isEmpty()) {
-                    thinkingStartTime = System.currentTimeMillis()
-                }
-                fullReasoning.append(delta)
-                _uiState.update { state ->
-                    state.streamingMessage?.let { msg ->
-                        state.copy(
-                            streamingMessage = msg.copy(reasoning = fullReasoning.toString())
-                                .withDisplayParts()
-                        )
-                    } ?: state
-                }
-            },
-            onToolTraceUpdate = { updateStreamingToolTrace(toolTrace) }
-        )
-    }
-
-    private fun setStreamingPlaceholder() {
-        thinkingStartTime = 0L
-        _uiState.update {
-            it.copy(
-                streamingMessage = AiChatMessageUi(
-                    id = "streaming_temp",
-                    role = AiMessageRole.ASSISTANT,
-                    content = "",
-                    reasoning = null,
-                    toolTrace = null,
-                    createdAt = System.currentTimeMillis()
-                )
-            )
-        }
-    }
-
-    private fun updateStreamingToolTrace(toolTrace: ToolTraceBuilder) {
-        _uiState.update { state ->
-            state.streamingMessage?.let { msg ->
-                state.copy(
-                    streamingMessage = msg.copy(
-                        toolTrace = toolTrace.toString()
-                    ).withDisplayParts(toolTrace.toParts())
-                )
-            } ?: state
-        }
-    }
-
-    private fun AiChatMessageUi.withDisplayParts(
-        toolParts: List<AiMessagePart> = parts.filter {
-            it is AiMessagePart.Tool || it is AiMessagePart.BookResult
-        }
-    ): AiChatMessageUi {
-        return copy(
-            parts = buildList {
-                reasoning?.takeIf { it.isNotBlank() }?.let { add(AiMessagePart.Reasoning(it)) }
-                content.takeIf { it.isNotBlank() }?.let { add(AiMessagePart.Text(it)) }
-                addAll(toolParts)
-            }.toImmutableList()
-        )
-    }
-
-    private fun PendingToolRun.deniedToolParts(): List<AiMessagePart> {
-        val deniedCallIds = toolCalls.mapTo(mutableSetOf()) { it.id }
-        return toolTrace.toParts().map { part ->
-            if (part is AiMessagePart.Tool &&
-                part.toolCallId in deniedCallIds &&
-                part.output.isBlank()
-            ) {
-                part.copy(
-                    output = "用户拒绝执行此工具调用。",
-                    approvalState = AiToolApprovalState.DENIED
-                )
+    private fun AiChatMessage.toUiMessage(branchCounts: Map<String, Int>?): AiChatMessageUi {
+        val parts = AiMessagePartJson.decode(partsJson)
+        return AiChatMessageUi(
+            id = id,
+            role = role,
+            parts = parts.toImmutableList(),
+            content = parts.textContent(),
+            reasoning = parts.reasoningContent(),
+            toolTrace = parts.toolTraceText(),
+            createdAt = createdAt,
+            thinkingDuration = thinkingDuration,
+            bookResults = parts.bookResults().toImmutableList(),
+            branchIndex = branchIndex,
+            totalBranches = if (role == AiMessageRole.ASSISTANT && parentMessageId != null) {
+                branchCounts?.get(parentMessageId) ?: 1
             } else {
-                part
-            }
-        }
+                1
+            },
+            parentMessageId = parentMessageId
+        )
     }
 
-    // ---- Display helpers ----
+    private fun AiChatRunSnapshot.toUiMessage(): AiChatMessageUi {
+        val tools = parts.toolParts()
+        return AiChatMessageUi(
+            id = assistantMessageId,
+            role = AiMessageRole.ASSISTANT,
+            parts = parts.toImmutableList(),
+            content = parts.textContent(),
+            reasoning = parts.reasoningContent(),
+            toolTrace = cachedStreamingToolTrace(runId, tools),
+            createdAt = startedAt,
+            thinkingDuration = thinkingDuration,
+            bookResults = parts.bookResults(includeToolOutputFallback = false).toImmutableList()
+        )
+    }
 
-    private fun List<AiMessagePart>.bookResults(): List<AiChatBookResultUi> {
+    private fun cachedStreamingToolTrace(
+        runId: String,
+        tools: List<AiMessagePart.Tool>
+    ): String? {
+        if (tools.isEmpty()) {
+            streamingToolTraceCache = null
+            return null
+        }
+        val cached = streamingToolTraceCache
+        if (cached != null &&
+            cached.runId == runId &&
+            cached.tools.size == tools.size &&
+            cached.tools.indices.all { cached.tools[it] === tools[it] }
+        ) {
+            return cached.text
+        }
+        val text = tools.formatToolTrace()
+        streamingToolTraceCache = StreamingToolTraceCache(runId, tools, text)
+        return text
+    }
+
+    private fun AiChatRunSnapshot?.toPendingConfirmation(): AiToolConfirmationUi? {
+        val run = this ?: return null
+        val confirmation = run.state as? AiChatRunState.AwaitingToolConfirmation ?: return null
+        return AiToolConfirmationUi(
+            runId = run.runId,
+            title = confirmation.title,
+            description = confirmation.description
+        )
+    }
+
+    private fun List<AiMessagePart>.bookResults(
+        includeToolOutputFallback: Boolean = true
+    ): List<AiChatBookResultUi> {
         val explicit = filterIsInstance<AiMessagePart.BookResult>().map {
             AiChatBookResultUi(
                 bookUrl = it.bookUrl,
@@ -733,7 +497,9 @@ class AiChatViewModel(
                 intro = it.intro
             )
         }
-        if (explicit.isNotEmpty()) return explicit.distinctBy { it.bookUrl }
+        if (explicit.isNotEmpty() || !includeToolOutputFallback) {
+            return explicit.distinctBy { it.bookUrl }
+        }
         val books = linkedMapOf<String, AiChatBookResultUi>()
         toolParts().forEach { tool ->
             val root = runCatching {
@@ -749,10 +515,11 @@ class AiChatViewModel(
         return books.values.toList()
     }
 
-    private fun List<AiMessagePart>.toolTraceText(): String? {
-        val tools = toolParts()
-        if (tools.isEmpty()) return null
-        return tools.joinToString("\n\n") { tool ->
+    private fun List<AiMessagePart>.toolTraceText(): String? = toolParts().formatToolTrace()
+
+    private fun List<AiMessagePart.Tool>.formatToolTrace(): String? {
+        if (isEmpty()) return null
+        return joinToString("\n\n") { tool ->
             buildString {
                 append("Tool: ")
                 append(tool.toolName.ifBlank { tool.rawType.ifBlank { tool.toolCallId } })
@@ -777,6 +544,37 @@ class AiChatViewModel(
         }.takeIf { it.isNotBlank() }
     }
 
+    private fun AiChatMessageUi.hasMeaningfulContent(): Boolean {
+        return parts.any { part ->
+            when (part) {
+                is AiMessagePart.Text -> part.text.isNotBlank()
+                is AiMessagePart.Reasoning -> part.text.isNotBlank()
+                is AiMessagePart.Tool -> {
+                    part.output.isNotBlank() ||
+                        part.approvalState == AiToolApprovalState.AUTO ||
+                        part.approvalState == AiToolApprovalState.APPROVED
+                }
+                is AiMessagePart.BookResult -> true
+                else -> false
+            }
+        }
+    }
+
+    private fun String.toReasoningLevel(): AiReasoningLevel? =
+        runCatching { AiReasoningLevel.valueOf(uppercase()) }.getOrNull()
+
+    private data class SelectedContent(
+        val conversationId: String,
+        val messages: List<AiChatMessageUi>,
+        val activeRun: AiChatRunSnapshot?,
+        val failedSaveMessageId: String?
+    )
+
+    private data class StreamingToolTraceCache(
+        val runId: String,
+        val tools: List<AiMessagePart.Tool>,
+        val text: String?
+    )
 }
 
 private fun JsonObject.toBookResultUi(): AiChatBookResultUi? {
