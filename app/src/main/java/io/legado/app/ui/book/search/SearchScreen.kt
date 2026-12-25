@@ -98,6 +98,7 @@ import io.legado.app.ui.widget.components.topbar.TopBarAnimatedActionButton
 import io.legado.app.ui.widget.components.topbar.TopBarNavigationButton
 import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -110,9 +111,26 @@ fun SearchRouteScreen(
     onOpenSourceManage: () -> Unit,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
+    /** 仅当该搜索页仍是当前顶层页面时才允许取焦，防止退出动画中重新弹出键盘。 */
+    autoFocusEnabled: Boolean = true,
+    /** 平板作为右栏展开时延迟取焦/弹键盘，避免与分栏动画抢帧。 */
+    autoFocusDelayMillis: Long = 0L,
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var allowAutoFocus by remember {
+        mutableStateOf(autoFocusEnabled && autoFocusDelayMillis <= 0L)
+    }
+    LaunchedEffect(autoFocusEnabled, autoFocusDelayMillis) {
+        if (!autoFocusEnabled) {
+            allowAutoFocus = false
+            return@LaunchedEffect
+        }
+        if (autoFocusDelayMillis > 0L) {
+            delay(autoFocusDelayMillis)
+        }
+        allowAutoFocus = true
+    }
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
             when (effect) {
@@ -139,6 +157,7 @@ fun SearchRouteScreen(
         onBack = onBack,
         sharedTransitionScope = sharedTransitionScope,
         animatedVisibilityScope = animatedVisibilityScope,
+        autoFocus = allowAutoFocus,
     )
 }
 
@@ -150,6 +169,7 @@ fun SearchScreen(
     onBack: () -> Unit,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
+    autoFocus: Boolean = true,
 ) {
     val searchLayoutMode = state.layoutMode
     val isSourceGroupedMode = searchLayoutMode == 1
@@ -385,6 +405,7 @@ fun SearchScreen(
                         onQueryChange = { queryInput = it },
                         onSearch = submitSearch,
                         placeholder = searchLabel,
+                        autoFocus = autoFocus,
                         onClear = {
                             queryInput = ""
                             onIntent(SearchIntent.UpdateQuery(""))

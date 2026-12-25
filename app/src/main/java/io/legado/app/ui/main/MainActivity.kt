@@ -679,7 +679,7 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
         }
         val backStack = rememberNavBackStack(*startRoutes)
         val paneStack = backStack.dropLastWhile {
-            it is MainRouteSourceLogin || it is MainRouteSearchContent ||
+            it is MainRouteSourceLogin || it is MainRouteSearchContent || it is MainRouteBookSourceEditOverlay ||
                     it is MainRouteAudioPlay || it == MainRouteReadAloudPlayer
         }
         val paneParentIsHome = paneStack.getOrNull(paneStack.lastIndex - 1) == MainRouteHome ||
@@ -958,11 +958,11 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
                                 navigationDisplayLeft.floatValue = it.positionInRoot().x
                             },
                             backStack = backStack,
-                            // 交给 nav3 装上 SharedEntryInSceneNavEntryDecorator：这是跨 scene 保持
-                            // 共享元素登记的官方机制。少了它，书架 scene 一被销毁封面的登记就没了——
-                            // 打开书后「马上返回」还有封面转场、'待一会儿再返回'会退化成
-                            // 普通淡入淡出。
-                            sharedTransitionScope = this@SharedTransitionLayout,
+                            // 分栏场景自行控制两侧宽度，不再叠加 Nav3 的整页共享变换。
+                            // 页面内的封面仍使用显式传入的共享作用域。
+                            sharedTransitionScope = if (hasAdaptivePair ||
+                                (listDetailEnabled && paneStack.lastOrNull() == MainRouteHome)
+                            ) null else this@SharedTransitionLayout,
                             entryDecorators = navEntryDecorators,
                             sceneStrategies = navSceneStrategies,
                             sceneDecoratorStrategies = navigationSceneDecorators,
@@ -1011,13 +1011,13 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
                                     navigationLayoutDirection,
                                     enabled = navigationAnimationEnabled,
                                 ) ?: if (initialState is ListDetailScene) {
-                                    // 返回时双栏要做「右栏滑出、左栏回满」的收拢动画，所以离场场景
-                                    // 必须活到动画结束；淡出叠加在收拢之上，下方已经恢复成单栏的同一页面。
+                                    // 返回时双栏场景快速淡出（与右栏滑出同步，见 PaneSceneMetadata）；
+                                    // 到达的整页主页在下方保持静止，避免重复重排。
                                     EnterTransition.None togetherWith
                                             fadeOut(
                                                 animationSpec = tween(
-                                                    durationMillis = NAV_SLIDE_DURATION_MILLIS,
-                                                    easing = LinearOutSlowInEasing
+                                                    durationMillis = PANE_COLLAPSE_DURATION_MILLIS,
+                                                    easing = PaneEasing
                                                 )
                                             )
                                 } else {
