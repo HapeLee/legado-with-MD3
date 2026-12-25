@@ -174,6 +174,7 @@ object PreferKey {
     const val readAloudTimerChapters = "readAloudTimerChapters"
     const val noAnimScrollPage = "noAnimScrollPage"
     const val webDavDeviceName = "webDavDeviceName"
+    const val webDavBackupLimit = "webDavBackupLimit"
     const val webServiceWakeLock = "webServiceWakeLock"
     const val audioPlayWakeLock = "audioPlayWakeLock"
     const val readAloudWakeLock = "readAloudWakeLock"

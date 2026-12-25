@@ -1817,6 +1817,9 @@
     <string name="set_local_password_summary">The local password is used to encrypt and decrypt the sensitive information of the backup, if you need to synchronize between different devices, the local password should be the same.</string>
     <string name="only_latest_backup_t">Keep Only the Latest Backup</string>
     <string name="only_latest_backup_s">Local backup keeps only the latest backup file</string>
+    <string name="webdav_backup_limit">WebDAV Backup Retention</string>
+    <string name="webdav_backup_limit_summary">After a new backup is uploaded, keep only the most recent N backups; leave blank for unlimited (no automatic cleanup)</string>
+    <string name="webdav_backup_limit_unlimited">Unlimited</string>
     <string name="webdav_application_authorization_error">Fail to authorize WebDAV application</string>
     <string name="webdav_failure_invalid_url">WebDAV address is empty or invalid</string>
     <string name="webdav_failure_credentials_empty">WebDAV account and password are empty</string>
