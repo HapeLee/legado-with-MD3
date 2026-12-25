@@ -70,6 +70,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,7 +83,11 @@ import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.Bookmark
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.isLocalTxt
+import io.legado.app.domain.model.ChapterSourceOverride
 import io.legado.app.ui.book.read.ReadMenuSourceDropdown
+import io.legado.app.ui.book.read.ReadMenuSingleChapterBadge
+import io.legado.app.ui.book.read.readMenuSourceContent
+import io.legado.app.ui.book.read.readMenuSourceDescription
 import io.legado.app.ui.book.toc.DownloadState
 import io.legado.app.ui.book.toc.TocBookmarkItemUi
 import io.legado.app.ui.book.toc.TocEffect
@@ -150,6 +155,8 @@ fun ReaderBookSheetRoute(
     sourceActions: ReaderBookSourceActions? = null,
     /** 当前章是否可付费；决定书源菜单里「章节付费」是否出现，与顶栏同一判定。 */
     chapterPayable: Boolean = false,
+    chapterSource: ChapterSourceOverride? = null,
+    restoringChapterSource: Boolean = false,
     /**
      * 「本地目录规则」：只对本地 txt 书出现，由宿主导航到规则预览页；应用结果走书页结果通道
      * 回灌阅读页，规则保存后本面板会随 `bookRepository.flowBook` 自动刷新。
@@ -229,6 +236,8 @@ fun ReaderBookSheetRoute(
         onToggleReadUrlInBrowser = onToggleReadUrlInBrowser,
         sourceActions = sourceActions,
         chapterPayable = chapterPayable,
+        chapterSource = chapterSource,
+        restoringChapterSource = restoringChapterSource,
     )
 }
 
@@ -254,6 +263,8 @@ private fun ReaderBookSheet(
     onToggleReadUrlInBrowser: () -> Unit = {},
     sourceActions: ReaderBookSourceActions? = null,
     chapterPayable: Boolean = false,
+    chapterSource: ChapterSourceOverride? = null,
+    restoringChapterSource: Boolean = false,
 ) {
     val initialPage = initialTab.ordinal
     val pagerState = rememberPagerState(initialPage = initialPage) { ReaderBookSheetTab.entries.size }
@@ -297,6 +308,8 @@ private fun ReaderBookSheet(
                 onToggleReadUrlInBrowser = onToggleReadUrlInBrowser,
                 sourceActions = sourceActions,
                 chapterPayable = chapterPayable,
+                chapterSource = chapterSource,
+                restoringChapterSource = restoringChapterSource,
             )
         }
         CardTabRow(
@@ -385,11 +398,11 @@ private fun ReaderBookSheet(
     )
 }
 
+@Stable
 data class ReaderBookSourceActions(
     val onLogin: () -> Unit = {},
     val onPay: () -> Unit = {},
-    val onEdit: () -> Unit = {},
-    val onDisable: () -> Unit = {},
+    val onRestore: () -> Unit = {},
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -402,11 +415,13 @@ internal fun ReaderBookHeader(
     onToggleReadUrlInBrowser: (() -> Unit)? = null,
     sourceActions: ReaderBookSourceActions? = null,
     chapterPayable: Boolean = false,
+    chapterSource: ChapterSourceOverride? = null,
+    restoringChapterSource: Boolean = false,
 ) {
     val current = ((book?.durChapterIndex ?: -1) + 1).coerceAtLeast(0)
     val total = book?.totalChapterNum?.coerceAtLeast(0) ?: 0
     val isLocal = book?.isLocal == true
-    var sourceMenuExpanded by remember { mutableStateOf(false) }
+    var sourceMenuExpanded by remember(book?.bookUrl, chapterSource) { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
@@ -467,28 +482,45 @@ internal fun ReaderBookHeader(
                     text = if (total > 0) "$current / $total" else "--",
                 )
             }
-            if (!isLocal && sourceActions != null && !book?.originName.isNullOrBlank()) {
+            if (!isLocal && sourceActions != null && book != null) {
+                val menuContent = readMenuSourceContent(
+                    chapterSource != null,
+                    !bookSource?.loginUrl.isNullOrBlank(),
+                    chapterPayable,
+                )
+                val description = if (chapterSource != null) {
+                    readMenuSourceDescription(book.originName, chapterSource.originName)
+                } else book.originName
                 Box {
-                    AppText(
-                        text = book.originName,
+                    Row(
                         modifier = Modifier
-                            .clickable { sourceMenuExpanded = true }
-                            .padding(top = 4.dp),
-                        style = LegadoTheme.typography.labelSmall,
-                        color = LegadoTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                            .heightIn(min = 48.dp)
+                            .clickable(enabled = menuContent.hasContent) { sourceMenuExpanded = true }
+                            .semantics(mergeDescendants = true) { contentDescription = description },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        AppText(
+                            text = chapterSource?.originName ?: book.originName,
+                            modifier = Modifier.weight(1f, fill = false).clearAndSetSemantics { },
+                            style = LegadoTheme.typography.labelSmall,
+                            color = LegadoTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (chapterSource != null) ReadMenuSingleChapterBadge()
+                    }
                     ReadMenuSourceDropdown(
                         expanded = sourceMenuExpanded,
                         modifier = Modifier.matchParentSize(),
                         onDismissRequest = { sourceMenuExpanded = false },
                         bookSource = bookSource,
+                        chapterSource = chapterSource,
+                        restoring = restoringChapterSource,
                         payVisible = chapterPayable,
                         onLogin = sourceActions.onLogin,
                         onPay = sourceActions.onPay,
-                        onEdit = sourceActions.onEdit,
-                        onDisable = sourceActions.onDisable,
+                        onRestore = sourceActions.onRestore,
                     )
                 }
             }

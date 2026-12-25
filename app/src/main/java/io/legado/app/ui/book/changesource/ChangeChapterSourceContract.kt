@@ -91,9 +91,25 @@ sealed interface ChangeChapterSourceIntent {
     data class ApplyScope(val selection: ScopeSelection) : ChangeChapterSourceIntent
 }
 
+/** 面板打开时的目标章；与候选源目录中的章节地址、阅读器之后翻到的位置无关。 */
+@Immutable
+data class ChapterSourceTarget(
+    val bookUrl: String,
+    val chapterIndex: Int,
+    val chapterTitle: String,
+    val chapterUrl: String,
+    val defaultOrigin: String,
+)
+
 sealed interface ChangeChapterSourceEffect {
-    data class ReplaceContent(val content: String) : ChangeChapterSourceEffect
+    data class RestoreDefault(val target: ChapterSourceTarget) : ChangeChapterSourceEffect
+    data class ReplaceContent(
+        val target: ChapterSourceTarget,
+        val content: String,
+        val origin: String,
+        val originName: String,
+        val themeFingerprint: String?,
+    ) : ChangeChapterSourceEffect
     data class ShowToastResource(@androidx.annotation.StringRes val messageRes: Int) : ChangeChapterSourceEffect
     data class ShowToast(val message: String) : ChangeChapterSourceEffect
-    data object Dismiss : ChangeChapterSourceEffect
 }
