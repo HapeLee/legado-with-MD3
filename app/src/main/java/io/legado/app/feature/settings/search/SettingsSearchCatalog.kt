@@ -224,6 +224,7 @@ object SettingsSearchCatalog {
         SettingsSearchItem("backup.sync_book_progress_plus_t", SettingsSearchPage.Backup, R.string.sync_book_progress_plus_t, groupIndex = 0, groupTitleRes = R.string.web_dav_set, descriptionRes = R.string.sync_book_progress_plus_s, parentId = "backup.sync_book_progress_t"),
         SettingsSearchItem("backup.auto_check_new_backup_t", SettingsSearchPage.Backup, R.string.auto_check_new_backup_t, groupIndex = 0, groupTitleRes = R.string.web_dav_set, descriptionRes = R.string.auto_check_new_backup_s),
         SettingsSearchItem("backup.backup_sync_mode", SettingsSearchPage.Backup, R.string.backup_sync_mode, groupIndex = 0, groupTitleRes = R.string.web_dav_set, descriptionRes = R.string.backup_sync_mode_summary),
+        SettingsSearchItem("backup.webdav_backup_limit", SettingsSearchPage.Backup, R.string.webdav_backup_limit, groupIndex = 0, groupTitleRes = R.string.web_dav_set, descriptionRes = R.string.webdav_backup_limit_summary),
         SettingsSearchItem("backup.backup_path", SettingsSearchPage.Backup, R.string.backup_path, groupIndex = 0, groupTitleRes = R.string.backup_restore),
         SettingsSearchItem("backup.backup", SettingsSearchPage.Backup, R.string.backup, groupIndex = 0, groupTitleRes = R.string.backup_restore, descriptionRes = R.string.backup_summary),
         SettingsSearchItem("backup.restore", SettingsSearchPage.Backup, R.string.restore, groupIndex = 0, groupTitleRes = R.string.backup_restore, descriptionRes = R.string.restore_summary),

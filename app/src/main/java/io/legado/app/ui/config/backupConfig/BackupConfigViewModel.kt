@@ -174,6 +174,8 @@ class BackupConfigViewModel(
             is BackupConfigIntent.SetWebDavDir -> update { it.copy(webDavDir = intent.value) }
             is BackupConfigIntent.SetWebDavDeviceName ->
                 update { it.copy(webDavDeviceName = intent.value) }
+            is BackupConfigIntent.SetWebDavBackupLimit ->
+                update { it.copy(webDavBackupLimit = intent.value.coerceAtLeast(0)) }
             is BackupConfigIntent.SetSyncBookProgress -> setSyncBookProgress(intent.value)
             is BackupConfigIntent.SetSyncBookProgressPlus ->
                 update { it.copy(syncBookProgressPlus = intent.value) }
