@@ -143,6 +143,7 @@ class App : Application(), SingletonImageLoader.Factory {
             configStore = get(),
             readSettingsGateway = get(),
         )
+        ReadBookConfig.preloadStyleConfig()
         if (legacyLanguage != null) {
             get<AppLocaleGateway>().migrateLegacyLanguage(legacyLanguage)
         }
@@ -180,7 +181,6 @@ class App : Application(), SingletonImageLoader.Factory {
             }
         }
         super.onCreate()
-        FirebaseManager.init(this)
         CrashHandler(this)
         if (isDebuggable) {
             ThreadUtils.setThreadAssertsDisabledForTesting(true)
@@ -217,12 +217,12 @@ class App : Application(), SingletonImageLoader.Factory {
                     withContext(Main) { ThemeConfigStore.initNightMode() }
                 }
         }
+        // 只保留轻量的同步基础初始化；Firebase、日志设备信息（WebView UA 会拉起
+        // WebView 进程）、Cronet 预下载、数据库/缓存清理、简繁词典、WebDAV 同步等
+        // 较重工作全部等首帧绘制开始后再做，避免和启动主线程抢 CPU / 磁盘。
         Coroutine.async {
             LogUtils.init(this@App)
             LogUtils.d("App", "onCreate")
-            LogUtils.logDeviceInfo()
-            //预下载Cronet so
-            Cronet.preDownload()
             createNotificationChannels()
             LiveEventBus.config()
                 .lifecycleObserverAlwaysActive(true)
@@ -235,6 +235,13 @@ class App : Application(), SingletonImageLoader.Factory {
             launch { installGmsTlsProvider(appCtx) }
             //初始化封面
             BookCover.toString()
+        }
+        Coroutine.async {
+            awaitMainFirstFrameOrTimeout()
+            FirebaseManager.init(this@App)
+            LogUtils.logDeviceInfo()
+            //预下载Cronet so
+            Cronet.preDownload()
             //清除过期数据
             appDb.cacheDao.clearDeadline(System.currentTimeMillis())
             if (getPrefBoolean(PreferKey.autoClearExpired, true)) {
@@ -389,10 +396,22 @@ class App : Application(), SingletonImageLoader.Factory {
     }
 
     companion object {
-        init {
-            if (BuildConfig.DEBUG) {
-                System.setProperty("kotlinx.coroutines.debug", "on")
-            }
+        private val mainFirstFrame = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+        /** 主界面首帧开始绘制时通知，释放延后的启动维护任务。 */
+        fun notifyMainFirstFrame() {
+            mainFirstFrame.complete(Unit)
+        }
+
+        /** 供 MainActivity 等首帧后再做自己的启动后置任务（WebDAV 同步、自动刷新目录）。 */
+        suspend fun awaitMainFirstFrameForStartup() {
+            awaitMainFirstFrameOrTimeout()
+        }
+
+        private suspend fun awaitMainFirstFrameOrTimeout() {
+            kotlinx.coroutines.withTimeoutOrNull(3000) { mainFirstFrame.await() }
+            // 首帧绘制遍历进行中，稍让出 120ms 再启动后置维护，避免抢渲染线程。
+            kotlinx.coroutines.delay(120)
         }
     }
 

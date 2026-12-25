@@ -112,6 +112,14 @@ object LogUtils {
     }
 
     fun logDeviceInfo() {
+        // 未开启日志记录时不采集设备信息：WebSettings.getDefaultUserAgent 会拉起
+        // Chromium WebView 进程并占用数百毫秒 CPU，是冷启动卡顿的重要来源之一。
+        if (!org.koin.core.context.GlobalContext.get()
+                .get<io.legado.app.domain.gateway.OtherSettingsGateway>()
+                .currentSettings.recordLog
+        ) {
+            return
+        }
         d("DeviceInfo") {
             buildString {
                 kotlin.runCatching {
