@@ -6,12 +6,11 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -45,7 +44,6 @@ fun SearchSourceSection(
     modifier: Modifier = Modifier,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
-    sourceSectionIndex: Int = 0,
     qualityMaskForBook: (SearchBook) -> Boolean = { false },
 ) {
     if (items.isEmpty()) return
@@ -58,20 +56,21 @@ fun SearchSourceSection(
                 .padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AppText(
-                text = sourceName,
-                style = LegadoTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            TextCard(
-                text = "${items.size}",
-                modifier = Modifier
-                    .padding(start = 12.dp)
-            )
-
-            Spacer(modifier = Modifier.weight(1f))
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AppText(
+                    text = sourceName,
+                    modifier = Modifier.weight(1f, fill = false),
+                    style = LegadoTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                TextCard(text = "${items.size}")
+            }
 
             if (onViewAll != null) {
                 SmallTonalButton(
@@ -91,13 +90,13 @@ fun SearchSourceSection(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = adaptiveHorizonalPadding(),
         ) {
-            itemsIndexed(
+            items(
                 items = items,
-                key = { index, item -> "${item.book.origin}:${item.book.bookUrl}:$index" }
-            ) { index, item ->
+                key = { it.book.bookUrl }
+            ) { item ->
                 val sharedCoverKey = bookCoverSharedElementKey(
                     item.book.bookUrl,
-                    "search_source:$sourceSectionIndex:$index"
+                    "search_source:${item.book.origin}"
                 )
                 val qualityMasked = qualityMaskForBook(item.book)
                 SearchBookGridItem(
