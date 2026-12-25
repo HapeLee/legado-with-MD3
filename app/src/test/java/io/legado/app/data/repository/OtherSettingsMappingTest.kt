@@ -25,6 +25,20 @@ class OtherSettingsMappingTest {
     }
 
     @Test
+    fun `启动检查更新显式开关双向写入后可读回`() {
+        for (enabled in listOf(true, false)) {
+            val values = captureAtomicUpdateValues(
+                current = OtherSettings(autoCheckUpdateOnStart = !enabled),
+                read = { it.toOtherSettings() },
+                toPrefMap = OtherSettings::toPrefMap,
+                transform = { it.copy(autoCheckUpdateOnStart = enabled) },
+            )
+            assertEquals(mapOf(PreferKey.autoCheckUpdateOnStart to enabled), values)
+            assertEquals(enabled, values.toTestPreferences().toOtherSettings().autoCheckUpdateOnStart)
+        }
+    }
+
+    @Test
     fun `默认书籍目录 nullable 删除走真实原子路径`() {
         val values = captureAtomicUpdateValues(
             current = OtherSettings(defaultBookTreeUri = "content://old"),

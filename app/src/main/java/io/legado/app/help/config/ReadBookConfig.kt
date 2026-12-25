@@ -11,10 +11,12 @@ import io.legado.app.data.entities.HighlightRule
 import io.legado.app.data.repository.ReadStyleConfigStore
 import io.legado.app.domain.gateway.ReadSettingsGateway
 import io.legado.app.domain.model.settings.ReadSettings
+import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.model.ReadSessionState
 import io.legado.app.utils.GSON
 import io.legado.app.utils.fromJsonObject
 import io.legado.app.utils.hexString
+import kotlinx.coroutines.Dispatchers
 import splitties.init.appCtx
 import java.util.UUID
 
@@ -41,10 +43,14 @@ object ReadBookConfig {
     ) {
         this.configStore = configStore
         this.readSettingsGateway = readSettingsGateway
-        configStore.initConfigs()
-        configStore.initShareConfig()
     }
 
+    /** 直接在 IO 调度预热，不排队等待主线程；若阅读器抢先读，仍由 store 同步兜底。 */
+    fun preloadStyleConfig() {
+        Coroutine.async(executeContext = Dispatchers.IO) {
+            configStore.preload()
+        }
+    }
 
     const val configFileName = "readConfig.json"
     const val shareConfigFileName = "shareReadConfig.json"
