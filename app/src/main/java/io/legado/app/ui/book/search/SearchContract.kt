@@ -22,6 +22,7 @@ import kotlinx.collections.immutable.persistentSetOf
 data class SearchResultItemUi(
     val book: SearchBook,
     val shelfState: BookShelfState = BookShelfState.NOT_IN_SHELF,
+    val sourceCount: Int = book.origins.size,
 )
 
 @Stable
@@ -64,7 +65,9 @@ data class SearchUiState(
     val isSourceScope: Boolean = false,
     val matchMode: MatchMode = MatchMode.DEFAULT,
     val isSearching: Boolean = false,
+    val isPaused: Boolean = false,
     val isManualStop: Boolean = false,
+    val searchFailed: Boolean = false,
     val hasMore: Boolean = true,
     val processedSources: Int = 0,
     val totalSources: Int = 0,
