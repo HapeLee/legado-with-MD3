@@ -32,6 +32,12 @@ import org.apache.commons.text.StringEscapeUtils
 import org.koin.core.context.GlobalContext
 import splitties.init.appCtx
 import kotlin.coroutines.coroutineContext
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+
+internal object PreviewChapterContent : AbstractCoroutineContextElement(Key) {
+    object Key : CoroutineContext.Key<PreviewChapterContent>
+}
 
 /**
  * 获取正文
@@ -174,7 +180,9 @@ object BookContent {
             if (!title.isNullOrBlank()) {
                 val image = AppPattern.imgRegex.find(title)
                 val chapterTitle = image?.groupValues?.get(1)?.ifEmpty { bookChapter.title } ?: title
-                BookHelp.applySourceChapterTitle(book, bookChapter, chapterTitle, image?.groupValues?.get(2), theme)
+                if (coroutineContext[PreviewChapterContent.Key] == null) {
+                    BookHelp.applySourceChapterTitle(book, bookChapter, chapterTitle, image?.groupValues?.get(2), theme)
+                }
             }
         }
         //全文替换

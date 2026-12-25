@@ -1,5 +1,7 @@
 package io.legado.app.ui.widget.components.menu
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -658,9 +660,11 @@ private fun LegacyActions(
     trigger: @Composable AppMenuTriggerScope.() -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var openParentId by remember { mutableStateOf<String?>(null) }
     val isOpen = embeddedExpanded ?: expanded
     val dismissMenu = {
         expanded = false
+        openParentId = null
         onDismissRequest()
     }
     val scope = remember { AppMenuTriggerScopeImpl(Modifier) { expanded = true } }
@@ -687,41 +691,66 @@ private fun LegacyActions(
             expanded = isOpen && enabled,
             onDismissRequest = dismissMenu,
         ) { dismiss ->
-            groups.forEachIndexed { groupIndex, group ->
-                group.actions.forEachIndexed { actionIndex, action ->
-                    if (group.dividerBeforeAt(actionIndex, groupIndex)) PillDivider()
+            // 没有原生级联能力的引擎也提供真正的二级菜单：点击带子项的父项切到
+            // 子项列表，顶部一项作为返回入口，而不是把父子平铺成一长串。
+            val activeParent = openParentId?.let { id ->
+                groups.firstNotNullOfOrNull { group ->
+                    group.actions.firstOrNull { it.id == id && it.children.isNotEmpty() }
+                }
+            }
+            if (activeParent != null) {
+                RoundDropdownMenuItem(
+                    text = activeParent.label,
+                    leadingIcon = {
+                        AppIcon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = null,
+                        )
+                    },
+                    onClick = { openParentId = null },
+                )
+                PillDivider()
+                activeParent.children.forEach { child ->
                     RoundDropdownMenuItem(
-                        text = action.label,
-                        // destructive 必须落成文字色：本分支的 contentColor 同时染文字与 leadingIcon。
-                        color = if (action.destructive) LegadoTheme.colorScheme.error
+                        text = child.label,
+                        color = if (child.destructive) LegadoTheme.colorScheme.error
                         else Color.Unspecified,
-                        enabled = action.enabled,
-                        isSelected = action.selected || action.checked == true,
-                        modifier = Modifier.semantics {
-                            selected = action.selected || action.checked == true
-                        },
-                        leadingIcon = action.icon?.let { vector ->
-                            { AppIcon(imageVector = vector, contentDescription = null) }
-                        },
+                        enabled = child.enabled,
+                        isSelected = child.selected || child.checked == true,
+                        modifier = Modifier
+                            .padding(start = 16.dp)
+                            .semantics { selected = child.selected || child.checked == true },
                         onClick = {
+                            openParentId = null
                             dismiss()
-                            onAction(action.id)
+                            onAction(child.id)
                         },
                     )
-                    // Material 没有级联弹层：子项平铺为缩进项，保证 ID 与回调不被静默丢弃。
-                    action.children.forEach { child ->
+                }
+            } else {
+                groups.forEachIndexed { groupIndex, group ->
+                    group.actions.forEachIndexed { actionIndex, action ->
+                        if (group.dividerBeforeAt(actionIndex, groupIndex)) PillDivider()
                         RoundDropdownMenuItem(
-                            text = child.label,
-                            color = if (child.destructive) LegadoTheme.colorScheme.error
+                            text = action.label,
+                            // destructive 必须落成文字色：本分支的 contentColor 同时染文字与 leadingIcon。
+                            color = if (action.destructive) LegadoTheme.colorScheme.error
                             else Color.Unspecified,
-                            enabled = child.enabled,
-                            isSelected = child.selected || child.checked == true,
-                            modifier = Modifier
-                                .padding(start = 16.dp)
-                                .semantics { selected = child.selected || child.checked == true },
+                            enabled = action.enabled,
+                            isSelected = action.selected || action.checked == true,
+                            modifier = Modifier.semantics {
+                                selected = action.selected || action.checked == true
+                            },
+                            leadingIcon = action.icon?.let { vector ->
+                                { AppIcon(imageVector = vector, contentDescription = null) }
+                            },
                             onClick = {
-                                dismiss()
-                                onAction(child.id)
+                                if (action.children.isNotEmpty()) {
+                                    openParentId = action.id
+                                } else {
+                                    dismiss()
+                                    onAction(action.id)
+                                }
                             },
                         )
                     }

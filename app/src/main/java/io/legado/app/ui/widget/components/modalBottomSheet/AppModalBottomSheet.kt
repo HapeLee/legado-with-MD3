@@ -2,6 +2,8 @@ package io.legado.app.ui.widget.components.modalBottomSheet
 
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -111,6 +113,11 @@ import ui.feice.mochi.theme.MochiTheme
 
 private val MochiModalTopShape = ContinuousRoundedRectangle(32.dp, 32.dp, 0.dp, 0.dp, MochiContinuity)
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private object CompactSheetMotion : MotionScheme by MotionScheme.expressive() {
+    override fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> = tween(300)
+}
+
 /**
  * 玻璃 / 窗口 sheet 的内容包装。窗口级 sheet 的内容继承调用点 locals、但不在 root host
  * 中，必须清掉宿主信号避免子菜单注册到画不到的地方；玻璃 sheet 与 root host 同根，保留
@@ -182,6 +189,8 @@ fun AppModalBottomSheet(
     sheetGesturesEnabled: Boolean = true,
     mochiLayout: MochiSheetLayout = MochiSheetLayout.HalfScreen,
     windowPresentation: Boolean = false,
+    retainExpansion: Boolean = false,
+    compactMotion: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colorScheme = LocalLegadoThemeColors.current.colorScheme
@@ -386,11 +395,13 @@ fun AppModalBottomSheet(
             }
         }
         ComposeEngine.Oxygen, ComposeEngine.Material, ComposeEngine.Mochi, ComposeEngine.Coui -> {
+            // 书源编辑覆盖时让出独立窗口，但保留原面板的位置，返回无需从底部重新滑入。
+            if (!show && !retainExpansion) return
+            val sheetState = rememberBottomSheetState(
+                initialValue = Hidden,
+                enabledValues = setOf(Hidden, Expanded)
+            )
             if (show) {
-                val sheetState = rememberBottomSheetState(
-                    initialValue = Hidden,
-                    enabledValues = setOf(Hidden, Expanded)
-                )
                 val density = LocalDensity.current
                 val maxHeight = with(density) {
                     val containerHeight = LocalWindowInfo.current.containerSize.height.toDp()
@@ -400,7 +411,7 @@ fun AppModalBottomSheet(
                 MaterialExpressiveTheme(
                     colorScheme = colorScheme,
                     typography = Typography(),
-                    motionScheme = MotionScheme.expressive(),
+                    motionScheme = if (compactMotion) CompactSheetMotion else MotionScheme.expressive(),
                     shapes = Shapes()
                 ) {
                     ModalBottomSheet(
@@ -439,7 +450,11 @@ fun AppModalBottomSheet(
                                         }
                                         .heightIn(max = maxHeight)
                                         .let { contentModifier ->
-                                            if (animateContentSize) contentModifier.animateContentSize() else contentModifier
+                                            when {
+                                                !animateContentSize -> contentModifier
+                                                compactMotion -> contentModifier.animateContentSize(tween(180))
+                                                else -> contentModifier.animateContentSize()
+                                            }
                                         }
                                         .then(modifier)
                                 ) {
@@ -457,7 +472,6 @@ fun AppModalBottomSheet(
                                             textAlign = TextAlign.Center,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 56.dp)
                                         )
                                     }
 
@@ -484,32 +498,43 @@ private fun SheetHeader(
     titleContent: @Composable (String) -> Unit,
 ) {
     if (title.isNullOrEmpty() && startAction == null && endAction == null) return
-    Box(
+    Layout(
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 16.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (startAction != null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .let { if (contentPaddingEnabled) it else it.padding(start = 16.dp) },
-            ) {
-                startAction()
+        content = {
+            Box {
+                if (startAction != null) {
+                    Box(if (contentPaddingEnabled) Modifier else Modifier.padding(start = 16.dp)) {
+                        startAction()
+                    }
+                }
             }
-        }
-
-        if (!title.isNullOrEmpty()) titleContent(title)
-
-        if (endAction != null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .let { if (contentPaddingEnabled) it else it.padding(end = 16.dp) },
-            ) {
-                endAction()
+            Box {
+                if (endAction != null) {
+                    Box(if (contentPaddingEnabled) Modifier else Modifier.padding(end = 16.dp)) {
+                        endAction()
+                    }
+                }
             }
+            Box { if (!title.isNullOrEmpty()) titleContent(title) }
+        },
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val gap = 4.dp.roundToPx()
+        val actions = Constraints(maxWidth = (width / 2 - gap).coerceAtLeast(0), maxHeight = constraints.maxHeight)
+        val start = measurables[0].measure(actions)
+        val end = measurables[1].measure(actions)
+        // 两侧按钮数量可能不对称。优先居中，窄屏仅向空闲的一侧移动标题。
+        val left = start.width + gap
+        val right = width - end.width - gap
+        val label = measurables[2].measure(actions.copy(maxWidth = (right - left).coerceAtLeast(0)))
+        val height = constraints.constrainHeight(maxOf(start.height, end.height, label.height))
+        layout(width, height) {
+            start.placeRelative(0, (height - start.height) / 2)
+            end.placeRelative(width - end.width, (height - end.height) / 2)
+            val x = ((width - label.width) / 2).coerceAtMost(right - label.width).coerceAtLeast(left)
+            label.placeRelative(x, (height - label.height) / 2)
         }
     }
 }
@@ -544,7 +569,7 @@ private fun declarativeSheetHeader(
     endActions.none { it.menu.isNotEmpty() }
 
 /**
- * 一至多颗声明式操作。单颗不加额外间距，多颗按 4dp 紧凑排列——与各引擎顶栏按钮的间距口径一致。
+ * 一至多颗声明式操作。多颗之间保留 8dp 间距，避免按钮紧贴难以区分和点击。
  */
 @Composable
 private fun SheetActions(actions: List<SheetAction>) {
@@ -553,7 +578,7 @@ private fun SheetActions(actions: List<SheetAction>) {
         return
     }
     Row(
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         actions.forEach { SheetActionButton(it) }
@@ -600,7 +625,7 @@ private fun SheetActionButton(action: SheetAction) {
                 groups = remember(action.menu) { action.menu.toAppActionGroups() },
                 onAction = { id ->
                     menuExpanded = false
-                    action.menu.firstOrNull { it.id == id }?.onClick?.invoke()
+                    action.menu.findLeafAction(id)?.onClick?.invoke()
                 },
                 anchor = AppMenuAnchor.Row,
                 title = action.contentDescription ?: action.text,
@@ -612,19 +637,30 @@ private fun SheetActionButton(action: SheetAction) {
     }
 }
 
+private fun ImmutableList<SheetMenuAction>.findLeafAction(id: String): SheetMenuAction? {
+    for (item in this) {
+        if (item.id == id && item.children.isEmpty()) return item
+        item.children.findLeafAction(id)?.let { return it }
+    }
+    return null
+}
+
+private fun SheetMenuAction.toAppAction(): AppAction =
+    AppAction(
+        id = id,
+        label = label,
+        enabled = enabled,
+        checked = checked,
+        dividerBefore = dividerBefore,
+        icon = icon,
+        children = children.map { it.toAppAction() }.toImmutableList(),
+    )
+
 private fun ImmutableList<SheetMenuAction>.toAppActionGroups(): ImmutableList<AppActionGroup> =
     persistentListOf(
         AppActionGroup(
             id = "sheet_action_menu",
-            actions = map { item ->
-                AppAction(
-                    id = item.id,
-                    label = item.label,
-                    enabled = item.enabled,
-                    checked = item.checked,
-                    icon = item.icon,
-                )
-            }.toImmutableList(),
+            actions = map { item -> item.toAppAction() }.toImmutableList(),
         ),
     )
 

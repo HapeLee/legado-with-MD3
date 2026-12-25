@@ -7,6 +7,7 @@ import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.data.repository.SearchRepository
 import io.legado.app.domain.gateway.ChangeSourceSettingsGateway
+import io.legado.app.domain.model.BookSearchScope
 import io.legado.app.domain.model.settings.ChangeSourceSettings
 import io.legado.app.domain.usecase.ChangeSourceSearchEvent
 import io.legado.app.domain.usecase.ChangeSourceSearchUseCase
@@ -304,10 +305,13 @@ class ChangeChapterSourceViewModel(
             if (removedResults.isNotEmpty()) {
                 searchRepository.deleteSearchBooks(removedResults)
             }
+            val parts = withContext(Dispatchers.IO) {
+                changeSourceSearchUseCase.sources(BookSearchScope(scope.toString()))
+            }
             changeSourceSearchUseCase.search(
                 name = book.name,
                 author = book.author,
-                scope = scope,
+                parts = parts,
                 oldBook = book,
                 fromReadBookActivity = true,
             ).collect { event ->
@@ -324,6 +328,8 @@ class ChangeChapterSourceViewModel(
                             )
                         }
                     }
+
+                    is ChangeSourceSearchEvent.SourceResolved -> Unit
 
                     is ChangeSourceSearchEvent.Result -> {
                         searchResults.add(event.searchBook)

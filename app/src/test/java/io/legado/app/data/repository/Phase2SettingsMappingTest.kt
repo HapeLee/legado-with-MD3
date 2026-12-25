@@ -64,6 +64,7 @@ class Phase2SettingsMappingTest {
                 base.copy(migrateAuthor = false),
                 base.copy(migrateReadConfig = false),
                 base.copy(deleteDownloadedChapters = true),
+                base.copy(sortMode = io.legado.app.domain.model.ChangeSourceSortMode.WORD_COUNT_DESC),
             ),
             toPrefMap = ChangeSourceSettings::toPrefMap,
             fromPreferences = Preferences::toChangeSourceSettings,

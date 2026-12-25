@@ -3,6 +3,8 @@ package io.legado.app.data.repository
 import androidx.datastore.preferences.core.Preferences
 import io.legado.app.data.local.preferences.LocalPreferencesKeys
 import io.legado.app.domain.gateway.ChangeSourceSettingsGateway
+import io.legado.app.domain.model.ChapterMatchMode
+import io.legado.app.domain.model.ChangeSourceSortMode
 import io.legado.app.domain.model.settings.ChangeSourceSettings
 import io.legado.app.domain.usecase.ChangeSourceMigrationOptions
 import io.legado.app.help.config.AppConfigStore
@@ -50,8 +52,16 @@ internal fun Preferences.toChangeSourceSettings() = ChangeSourceSettings(
     coverSearchScope = compatDsString(LocalPreferencesKeys.CHANGE_COVER_SEARCH_SCOPE.name).orEmpty(),
     checkAuthor = compatDsBoolean(LocalPreferencesKeys.CHANGE_SOURCE_CHECK_AUTHOR.name) ?: false,
     loadInfo = compatDsBoolean(LocalPreferencesKeys.CHANGE_SOURCE_LOAD_INFO.name) ?: false,
-    loadToc = compatDsBoolean(LocalPreferencesKeys.CHANGE_SOURCE_LOAD_TOC.name) ?: false,
+    loadToc = compatDsBoolean(LocalPreferencesKeys.CHANGE_SOURCE_LOAD_TOC.name) ?: true,
     loadWordCount = compatDsBoolean(LocalPreferencesKeys.CHANGE_SOURCE_LOAD_WORD_COUNT.name) ?: false,
+    chapterMatchMode = compatDsString(KEY_CHAPTER_MATCH_MODE)
+        ?.toIntOrNull()
+        ?.let(ChapterMatchMode::of)
+        ?: ChapterMatchMode.TITLE,
+    sortMode = compatDsString(KEY_SORT_MODE)
+        ?.toIntOrNull()
+        ?.let(ChangeSourceSortMode::of)
+        ?: ChangeSourceSortMode.DEFAULT,
     migrateChapters = compatDsBoolean(KEY_MIGRATE_CHAPTERS) ?: true,
     migrateReadingProgress = compatDsBoolean(KEY_MIGRATE_READING_PROGRESS) ?: true,
     migrateGroup = compatDsBoolean(KEY_MIGRATE_GROUP) ?: true,
@@ -70,6 +80,8 @@ internal fun ChangeSourceSettings.toPrefMap(): Map<String, Any?> = mapOf(
     LocalPreferencesKeys.CHANGE_SOURCE_LOAD_INFO.name to loadInfo,
     LocalPreferencesKeys.CHANGE_SOURCE_LOAD_TOC.name to loadToc,
     LocalPreferencesKeys.CHANGE_SOURCE_LOAD_WORD_COUNT.name to loadWordCount,
+    KEY_CHAPTER_MATCH_MODE to chapterMatchMode.value,
+    KEY_SORT_MODE to sortMode.value,
     KEY_MIGRATE_CHAPTERS to migrateChapters,
     KEY_MIGRATE_READING_PROGRESS to migrateReadingProgress,
     KEY_MIGRATE_GROUP to migrateGroup,
@@ -81,6 +93,8 @@ internal fun ChangeSourceSettings.toPrefMap(): Map<String, Any?> = mapOf(
     KEY_DELETE_DOWNLOADED_CHAPTERS to deleteDownloadedChapters,
 )
 
+private const val KEY_CHAPTER_MATCH_MODE = "chapterMatchMode"
+private const val KEY_SORT_MODE = "changeSourceSortMode"
 private const val KEY_MIGRATE_CHAPTERS = "migrateChapters"
 private const val KEY_MIGRATE_READING_PROGRESS = "migrateReadingProgress"
 private const val KEY_MIGRATE_GROUP = "migrateGroup"
