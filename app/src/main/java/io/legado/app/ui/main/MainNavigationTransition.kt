@@ -126,7 +126,7 @@ private fun scaleTransform(direction: Int, swipeEdge: Int?): ContentTransform {
 
 internal class NavigationPageSceneDecorator(private val displayLeft: FloatState) : SceneDecoratorStrategy<NavKey> {
     override fun SceneDecoratorStrategyScope<NavKey>.decorateScene(scene: Scene<NavKey>): Scene<NavKey> {
-        if (scene is ListDetailScene || scene.entries.size != 1 ||
+        if (scene is ListDetailScene || (scene.entries.size != 1 && scene !is HomeSearchScene) ||
             scene.metadata[NavDisplay.TransitionKey] != null ||
             scene.metadata[NavDisplay.PopTransitionKey] != null ||
             scene.metadata[NavDisplay.PredictivePopTransitionKey] != null

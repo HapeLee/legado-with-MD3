@@ -107,11 +107,13 @@ fun GroupManageSheet(
     }
 
     var listData by remember { mutableStateOf(groups) }
+    var orderChanged by remember { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
     val reorderableState = rememberReorderableLazyGridState(gridState) { from, to ->
         listData = listData.toMutableList().apply {
             move(from.index, to.index)
         }
+        orderChanged = true
     }
 
     LaunchedEffect(groups) {
@@ -120,8 +122,9 @@ fun GroupManageSheet(
         }
     }
 
-    LaunchedEffect(reorderableState.isAnyItemDragging) {
-        if (!reorderableState.isAnyItemDragging) {
+    LaunchedEffect(reorderableState.isAnyItemDragging, orderChanged) {
+        if (orderChanged && !reorderableState.isAnyItemDragging) {
+            orderChanged = false
             val updatedGroups = listData.mapIndexed { index, group ->
                 group.copy(order = index)
             }

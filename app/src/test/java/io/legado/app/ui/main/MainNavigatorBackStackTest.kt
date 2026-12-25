@@ -42,6 +42,38 @@ class MainNavigatorBackStackTest {
      * 只是 backStack 原封不动，用户点入口「什么都没发生」。这条用例把该静默失效钉死。
      */
     @Test
+    fun `backup config opened from home returns to home instead of settings`() {
+        val backStack = mutableListOf<NavKey>(MainRouteHome)
+
+        MainNavigator.navigateToRoute(backStack, MainRouteSettingsBackup)
+
+        assertEquals(listOf(MainRouteHome, MainRouteSettingsBackup), backStack)
+    }
+
+    @Test
+    fun `backup config opened from settings keeps settings as parent`() {
+        val backStack = mutableListOf<NavKey>(MainRouteHome, MainRouteSettings)
+
+        MainNavigator.navigateToRoute(backStack, MainRouteSettingsBackup)
+
+        assertEquals(
+            listOf(MainRouteHome, MainRouteSettings, MainRouteSettingsBackup),
+            backStack,
+        )
+    }
+
+    @Test
+    fun `source edit overlay opened from reader stays above reader`() {
+        val reader = MainRouteReadBook(bookUrl = "book-url", sharedCoverKey = "shelf-cover")
+        val editor = MainRouteBookSourceEditOverlay("https://example.com/source")
+        val backStack = mutableListOf<NavKey>(MainRouteHome, reader)
+
+        MainNavigator.navigateToRoute(backStack, editor)
+
+        assertEquals(listOf(MainRouteHome, reader, editor), backStack)
+    }
+
+    @Test
     fun `cache maintenance is pushed on top of download cache settings`() {
         val backStack = mutableListOf<NavKey>(
             MainRouteHome,

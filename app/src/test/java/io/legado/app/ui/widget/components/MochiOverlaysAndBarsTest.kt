@@ -660,6 +660,28 @@ class MochiOverlaysAndBarsTest {
     }
 
     @Test
+    fun motionSuspendsMochiBarGlassWithoutDroppingTheBackdrop() {
+        val moving = mutableStateOf(false)
+        var glass = false
+        show {
+            CompositionLocalProvider(LocalTopBarInMotion provides moving.value) {
+                AppScaffold(topBar = {
+                    val source = LocalMochiBackdrop.current
+                    val control = MochiTheme.materials.controlGlass
+                    SideEffect {
+                        assertNotNull(source)
+                        glass = control != null
+                    }
+                    GlassTopAppBar("Title", actions = { TopBarActionButton({}, AppIcons.Search, "Search") })
+                }) {}
+            }
+        }
+        compose.runOnIdle { assertTrue(glass); moving.value = true }
+        compose.runOnIdle { assertFalse(glass); moving.value = false }
+        compose.runOnIdle { assertTrue(glass) }
+    }
+
+    @Test
     fun floatingBarGlassDoesNotChangeMochiTopBarOrOverlayMaterials() {
         RuntimeEnvironment.getApplication().injectAsAppCtx()
         val theme = mutableStateOf(ThemeSettings())

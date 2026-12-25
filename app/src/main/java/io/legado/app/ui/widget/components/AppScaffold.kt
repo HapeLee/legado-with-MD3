@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -64,6 +65,7 @@ import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
 
 /** Opaque canvas color for effects that can blend directly into a solid page. */
 internal val LocalScaffoldBackgroundColor = staticCompositionLocalOf { Color.Unspecified }
+internal val LocalTopBarInMotion = compositionLocalOf { false }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -282,7 +284,7 @@ fun AppScaffold(
                                     val materials = MochiTheme.materials.let {
                                         if (mochiScrollBlur) it else it.copy(scrollEdge = null)
                                     }
-                                    val barMaterials = if (mochiTopBarGlassEnabled) {
+                                    val barMaterials = if (mochiTopBarGlassEnabled && !LocalTopBarInMotion.current) {
                                         materials.copy(control = MochiGlassDefaults.Regular)
                                     } else {
                                         materials.copy(bar = null, control = null)
