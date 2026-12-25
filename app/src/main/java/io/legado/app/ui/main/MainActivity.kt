@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -70,6 +71,7 @@ import io.legado.app.BuildConfig
 import io.legado.app.R
 import io.legado.app.base.BaseComposeActivity
 import io.legado.app.constant.AppConst.appInfo
+import io.legado.app.constant.AppLog
 import io.legado.app.constant.EventBus
 import io.legado.app.core.ui.player.playerUnderlaySemantics
 import io.legado.app.data.repository.BookRepository
@@ -780,6 +782,7 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
         // 两种胶囊互斥：主页悬浮底栏用圆形胶囊，其余页面用全局可拖拽胶囊。
         val currentRoute = backStack.lastOrNull()
         val onMainRoute = currentRoute is MainRouteHome
+        var homeFullScreenOverlayVisible by remember { mutableStateOf(false) }
         val useFloatingBottomBar = ThemeResolver.useFloatingBottomBar(
             LegadoTheme.composeEngine, configuration.appShell.useFloatingBottomBar,
         )
@@ -788,7 +791,7 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
             ThemeResolver.resolveComposeEngine(configuration.appShell.composeEngine) ==
                 ComposeEngine.Oxygen && configuration.appShell.usePagerTopBar
         val useHomeCapsule = shouldUseHomePlaybackCapsule(
-            onMainRoute,
+            onMainRoute && !homeFullScreenOverlayVisible,
             configuration.appShell.showBottomView && !pagerTopBarActive,
             useFloatingBottomBar,
             useRail,
@@ -848,6 +851,8 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
                     MainNavigator.onBackStackChanged()
                 }
         }
+        val subPageBackConsumers = remember { mutableIntStateOf(0) }
+        CompositionLocalProvider(LocalSubPageBackSuppression provides subPageBackConsumers) {
         SharedTransitionLayout {
             // 启动验证做成单独的 screen：门槛未过时完全不组合应用界面，
             // 因此验证页背后看不到书架/阅读界面，也没有可交互的入口
@@ -996,6 +1001,9 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
                                 sharedTransitionScope = this@SharedTransitionLayout,
                                 panesEnabled = listDetailEnabled,
                                 onNavigationRailWidthChanged = { navigationRailWidth = it },
+                                onHomeFullScreenOverlayVisibleChanged = {
+                                    homeFullScreenOverlayVisible = it
+                                },
                                 navigateToRoute = { route ->
                                     if (route is MainRouteAudioPlay) {
                                         pageShellCapsuleScope.launch {
@@ -1126,11 +1134,12 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
                     enabled = shouldHandleActivityBack(
                         predictiveBackEnabled = configuration.appShell.predictiveBackEnabled,
                         playerPresent = playerVisible || morphPresent,
-                    )
+                    ) && subPageBackConsumers.intValue == 0
                 ) {
                     MainNavigator.navigateBack(this@MainActivity, backStack)
                 }
             }
+        }
         }
         TextSheetHost()
     }
@@ -1222,20 +1231,27 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
         if (!backupSettingsGateway.currentSettings.autoCheckNewBackup) {
             return
         }
+        if (viewModel.startupBackupSyncChecked || viewModel.isStartupRestoreInFlight) {
+            return
+        }
+        viewModel.startupBackupSyncChecked = true
         lifecycleScope.launch {
             val lastBackupFile = try {
                 withContext(IO) { viewModel.getLatestWebDavBackup() }
             } catch (error: CancellationException) {
+                viewModel.startupBackupSyncChecked = false
                 throw error
             } catch (_: Exception) {
                 return@launch
             } ?: return@launch
             if (lastBackupFile.lastModify - LocalConfig.lastBackup > DateUtils.MINUTE_IN_MILLIS) {
-                LocalConfig.lastBackup = lastBackupFile.lastModify
                 alert(R.string.restore, R.string.webdav_after_local_restore_confirm) {
-                    cancelButton()
+                    cancelButton {
+                        LocalConfig.lastBackup = lastBackupFile.lastModify
+                    }
                     okButton {
-                        viewModel.restoreWebDav(lastBackupFile.name)
+                        toastOnUi(R.string.on_restore)
+                        viewModel.startStartupRestore(lastBackupFile.name, lastBackupFile.lastModify)
                     }
                 }
             }

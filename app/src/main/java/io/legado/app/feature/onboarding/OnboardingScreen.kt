@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -153,6 +155,7 @@ private fun BusyDialog(state: OnboardingUiState, onIntent: (OnboardingIntent) ->
     val busyText = state.busyText ?: return
     AppAlertDialog(
         show = true,
+        dismissible = state.busyCancellable,
         onDismissRequest = { onIntent(OnboardingIntent.CancelBusy) },
         content = {
             Row(
@@ -172,12 +175,14 @@ private fun BackupSelectorDialog(state: OnboardingUiState, onIntent: (Onboarding
     val backupNames = state.backupNames ?: return
     AppAlertDialog(
         show = true,
+        contentMaxHeight = 320.dp,
+        fixedContentHeight = true,
         onDismissRequest = { onIntent(OnboardingIntent.DismissBackupSelector) },
         title = stringResource(R.string.select_restore_file),
         onDismiss = { onIntent(OnboardingIntent.DismissBackupSelector) },
         content = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                backupNames.forEach { name ->
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                items(backupNames, key = { it }) { name ->
                     AppText(
                         text = name,
                         maxLines = 2,
@@ -202,7 +207,7 @@ private fun RestoreErrorDialog(state: OnboardingUiState, onIntent: (OnboardingIn
         onDismissRequest = { onIntent(OnboardingIntent.DismissRestoreError) },
         title = stringResource(R.string.restore),
         text = message,
-        confirmText = stringResource(R.string.ok),
+        confirmText = stringResource(R.string.restore_from_local),
         onConfirm = { onIntent(OnboardingIntent.StartLocalRestore) },
         onDismiss = { onIntent(OnboardingIntent.DismissRestoreError) }
     )

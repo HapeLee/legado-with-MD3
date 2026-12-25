@@ -301,6 +301,7 @@ fun MainActivity.mainEntryProvider(
     navigateToRoute: (NavKey) -> Unit,
     panesEnabled: Boolean,
     onNavigationRailWidthChanged: (androidx.compose.ui.unit.Dp) -> Unit,
+    onHomeFullScreenOverlayVisibleChanged: (Boolean) -> Unit = {},
     onNavigateBack: () -> Unit,
     /**
      * 「胶囊 ↔ 听书播放页」的形变状态。
@@ -537,6 +538,7 @@ fun MainActivity.mainEntryProvider(
             homePlaybackCapsuleEnabled = homePlaybackCapsuleEnabled,
             capsuleAnchorPreview = capsuleAnchorPreview,
             onNavigationRailWidthChanged = onNavigationRailWidthChanged,
+            onHomeFullScreenOverlayVisibleChanged = onHomeFullScreenOverlayVisibleChanged,
             onMainDestinationChanged = {
                 if (panesEnabled) onNavigateToRoute(MainRouteHome)
             },

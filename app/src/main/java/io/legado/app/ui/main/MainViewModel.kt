@@ -2,17 +2,28 @@ package io.legado.app.ui.main
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.legado.app.R
+import io.legado.app.constant.AppLog
 import io.legado.app.constant.EventBus
 import io.legado.app.domain.gateway.AppShellSettingsGateway
 import io.legado.app.domain.gateway.ThemeSettingsGateway
+import io.legado.app.domain.model.RestoreOperationResult
 import io.legado.app.domain.model.settings.AppShellSettings
 import io.legado.app.domain.model.settings.ThemeSettings
 import io.legado.app.domain.usecase.AppStartupMaintenanceUseCase
 import io.legado.app.domain.usecase.WebDavBackupUseCase
+import io.legado.app.help.classifyWebDavFailure
+import io.legado.app.help.config.LocalConfig
+import io.legado.app.help.messageRes
+import io.legado.app.help.storage.formatQuickRestoreToast
+import io.legado.app.utils.toastOnUi
+import splitties.init.appCtx
 import io.legado.app.ui.main.my.PrefClickEvent
 import io.legado.app.utils.eventBus.FlowEventBus
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -56,21 +67,46 @@ class MainViewModel(
         }
     }
 
+    var startupBackupSyncChecked = false
+    private var startupRestoreDeferred: Deferred<Result<RestoreOperationResult>>? = null
+    val isStartupRestoreInFlight: Boolean
+        get() = startupRestoreDeferred?.isActive == true
+
     fun upAllBookToc() {
         FlowEventBus.post(EventBus.UP_ALL_BOOK_TOC, Unit)
     }
 
-    fun restoreWebDav(name: String) {
-        viewModelScope.launch {
-            val result = try {
-                webDavBackupUseCase.restore(name)
-                MainEffect.RestoreFinished()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                MainEffect.RestoreFinished(e.localizedMessage ?: e.javaClass.simpleName)
+    fun startStartupRestore(name: String, lastModify: Long) {
+        if (startupRestoreDeferred?.isActive == true) return
+        val deferred = viewModelScope.async {
+            try {
+                Result.success(webDavBackupUseCase.restore(name))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                Result.failure(error)
+            } finally {
+                startupRestoreDeferred = null
             }
-            _effects.emit(result)
+        }
+        startupRestoreDeferred = deferred
+        viewModelScope.launch {
+            deferred.await()
+                .onSuccess { result ->
+                    if (result.success) {
+                        if (LocalConfig.lastBackup < lastModify) {
+                            LocalConfig.lastBackup = lastModify
+                        }
+                        appCtx.toastOnUi(R.string.restore_success)
+                    } else {
+                        appCtx.toastOnUi(result.formatQuickRestoreToast(appCtx))
+                    }
+                }
+                .onFailure { error ->
+                    AppLog.put("WebDav恢复出错\n${error.localizedMessage}", error)
+                    val reason = appCtx.getString(classifyWebDavFailure(error).kind.messageRes())
+                    appCtx.toastOnUi(appCtx.getString(R.string.restore_fail_reason, reason))
+                }
         }
     }
 

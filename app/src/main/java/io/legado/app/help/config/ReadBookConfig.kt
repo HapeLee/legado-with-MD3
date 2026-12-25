@@ -54,6 +54,10 @@ object ReadBookConfig {
     /** 共享排版那一份，`config` 与 `getExportConfig()` 要用。 */
     private val shareConfig: Config get() = configStore.shareConfig
 
+    /** 排版样式数量，用于备份/恢复统计。 */
+    val configCount: Int
+        get() = if (::configStore.isInitialized) configStore.configsSnapshot().size else 0
+
     var durConfig
         get() = configStore.configAt(styleSelect)
         set(value) {

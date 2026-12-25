@@ -82,7 +82,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -159,7 +158,6 @@ import io.legado.app.ui.widget.components.pager.rememberPagerFlingPassThroughCon
 import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.utils.sendToClip
 import io.legado.app.utils.startActivityForBook
-import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -224,24 +222,17 @@ fun MainScreen(
     onNavigateToAbout: () -> Unit,
     onMainDestinationChanged: () -> Unit = {},
     onNavigationRailWidthChanged: (androidx.compose.ui.unit.Dp) -> Unit = {},
+    onHomeFullScreenOverlayVisibleChanged: (Boolean) -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
     val context = LocalContext.current
-    val resources by rememberUpdatedState(LocalResources.current)
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(effects, context) {
         effects.collectLatest { effect ->
             when (effect) {
-                is MainEffect.RestoreFinished -> {
-                    if (effect.error == null) {
-                        context.toastOnUi(R.string.restore_success)
-                    } else {
-                        context.toastOnUi(resources.getString(R.string.webdav_restore_fail, effect.error))
-                    }
-                }
                 is MainEffect.OpenUrl -> {
                     context.startActivity(
                         Intent(Intent.ACTION_VIEW, effect.url.toUri())
@@ -423,13 +414,23 @@ fun MainScreen(
         else
             WideNavigationRailValue.Collapsed
     )
+    var homeFullScreenOverlayVisible by remember { mutableStateOf(false) }
+    val currentOnHomeOverlayChanged by rememberUpdatedState(onHomeFullScreenOverlayVisibleChanged)
+    LaunchedEffect(destinations) {
+        if (MainDestination.Home !in destinations) {
+            homeFullScreenOverlayVisible = false
+        }
+    }
+    LaunchedEffect(homeFullScreenOverlayVisible) {
+        currentOnHomeOverlayChanged(homeFullScreenOverlayVisible)
+    }
 
     Row(
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(mainAdaptiveInsets.only(WindowInsetsSides.Horizontal))
     ) {
-        if (useRail && showMainBottomNavigation) {
+        if (useRail && showMainBottomNavigation && !homeFullScreenOverlayVisible) {
             if (LegadoTheme.composeEngine == ComposeEngine.Miuix) {
                 val miuixNavState = rememberNavigationRailState(
                     initialValue = if (mainUiState.navExtended) {
@@ -697,7 +698,7 @@ fun MainScreen(
                 Modifier.weight(1f)
             },
             topBar = {
-                if (usePagerTopBar) {
+                if (usePagerTopBar && !homeFullScreenOverlayVisible) {
                     MainPagerTopBar(
                         pagerState = pagerState,
                         titles = pagerTopBarTitles,
@@ -706,7 +707,7 @@ fun MainScreen(
                     )
                 }
             },
-            bottomBar = if (!useRail && showMainBottomNavigation && !useFloatingBottomBar) {
+            bottomBar = if (!useRail && showMainBottomNavigation && !useFloatingBottomBar && !homeFullScreenOverlayVisible) {
                 {
                     if (isMochi) AppMochiNavigationBar(
                         mochiTabs, pagerState.targetPage, onMochiTabSelect,
@@ -794,7 +795,7 @@ fun MainScreen(
                                     if (this != null) Modifier.skipToLookaheadSize() else Modifier
                                 }
                             ),
-                        userScrollEnabled = true,
+                        userScrollEnabled = !homeFullScreenOverlayVisible,
                         beyondViewportPageCount = 4
                     ) { page ->
                         val destination = destinations.getOrNull(page) ?: return@HorizontalPager
@@ -804,7 +805,7 @@ fun MainScreen(
                         CompositionLocalProvider(
                             LocalLifecycleOwner provides pageLifecycleOwner,
                             LocalBottomOverlayPadding provides when {
-                                useFloatingBottomBar -> floatingFooterHeight + 12.dp
+                                useFloatingBottomBar && !homeFullScreenOverlayVisible -> floatingFooterHeight + 12.dp
                                 // 内容已铺到导航栏下，列表至少要让出导航栏高度。
                                 usePagerTopBar -> navigationBarsBottom
                                 else -> 0.dp
@@ -834,6 +835,7 @@ fun MainScreen(
                                 onOpenBackupSettings = onNavigateToBackupSettings,
                                 onNavigateToReadRecord = onNavigateToReadRecord,
                                 onNavigateToReadRecordOverview = onNavigateToReadRecordOverview,
+                                onFullScreenOverlayVisibleChange = { homeFullScreenOverlayVisible = it },
                                 sharedTransitionScope = sharedTransitionScope,
                                 animatedVisibilityScope = animatedVisibilityScope,
                             )
@@ -927,7 +929,7 @@ fun MainScreen(
                     }
                 }
 
-                if (useFloatingBottomBar) {
+                if (useFloatingBottomBar && !homeFullScreenOverlayVisible) {
                     var readAloudCapsuleShown by remember { mutableStateOf(false) }
                     var playbackControlsExpanded by rememberSaveable { mutableStateOf(false) }
                     val expansion by animateFloatAsState(

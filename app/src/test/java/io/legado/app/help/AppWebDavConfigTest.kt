@@ -68,6 +68,23 @@ class AppWebDavConfigTest {
     }
 
     @Test
+    fun `规范化后等价的地址和目录视为相同配置`() {
+        val defaultEmpty = AppliedWebDavConfig("", "reader", "secret", " /// ")
+        val defaultExplicit = AppliedWebDavConfig(" https://dav.jianguoyun.com/dav/// ", "reader", "secret", "")
+        assertEquals(defaultEmpty, defaultExplicit)
+        assertEquals(defaultEmpty.hashCode(), defaultExplicit.hashCode())
+
+        val trimmed = AppliedWebDavConfig(" https://example.org/dav/// ", "reader", "secret", " /legado/ ")
+        val canonical = AppliedWebDavConfig("https://example.org/dav", "reader", "secret", "legado")
+        assertEquals(trimmed, canonical)
+        assertEquals(trimmed.hashCode(), canonical.hashCode())
+
+        assertNotEquals(canonical, canonical.copy(dir = "other"))
+        assertNotEquals(canonical, canonical.copy(account = "other"))
+        assertNotEquals(canonical, canonical.copy(url = "not-a-url"))
+    }
+
+    @Test
     fun `空白账号或空密码不能初始化`() {
         val config = AppliedWebDavConfig("", "reader", "secret", "")
         assertFalse(config.copy(account = "   ").isConfigured)
