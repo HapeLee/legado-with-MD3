@@ -1,0 +1,146 @@
+[
+  {
+    "bookSourceName": "测试源A（当前）",
+    "bookSourceGroup": "验收测试",
+    "bookSourceUrl": "http://10.0.2.2:8765/a",
+    "bookSourceType": 0,
+    "enabled": true,
+    "enabledExplore": false,
+    "searchUrl": "http://10.0.2.2:8765/search/a?q={{key}}&p={{page}}",
+    "ruleSearch": {
+      "bookList": "$.books[*]",
+      "name": "$.name",
+      "author": "$.author",
+      "intro": "$.intro",
+      "coverUrl": "$.coverUrl",
+      "bookUrl": "$.bookUrl",
+      "lastChapter": "$.lastChapter"
+    },
+    "ruleBookInfo": {
+      "name": "$.name",
+      "author": "$.author",
+      "intro": "$.intro",
+      "coverUrl": "$.coverUrl",
+      "lastChapter": "$.lastChapter",
+      "tocUrl": "$.tocUrl"
+    },
+    "ruleToc": {
+      "chapterList": "$.chapters[*]",
+      "chapterName": "$.title",
+      "chapterUrl": "$.url"
+    },
+    "ruleContent": {
+      "content": "#content@text"
+    },
+    "respondTime": 15000,
+    "weight": 0
+  },
+  {
+    "bookSourceName": "测试源B（重编号）",
+    "bookSourceGroup": "验收测试",
+    "bookSourceUrl": "http://10.0.2.2:8765/b",
+    "bookSourceType": 0,
+    "enabled": true,
+    "enabledExplore": false,
+    "searchUrl": "http://10.0.2.2:8765/search/b?q={{key}}&p={{page}}",
+    "ruleSearch": {
+      "bookList": "$.books[*]",
+      "name": "$.name",
+      "author": "$.author",
+      "intro": "$.intro",
+      "coverUrl": "$.coverUrl",
+      "bookUrl": "$.bookUrl",
+      "lastChapter": "$.lastChapter"
+    },
+    "ruleBookInfo": {
+      "name": "$.name",
+      "author": "$.author",
+      "intro": "$.intro",
+      "coverUrl": "$.coverUrl",
+      "lastChapter": "$.lastChapter",
+      "tocUrl": "$.tocUrl"
+    },
+    "ruleToc": {
+      "chapterList": "$.chapters[*]",
+      "chapterName": "$.title",
+      "chapterUrl": "$.url"
+    },
+    "ruleContent": {
+      "content": "#content@text"
+    },
+    "respondTime": 15000,
+    "weight": 0
+  },
+  {
+    "bookSourceName": "测试源C（缺章）",
+    "bookSourceGroup": "验收测试",
+    "bookSourceUrl": "http://10.0.2.2:8765/c",
+    "bookSourceType": 0,
+    "enabled": true,
+    "enabledExplore": false,
+    "searchUrl": "http://10.0.2.2:8765/search/c?q={{key}}&p={{page}}",
+    "ruleSearch": {
+      "bookList": "$.books[*]",
+      "name": "$.name",
+      "author": "$.author",
+      "intro": "$.intro",
+      "coverUrl": "$.coverUrl",
+      "bookUrl": "$.bookUrl",
+      "lastChapter": "$.lastChapter"
+    },
+    "ruleBookInfo": {
+      "name": "$.name",
+      "author": "$.author",
+      "intro": "$.intro",
+      "coverUrl": "$.coverUrl",
+      "lastChapter": "$.lastChapter",
+      "tocUrl": "$.tocUrl"
+    },
+    "ruleToc": {
+      "chapterList": "$.chapters[*]",
+      "chapterName": "$.title",
+      "chapterUrl": "$.url"
+    },
+    "ruleContent": {
+      "content": "#content@text"
+    },
+    "respondTime": 15000,
+    "weight": 0
+  },
+  {
+    "bookSourceName": "测试源D（异名）",
+    "bookSourceGroup": "验收测试",
+    "bookSourceUrl": "http://10.0.2.2:8765/d",
+    "bookSourceType": 0,
+    "enabled": true,
+    "enabledExplore": false,
+    "searchUrl": "http://10.0.2.2:8765/search/d?q={{key}}&p={{page}}",
+    "ruleSearch": {
+      "bookList": "$.books[*]",
+      "name": "$.name",
+      "author": "$.author",
+      "intro": "$.intro",
+      "coverUrl": "$.coverUrl",
+      "bookUrl": "$.bookUrl",
+      "lastChapter": "$.lastChapter"
+    },
+    "ruleBookInfo": {
+      "name": "$.name",
+      "author": "$.author",
+      "intro": "$.intro",
+      "coverUrl": "$.coverUrl",
+      "lastChapter": "$.lastChapter",
+      "tocUrl": "$.tocUrl"
+    },
+    "ruleToc": {
+      "chapterList": "$.chapters[*]",
+      "chapterName": "$.title",
+      "chapterUrl": "$.url"
+    },
+    "ruleContent": {
+      "content": "#content@text"
+    },
+    "respondTime": 15000,
+    "weight": 0
+  }
+]
