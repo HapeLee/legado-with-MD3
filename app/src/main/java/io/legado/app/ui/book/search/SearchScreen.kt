@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
@@ -52,9 +51,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
 import io.legado.app.data.entities.SearchBook
@@ -158,7 +154,6 @@ fun SearchScreen(
     val listState = rememberLazyListState()
     val groupedListState = rememberLazyListState()
     val suggestionsListState = rememberLazyListState()
-    val lifecycleOwner = LocalLifecycleOwner.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var queryInput by rememberSaveable { mutableStateOf(state.query) }
@@ -178,14 +173,20 @@ fun SearchScreen(
         derivedStateOf {
             val totalCount = listState.layoutInfo.totalItemsCount
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            totalCount > 0 && lastVisible >= totalCount - 3
+            // 只有用户实际滚动后才自动翻页；避免结果很少时刚进入/返回搜索页就立刻把下一页
+            // 的进度重置为 0，也避免后台已完成的会话在回到页面时被自动续页覆盖。
+            val scrolled = listState.firstVisibleItemIndex > 0 ||
+                listState.firstVisibleItemScrollOffset > 0
+            scrolled && totalCount > 0 && lastVisible >= totalCount - 3
         }
     }
     val shouldLoadMoreGrouped by remember {
         derivedStateOf {
             val totalCount = groupedListState.layoutInfo.totalItemsCount
             val lastVisible = groupedListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            totalCount > 0 && lastVisible >= totalCount - 3
+            val scrolled = groupedListState.firstVisibleItemIndex > 0 ||
+                groupedListState.firstVisibleItemScrollOffset > 0
+            scrolled && totalCount > 0 && lastVisible >= totalCount - 3
         }
     }
     LaunchedEffect(state.query) {
@@ -209,40 +210,17 @@ fun SearchScreen(
         state.isSearching,
         state.hasMore,
         state.isManualStop,
+        state.searchFailed,
         state.showSuggestions,
         isSourceGroupedMode,
     ) {
         val readyToLoad = !state.isSearching && state.hasMore &&
-            !state.isManualStop && !state.showSuggestions
+            !state.isManualStop && !state.searchFailed && !state.showSuggestions
         val nearEnd = if (isSourceGroupedMode) shouldLoadMoreGrouped else shouldLoadMore
         if (readyToLoad && nearEnd) onIntent(SearchIntent.LoadMore)
     }
 
-    // Activity lifecycle (e.g., Home button, switching apps)
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> onIntent(SearchIntent.ResumeEngine)
-                Lifecycle.Event.ON_PAUSE -> onIntent(SearchIntent.PauseEngine)
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
-    }
-
-    // Composition lifecycle (e.g., navigating to BookInfo and back)
-    DisposableEffect(Unit) {
-        onDispose {
-            onIntent(SearchIntent.PauseEngine)
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        onIntent(SearchIntent.ResumeEngine)
-    }
+    // 搜索已由应用级会话托管：切页/回到桌面不再自动暂停，只有用户手动点击暂停/取消才停止。
 
     // Save scroll position before composable leaves composition (e.g., navigating to BookInfo)
     DisposableEffect(Unit) {
@@ -270,29 +248,25 @@ fun SearchScreen(
     }
 
     LaunchedEffect(isSourceGroupedMode, listState, groupedListState) {
+        val activeState = if (isSourceGroupedMode) groupedListState else listState
         snapshotFlow {
-            val activeState = if (isSourceGroupedMode) groupedListState else listState
-            Triple(
-                activeState.firstVisibleItemIndex,
-                activeState.firstVisibleItemScrollOffset,
-                activeState.isScrollInProgress
-            )
-        }.collect { (index, offset, isScrollInProgress) ->
-            if (index == 0 && offset == 0) {
-                keepResultsPinnedToTop = true
-            } else if (isScrollInProgress) {
-                keepResultsPinnedToTop = false
+            when {
+                !activeState.canScrollBackward -> true
+                activeState.isScrollInProgress -> false
+                else -> null
             }
+        }.collect { pinned ->
+            if (pinned != null) keepResultsPinnedToTop = pinned
         }
     }
 
-    val firstResultKey = state.results.firstOrNull()?.let {
-        "${it.book.origin}:${it.book.bookUrl}"
+    val firstResultKey = state.results.firstOrNull()?.book?.let {
+        if (isSourceGroupedMode) it.origin else it.bookUrl
     }
-    LaunchedEffect(firstResultKey, state.results.size, state.isSearching) {
-        if (state.isSearching && keepResultsPinnedToTop && state.results.isNotEmpty()) {
-            listState.scrollToItem(0)
-            groupedListState.scrollToItem(0)
+    LaunchedEffect(firstResultKey, isSourceGroupedMode, state.isSearching) {
+        if (state.isSearching && keepResultsPinnedToTop && firstResultKey != null) {
+            val activeState = if (isSourceGroupedMode) groupedListState else listState
+            activeState.scrollToItem(0)
         }
     }
 
@@ -405,7 +379,13 @@ fun SearchScreen(
                         }
                     },
                     icon = if (state.isSearching) Icons.Default.Stop else Icons.Default.PlayArrow,
-                    tooltipText = if (state.isSearching) stringResource(R.string.stop) else stringResource(R.string.start)
+                    tooltipText = stringResource(
+                        when {
+                            state.isSearching -> R.string.stop
+                            state.searchFailed -> R.string.retry
+                            else -> R.string.start
+                        }
+                    )
                 )
             }
         }
@@ -425,6 +405,8 @@ fun SearchScreen(
                         state = state,
                         listState = suggestionsListState,
                         onUseHistory = { keyword ->
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
                             queryInput = keyword
                             onIntent(SearchIntent.UseHistoryKeyword(keyword))
                         },
@@ -459,25 +441,26 @@ fun SearchScreen(
                         }
 
                         if (state.results.isNotEmpty()) {
-                            val sourceGroupedResults = remember(state.results) {
-                                state.results
-                                    .groupBy { it.book.origin }
-                                    .map { (origin, books) ->
-                                        SourceGroup(
-                                            origin = origin,
-                                            sourceName = books.firstOrNull()?.book?.originName?.takeIf { it.isNotBlank() }
-                                                ?: origin,
-                                            items = books
-                                        )
-                                    }
-                            }
-
+                            val results = state.results
+                            val qualityResults = state.contentQuality.results
+                            val searching = state.isSearching
+                            val hasMore = state.hasMore
+                            val committedQuery = state.committedQuery
                             AnimatedContent(
                                 targetState = isSourceGroupedMode,
                                 label = "SearchLayoutTransition",
                                 modifier = Modifier.fillMaxSize(),
                             ) { isSourceGrouped ->
                                 if (isSourceGrouped) {
+                                    val sourceGroupedResults = remember(results) {
+                                        results.groupBy { it.book.origin }.map { (origin, books) ->
+                                            SourceGroup(
+                                                origin = origin,
+                                                sourceName = books.first().book.originName.ifBlank { origin },
+                                                items = books,
+                                            )
+                                        }
+                                    }
                                     LazyColumn(
                                         overscrollEffect = rememberAppVerticalOverscrollEffect(),
                                         state = groupedListState,
@@ -488,47 +471,42 @@ fun SearchScreen(
                                         ),
                                         verticalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
-                                        sourceGroupedResults.forEachIndexed { groupIndex, group ->
-                                            item(key = "header_${group.origin}") {
-                                                SearchSourceSection(
-                                                    sourceName = group.sourceName,
-                                                    items = group.items,
-                                                    onClickBook = { book, coverKey ->
-                                                        onIntent(
-                                                            SearchIntent.OpenSearchBook(
-                                                                book,
-                                                                coverKey
-                                                            )
+                                        items(
+                                            items = sourceGroupedResults,
+                                            key = { it.origin },
+                                        ) { group ->
+                                            SearchSourceSection(
+                                                sourceName = group.sourceName,
+                                                items = group.items,
+                                                onClickBook = { book, coverKey ->
+                                                    onIntent(SearchIntent.OpenSearchBook(book, coverKey))
+                                                },
+                                                onLongClickBook = { book, coverKey ->
+                                                    previewBook = book
+                                                    previewSharedCoverKey = coverKey
+                                                },
+                                                onViewAll = {
+                                                    onIntent(
+                                                        SearchIntent.ExpandSource(
+                                                            group.origin,
+                                                            group.sourceName
                                                         )
-                                                    },
-                                                    onLongClickBook = { book, coverKey ->
-                                                        previewBook = book
-                                                        previewSharedCoverKey = coverKey
-                                                    },
-                                                    onViewAll = {
-                                                        onIntent(
-                                                            SearchIntent.ExpandSource(
-                                                                group.origin,
-                                                                group.sourceName
-                                                            )
-                                                        )
-                                                    },
-                                                    sharedTransitionScope = sharedTransitionScope,
-                                                    animatedVisibilityScope = animatedVisibilityScope,
-                                                    sourceSectionIndex = groupIndex,
-                                                    qualityMaskForBook = { book ->
-                                                        state.contentQuality.results[qualityKey(book)]?.excluded == true
-                                                    },
-                                                )
-                                            }
+                                                    )
+                                                },
+                                                sharedTransitionScope = sharedTransitionScope,
+                                                animatedVisibilityScope = animatedVisibilityScope,
+                                                qualityMaskForBook = { book ->
+                                                    qualityResults[qualityKey(book)]?.excluded == true
+                                                },
+                                            )
                                         }
 
                                         item {
                                             SearchResultFooter(
-                                                isSearching = state.isSearching,
-                                                hasMore = state.hasMore,
+                                                isSearching = searching,
+                                                hasMore = hasMore,
                                                 hasResult = true,
-                                                committedQuery = state.committedQuery,
+                                                committedQuery = committedQuery,
                                                 onLoadMore = { onIntent(SearchIntent.LoadMore) },
                                             )
                                         }
@@ -544,16 +522,16 @@ fun SearchScreen(
                                         ),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        itemsIndexed(
-                                            items = state.results,
-                                            key = { _, item -> "${item.book.origin}:${item.book.bookUrl}" }
-                                        ) { index, item ->
+                                        items(
+                                            items = results,
+                                            key = { it.book.bookUrl }
+                                        ) { item ->
                                             val sharedCoverKey = bookCoverSharedElementKey(
                                                 item.book.bookUrl,
                                                 "search:${item.book.origin}"
                                             )
                                             val qualityMasked =
-                                                state.contentQuality.results[qualityKey(item.book)]?.excluded == true
+                                                qualityResults[qualityKey(item.book)]?.excluded == true
                                             SearchBookListItem(
                                                 book = item.book,
                                                 shelfState = item.shelfState,
@@ -576,7 +554,7 @@ fun SearchScreen(
                                                 sharedTransitionScope = sharedTransitionScope,
                                                 animatedVisibilityScope = animatedVisibilityScope,
                                                 sharedCoverKey = sharedCoverKey,
-                                                sourceCount = item.book.origins.size,
+                                                sourceCount = item.sourceCount,
                                                 qualityMasked = qualityMasked,
                                                 adaptCoverAspectRatio = true,
                                             )
@@ -584,10 +562,10 @@ fun SearchScreen(
 
                                         item {
                                             SearchResultFooter(
-                                                isSearching = state.isSearching,
-                                                hasMore = state.hasMore,
+                                                isSearching = searching,
+                                                hasMore = hasMore,
                                                 hasResult = true,
-                                                committedQuery = state.committedQuery,
+                                                committedQuery = committedQuery,
                                                 onLoadMore = { onIntent(SearchIntent.LoadMore) },
                                             )
                                         }
@@ -745,9 +723,7 @@ fun SearchScreen(
                     inSelectionMode = true,
                     onToggleSelection = {
                         if (state.selectedSourceTypes.isNotEmpty()) {
-                            state.selectedSourceTypes.forEach {
-                                onIntent(SearchIntent.ToggleSourceType(it))
-                            }
+                            onIntent(SearchIntent.ClearAllSourceTypes)
                         }
                     }
                 )
@@ -780,11 +756,11 @@ fun SearchScreen(
         onIntent = onIntent,
     )
 
-    val resultsByBookUrl = remember(state.results) {
-        state.results.associateBy { it.book.bookUrl }
-    }
     val previewShelfState = previewBook?.let { book ->
-        resultsByBookUrl[book.bookUrl]?.shelfState ?: BookShelfState.NOT_IN_SHELF
+        remember(state.results, book.bookUrl) {
+            state.results.lastOrNull { it.book.bookUrl == book.bookUrl }?.shelfState
+                ?: BookShelfState.NOT_IN_SHELF
+        }
     }
     SearchBookPreviewSheet(
         data = previewBook,
@@ -1111,7 +1087,7 @@ private fun SearchResultFooter(
 
             else -> {
                 Text(
-                    text = stringResource(R.string.search_empty),
+                    text = stringResource(R.string.no_more_data),
                     color = LegadoTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -1157,8 +1133,8 @@ private fun ExpandedSourceSheet(
             }
         }
 
-        LaunchedEffect(shouldLoadMore, isLoading, isEnd) {
-            if (shouldLoadMore && !isLoading && !isEnd) {
+        LaunchedEffect(show, shouldLoadMore, isLoading, isEnd, errorMsg) {
+            if (show && shouldLoadMore && !isLoading && !isEnd && errorMsg == null) {
                 onLoadMore()
             }
         }
