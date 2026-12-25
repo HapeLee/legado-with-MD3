@@ -248,6 +248,18 @@ class ListDetailSceneStrategyTest {
     }
 
     @Test
+    fun dynamicPairKeySeparatesSearchSplitSceneFromHomeSingleScene() {
+        val dynamicSearch = entry(
+            MainRouteSearch(key = null),
+            metadata = bothMetadata + ListDetailSceneStrategy.dynamicPairKey(),
+        )
+        val strategy = ListDetailSceneStrategy(isEnabled = { true }, stackSize = { 2 })
+        val scene = strategy.calculate(listOf(home, dynamicSearch))
+        checkNotNull(scene)
+        org.junit.Assert.assertNotEquals(home.contentKey, scene.key)
+    }
+
+    @Test
     fun switchingTheSourceAlsoChangesTheSceneKey() {
         val strategy = ListDetailSceneStrategy(isEnabled = { true })
         val first = strategy.calculate(listOf(home, exploreA, bookInfo))

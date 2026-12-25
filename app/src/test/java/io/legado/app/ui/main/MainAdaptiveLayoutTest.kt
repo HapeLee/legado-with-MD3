@@ -3,12 +3,14 @@
 package io.legado.app.ui.main
 
 import androidx.compose.material3.adaptive.HingeInfo
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.get
+import androidx.navigation3.scene.SceneDecoratorStrategyScope
 import androidx.navigation3.scene.SceneStrategyScope
 import androidx.navigation3.ui.NavDisplay
 import io.legado.app.ui.widget.components.navigation.MultiPaneMode
@@ -71,6 +73,55 @@ class MainAdaptiveLayoutTest {
         occluding: Boolean = false
     ) =
         HingeInfo(bounds, false, vertical, separating, occluding)
+
+    @Test
+    fun tabletSearchKeepsTheHomeSceneAndPopsOnlyTheSearchEntry() {
+        val home = NavEntry<NavKey>(MainRouteHome, metadata = ListDetailSceneStrategy.containerPane()) {}
+        val search = NavEntry<NavKey>(
+            MainRouteSearch(key = null),
+            metadata = ListDetailSceneStrategy.listAndDetailPane() +
+                    ListDetailSceneStrategy.containerPane() + ListDetailSceneStrategy.dynamicPairKey(),
+        ) {}
+        val detail = NavEntry<NavKey>(
+            MainRouteBookInfo(name = "书", author = "作者", bookUrl = "book-1"),
+            metadata = ListDetailSceneStrategy.listAndDetailPane(),
+        ) {}
+        val stack = mutableListOf(home)
+        val strategy = ListDetailSceneStrategy(
+            isEnabled = { true },
+            stackSize = { stack.size },
+            environment = { environment(width = 1280f, railWidth = 220f) },
+        )
+        val scope = SceneDecoratorStrategyScope<NavKey>()
+        val decorator = NavigationPageSceneDecorator(mutableFloatStateOf(0f))
+        with(strategy) {
+            val single = checkNotNull(scope.calculateScene(stack.toList()))
+            stack.add(search)
+            val split = checkNotNull(scope.calculateScene(stack.toList()))
+            with(decorator) {
+                val page = scope.decorateScene(single)
+                val panes = scope.decorateScene(split)
+                assertTrue(page is NavigationPageScene)
+                assertEquals(page::class, panes::class)
+                assertEquals(page.key, panes.key)
+            }
+            assertEquals(listOf(home, search), split.entries)
+            assertEquals(single.entries, split.previousEntries)
+            stack.add(detail)
+            val nested = scope.calculateScene(stack.toList()) as ListDetailScene
+            assertEquals(PaneArrival.Promote, nested.arrival)
+            assertEquals(listOf(search, detail), nested.entries)
+            assertEquals(split.entries, nested.previousEntries)
+            stack.removeAt(2)
+            assertEquals(split, scope.calculateScene(stack.toList()))
+            stack.removeAt(1)
+            val returned = checkNotNull(scope.calculateScene(stack.toList()))
+            assertEquals(single::class, returned::class)
+            assertEquals(single.key, returned.key)
+            assertEquals(listOf(home), returned.entries)
+            assertTrue(returned.previousEntries.isEmpty())
+        }
+    }
 
     @Test
     fun expandedSidebarMustLeaveEnoughActualContentSpace() {

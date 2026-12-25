@@ -55,9 +55,10 @@ import androidx.compose.material3.rememberWideNavigationRailState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +66,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -142,6 +144,7 @@ import io.legado.app.ui.widget.components.AppScaffold
 import io.legado.app.ui.widget.components.FloatingBottomBar
 import io.legado.app.ui.widget.components.FloatingBottomBarItem
 import io.legado.app.ui.widget.components.GlassDefaults
+import io.legado.app.ui.widget.components.LocalTopBarInMotion
 import io.legado.app.ui.widget.components.button.series.MediumTonalButton
 import io.legado.app.ui.widget.components.coui.CouiFloatingNavigation
 import io.legado.app.ui.widget.components.coui.LocalCouiFloatingNavigation
@@ -160,6 +163,7 @@ import io.legado.app.utils.sendToClip
 import io.legado.app.utils.startActivityForBook
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import top.yukonga.miuix.kmp.basic.FloatingActionButton
@@ -225,6 +229,7 @@ fun MainScreen(
     onHomeFullScreenOverlayVisibleChanged: (Boolean) -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
+    readerRouteOnTop: Boolean = false,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -274,13 +279,17 @@ fun MainScreen(
         if (index != -1) index else 0
     }
     val pagerState = rememberPagerState(initialPage = initialPage) { destinations.size }
-    var lastSettledMainPage by remember(pagerState) { mutableIntStateOf(pagerState.settledPage) }
+    val inPaneSplit = LocalMainPaneSplit.current
+    val paneWidthAnimating = LocalMainPaneWidthAnimating.current
+    val snapPage = inPaneSplit || paneWidthAnimating
     val currentOnMainDestinationChanged by rememberUpdatedState(onMainDestinationChanged)
     val mainPagerBottomBarState = remember { MainPagerBottomBarState() }
-    LaunchedEffect(pagerState.settledPage) {
-        if (lastSettledMainPage != pagerState.settledPage) {
-            lastSettledMainPage = pagerState.settledPage
-            currentOnMainDestinationChanged()
+    LaunchedEffect(pagerState, inPaneSplit) {
+        if (inPaneSplit && pagerState.isScrollInProgress) {
+            pagerState.scrollToPage(pagerState.targetPage)
+        }
+        snapshotFlow { pagerState.settledPage }.drop(1).collect {
+            if (inPaneSplit) currentOnMainDestinationChanged()
             mainPagerBottomBarState.reveal()
         }
     }
@@ -318,16 +327,16 @@ fun MainScreen(
     }
 
     fun handleMainDestinationClick(index: Int, destination: MainDestination) {
-        if (
-            destination == MainDestination.Bookshelf &&
-            pagerState.currentPage == index &&
-            pagerState.targetPage == index
-        ) {
+        // 平板双栏时，左侧主页标签就是退出右侧子页（搜索等）的入口；
+        // 重复点击当前标签也必须能退出搜索，而不是只在切换标签时生效。
+        val current = pagerState.currentPage == index && pagerState.targetPage == index &&
+                pagerState.currentPageOffsetFraction == 0f
+        if (snapPage && !current) pagerState.requestScrollToPage(index)
+        if (inPaneSplit) currentOnMainDestinationChanged()
+        if (current && destination == MainDestination.Bookshelf) {
             requestBookshelfScrollToTop()
-            return
-        }
-        coroutineScope.launch {
-            pagerState.animateScrollToPage(index)
+        } else if (!snapPage && !current) {
+            coroutineScope.launch { pagerState.animateScrollToPage(index) }
         }
     }
     LaunchedEffect(destinations) {
@@ -342,8 +351,18 @@ fun MainScreen(
     // 横划顶栏只在 Oxygen 引擎下接管：它取 OxygenX 的配色、排版与收拢动画。
     val usePagerTopBar = engine == ComposeEngine.Oxygen && mainUiState.usePagerTopBar
     val showMainBottomNavigation = mainUiState.showBottomView && !usePagerTopBar
-    val pagerTopBarTitles = destinations.map { stringResource(it.labelId) }
-        .let { labels -> remember(labels) { labels.toImmutableList() } }
+    val shelfShellOverlay = Modifier.shelfShellSharedTransitionOverlay(
+        sharedTransitionScope = sharedTransitionScope,
+        animatedVisibilityScope = animatedVisibilityScope,
+        readerRouteOnTop = readerRouteOnTop,
+    )
+    val mainBarOverlay = if (
+        usePagerTopBar || destinations.getOrNull(pagerState.currentPage) == MainDestination.Bookshelf
+    ) {
+        shelfShellOverlay
+    } else {
+        Modifier
+    }
     val mainPagerTopBarHost = remember { MainPagerTopBarHost() }
     val mainPagerTopBarAppBarState = rememberMainPagerTopBarAppBarState(usePagerTopBar)
     // 横划顶栏隐藏底栏后内容要自己延伸到导航栏后面，底部的可滚动留白由各页补。
@@ -390,7 +409,7 @@ fun MainScreen(
             drawContent()
         }
     } else null
-    val mochiTabs = destinations.map { destination ->
+    val mochiTabs = if (isMochi) destinations.map { destination ->
         val label = stringResource(destination.labelId)
         val iconPath = mainUiState.customIconPath(destination)
         val selectedPath = mainUiState.selectedCustomIconPath(destination).ifEmpty { iconPath }
@@ -403,7 +422,7 @@ fun MainScreen(
                 NavigationIcon(destination, false, iconPath, tint = tint)
             } },
         )
-    }.toImmutableList()
+    }.toImmutableList() else persistentListOf()
     val onMochiTabSelect: (Int) -> Unit = { index ->
         destinations.getOrNull(index)?.let { handleMainDestinationClick(index, it) }
     }
@@ -425,9 +444,27 @@ fun MainScreen(
         currentOnHomeOverlayChanged(homeFullScreenOverlayVisible)
     }
 
+    // 平板模式（侧栏）下在主壳统一避让顶部系统栏，再消费掉顶部 inset，避免
+    // 各页面顶栏按各自引擎处理 inset 时出现重复留白或个别引擎漏掉状态栏的情况。
+    // 双栏左窗格本身已经按顶部系统栏下移且消费了 inset，不需要再叠加一次。
+    // 单栏恢复时直接读取原始系统栏高度而不是依赖可被父布局消费的 Padding：退出搜索后
+    // 主页可能复用双栏时的布局节点，残留的 inset 消费会让顶栏跳回状态栏下方与图标重叠。
+    val tabletTopStatusBarGuard = if (useRail && !homeFullScreenOverlayVisible && !inPaneSplit) {
+        val topInset = with(density) {
+            mainAdaptiveInsets.getTop(this).coerceAtLeast(0).toDp()
+        }
+        Modifier
+            .padding(top = topInset)
+            .consumeWindowInsets(mainAdaptiveInsets.only(WindowInsetsSides.Top))
+    } else if (useRail && !homeFullScreenOverlayVisible) {
+        Modifier.windowInsetsPadding(mainAdaptiveInsets.only(WindowInsetsSides.Top))
+    } else {
+        Modifier
+    }
     Row(
         modifier = Modifier
             .fillMaxSize()
+            .then(tabletTopStatusBarGuard)
             .windowInsetsPadding(mainAdaptiveInsets.only(WindowInsetsSides.Horizontal))
     ) {
         if (useRail && showMainBottomNavigation && !homeFullScreenOverlayVisible) {
@@ -701,9 +738,10 @@ fun MainScreen(
                 if (usePagerTopBar && !homeFullScreenOverlayVisible) {
                     MainPagerTopBar(
                         pagerState = pagerState,
-                        titles = pagerTopBarTitles,
+                        titles = destinations.map { stringResource(it.labelId) }.toImmutableList(),
                         host = mainPagerTopBarHost,
                         appBarState = mainPagerTopBarAppBarState,
+                        modifier = mainBarOverlay,
                     )
                 }
             },
@@ -711,9 +749,11 @@ fun MainScreen(
                 {
                     if (isMochi) AppMochiNavigationBar(
                         mochiTabs, pagerState.targetPage, onMochiTabSelect,
+                        modifier = mainBarOverlay,
                         showLabel = showLabel, alwaysShowLabel = alwaysShowLabel,
                     ) else {
                         AppNavigationBar(
+                            modifier = mainBarOverlay,
                             showLabel = showLabel,
                             alwaysShowLabel = alwaysShowLabel
                         ) {
@@ -796,9 +836,24 @@ fun MainScreen(
                                 }
                             ),
                         userScrollEnabled = !homeFullScreenOverlayVisible,
-                        beyondViewportPageCount = 4
+                        beyondViewportPageCount = 4,
                     ) { page ->
                         val destination = destinations.getOrNull(page) ?: return@HorizontalPager
+                        // 保留 Pager 的完整布局和已访问页。横划顶栏需要预先注册所有页的槽位。
+                        var mounted by remember(destination) { mutableStateOf(false) }
+                        if (!mounted) {
+                            val entering by remember(pagerState, page) {
+                                derivedStateOf {
+                                    page == pagerState.targetPage ||
+                                        kotlin.math.abs(pagerState.currentPage - page + pagerState.currentPageOffsetFraction) < 1f
+                                }
+                            }
+                            if (!usePagerTopBar && !entering) {
+                                Spacer(Modifier.fillMaxSize())
+                                return@HorizontalPager
+                            }
+                            SideEffect { mounted = true }
+                        }
                         val pageLifecycleOwner = rememberMainPageLifecycleOwner(
                             isActive = page == pagerState.currentPage
                         )
@@ -811,6 +866,7 @@ fun MainScreen(
                                 else -> 0.dp
                             },
                             LocalMainPageIndex provides page,
+                            LocalTopBarInMotion provides (paneWidthAnimating || pagerState.isScrollInProgress),
                             LocalMainPagerTopBarHost provides
                                 if (usePagerTopBar) mainPagerTopBarHost else null,
                             LocalMainPagerBottomBarState provides
@@ -867,6 +923,7 @@ fun MainScreen(
                                 onNavigateToSettings = onOpenSettings,
                                 sharedTransitionScope = sharedTransitionScope,
                                 animatedVisibilityScope = animatedVisibilityScope,
+                                readerRouteOnTop = readerRouteOnTop,
                             )
 
                                 MainDestination.Explore -> ExploreMainRoute(
@@ -947,7 +1004,7 @@ fun MainScreen(
                         LocalCouiFloatingNavigation provides couiNavigation,
                     ) {
                         FloatingNavigationContainer(
-                            modifier = Modifier.align(Alignment.BottomCenter),
+                            modifier = Modifier.align(Alignment.BottomCenter).then(mainBarOverlay),
                             onHeightChanged = { floatingFooterHeight = it },
                         ) {
                             val gap = ReadAloudBarCapsuleEndPadding
