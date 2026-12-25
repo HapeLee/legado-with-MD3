@@ -76,7 +76,7 @@ abstract class BaseComposeActivity(
         AppContextWrapper.applyFont(this)
 
         super.onCreate(savedInstanceState)
-        appUiConfigurationGateway.synchronizeSystemDarkTheme(sysConfiguration.isNightMode)
+        synchronizeSystemDarkTheme()
         lastUiConfiguration = appUiConfigurationGateway.currentConfiguration
         // Prevent ViewRootImpl from falling back to SOFT_INPUT_ADJUST_PAN on top of Compose IME insets.
         @Suppress("DEPRECATION")
@@ -143,14 +143,12 @@ abstract class BaseComposeActivity(
 
     override fun onStart() {
         // 息屏或退到后台时可能错过配置回调，在 Compose 恢复收集前校准系统模式。
-        appUiConfigurationGateway.synchronizeSystemDarkTheme(sysConfiguration.isNightMode)
+        synchronizeSystemDarkTheme()
         super.onStart()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
-        val nextSystemDark = sysConfiguration.isNightMode
-        latestSystemDarkTheme = nextSystemDark
-        appUiConfigurationGateway.synchronizeSystemDarkTheme(nextSystemDark)
+        synchronizeSystemDarkTheme()
         super.onConfigurationChanged(newConfig)
         // manifest 声明 locale/layoutDirection/screenLayout/uiMode configChanges 后，Compose 主壳
         // 可直接响应语言与深浅色变化，无需销毁 Activity。AppCompat 手动回调本方法时
@@ -171,6 +169,15 @@ abstract class BaseComposeActivity(
     override fun onLocalesChanged(locales: LocaleListCompat) {
         super.onLocalesChanged(locales)
         appLocaleGateway.synchronizeFromPlatform()
+    }
+
+    private fun synchronizeSystemDarkTheme() {
+        val nextSystemDark = sysConfiguration.isNightMode
+        latestSystemDarkTheme = nextSystemDark
+        appUiConfigurationGateway.synchronizeSystemDarkTheme(nextSystemDark)
+        if (appUiConfigurationGateway.currentConfiguration.isSystemDarkTheme == nextSystemDark) {
+            latestSystemDarkTheme = null
+        }
     }
 
     protected fun isAppDarkTheme(): Boolean = resolveComposeAppDarkTheme(
@@ -246,6 +253,9 @@ abstract class BaseComposeActivity(
                 appUiConfigurationGateway.configuration.collect { configuration ->
                     val previous = lastUiConfiguration
                     lastUiConfiguration = configuration
+                    if (latestSystemDarkTheme == configuration.isSystemDarkTheme) {
+                        latestSystemDarkTheme = null
+                    }
                     if (previous == null) return@collect
                     val diff = configuration.diffFrom(previous)
                     if (diff.fontScaleChanged) {
