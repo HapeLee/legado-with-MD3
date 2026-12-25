@@ -209,7 +209,7 @@ fun rememberSheetAlive(show: Boolean, exitMillis: Long = 180L): Boolean {
             alive = false
         }
     }
-    return alive
+    return show || alive
 }
 
 /** 退场那 180ms 里宿主会把行号清成 -1：记住最后一次有效值，卡片不能在半路换成空内容。 */

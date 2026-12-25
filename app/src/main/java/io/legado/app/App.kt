@@ -76,9 +76,7 @@ import io.legado.app.utils.getPrefBoolean
 import io.legado.app.utils.getPrefString
 import io.legado.app.utils.isDebuggable
 import io.legado.app.utils.isNightMode
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Dispatchers.Main
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -248,10 +246,6 @@ class App : Application(), SingletonImageLoader.Factory {
             Backup.clearCache()
             get<ReadStyleGateway>().clearUnusedBackgrounds()
             ThemeConfigStore.clearBg()
-            launch(Dispatchers.Default) {
-                delay(1200L)
-                preloadHotUiClasses()
-            }
             //初始化简繁转换引擎
             when (readGateway.currentSettings.chineseConverterType) {
                 1 -> {
@@ -301,39 +295,6 @@ class App : Application(), SingletonImageLoader.Factory {
                 .invoke(null, gms)
         } catch (e: java.lang.Exception) {
             e.printStackTrace()
-        }
-    }
-
-    /**
-     * 冷启动首帧稳定后在后台线程预加载并触发高频 UI/阅读器类的 ART 字节码校验（VerifyClass），
-     * 避免用户首次点开书籍、呼出阅读菜单或切换主屏 Tab 时在主线程同步阻塞 30–50ms。
-     * 使用 initialize = false + declaredMethods 仅触发类校验，不执行静态初始化块。
-     */
-    private fun preloadHotUiClasses() {
-        val loader = classLoader ?: return
-        val classNames = arrayOf(
-            "io.legado.app.ui.book.read.ReadBookViewModel",
-            "io.legado.app.ui.book.read.ReadBookController",
-            "io.legado.app.ui.book.read.ReadBookUiState",
-            "io.legado.app.ui.book.read.ReadBookRouteScreenKt",
-            "io.legado.app.ui.book.read.ReadBookMenuBarKt",
-            "io.legado.app.ui.book.read.ReadConfigUpdateDelegate",
-            "io.legado.app.ui.book.read.SelectionMenuConfigItem",
-            "io.legado.app.feature.reader.ReaderCanvasSurfaceKt",
-            "io.legado.app.feature.explore.ExploreMainRouteKt",
-            "io.legado.app.ui.main.rss.RssRouteScreenKt",
-            "io.legado.app.ui.main.my.MyRouteScreenKt",
-            "io.legado.app.ui.main.home.HomeRouteScreenKt",
-            "androidx.compose.material3.SliderKt",
-            "androidx.compose.material3.SliderDefaults",
-            "com.materialkolor.dynamiccolor.ColorSpec2021",
-            "com.materialkolor.dynamiccolor.ColorSpec2025",
-            "com.materialkolor.dynamiccolor.ColorSpec2026",
-        )
-        for (name in classNames) {
-            runCatching {
-                Class.forName(name, false, loader).declaredMethods
-            }
         }
     }
 

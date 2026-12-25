@@ -147,42 +147,6 @@ private fun ListFastScrollerThumb(
         }
     }
 
-    LaunchedEffect(dragThumbOffsetY, isThumbDragged) {
-        if (!isThumbDragged) return@LaunchedEffect
-        val layoutInfo = listState.layoutInfo
-        val visibleItems = layoutInfo.visibleItemsInfo
-        if (layoutInfo.totalItemsCount == 0 || visibleItems.isEmpty()) return@LaunchedEffect
-        val heightPx = contentHeight.toFloat() -
-            thumbTopPadding -
-            thumbBottomPadding -
-            layoutInfo.afterContentPadding
-        val trackHeightPx = (heightPx - thumbHeightPx).coerceAtLeast(1f)
-        val scrollHeightPx = contentHeight.toFloat() -
-            layoutInfo.beforeContentPadding -
-            layoutInfo.afterContentPadding -
-            thumbBottomPadding
-        val thumbProportion = ((dragThumbOffsetY - thumbTopPadding) / trackHeightPx).coerceIn(0f, 1f)
-        if (thumbProportion <= 0.001f) {
-            estimateConfidence.value = -1f
-            listState.scrollToItem(index = 0, scrollOffset = 0)
-            return@LaunchedEffect
-        }
-        val maxRemainingSections = cachedMaxSections.value.coerceAtLeast(0.5f)
-        val scrollRemainingSections = (1f - thumbProportion) * maxRemainingSections
-        val currentSection = layoutInfo.totalItemsCount - scrollRemainingSections
-        val scrollSectionIndex = currentSection.toInt().coerceAtMost(layoutInfo.totalItemsCount)
-        val expectedScrollItem = visibleItems.find { it.index == scrollSectionIndex } ?: visibleItems.first()
-        val bottomItem = visibleItems.fastLastOrNull {
-            it.top <= scrollHeightPx &&
-                ((it.key as? String)?.startsWith(STICKY_HEADER_KEY_PREFIX)?.not() ?: true)
-        } ?: visibleItems.last()
-        val scrollRelativeOffset = expectedScrollItem.size * (currentSection - scrollSectionIndex)
-        val scrollSectionOffset = (scrollRelativeOffset - scrollHeightPx).roundToInt()
-        val scrollItemIndex = scrollSectionIndex.coerceIn(0, layoutInfo.totalItemsCount - 1)
-        val scrollItemOffset = scrollSectionOffset + (scrollSectionIndex - scrollItemIndex) * bottomItem.size
-        listState.scrollToItem(index = scrollItemIndex, scrollOffset = scrollItemOffset)
-    }
-
     val idleThumbColor = LegadoTheme.colorScheme.outlineVariant.copy(alpha = IdleThumbAlpha)
     val thumbFormProgress by animateFloatAsState(
         targetValue = if (thumbActive) 1f else 0f,
@@ -265,14 +229,50 @@ private fun ListFastScrollerThumb(
                             dragThumbOffsetY = lastRenderedOffsetY.value
                         },
                         state = rememberDraggableState { delta ->
+                            val layoutInfo = listState.layoutInfo
+                            val visibleItems = layoutInfo.visibleItemsInfo
+                            if (layoutInfo.totalItemsCount == 0 || visibleItems.isEmpty()) return@rememberDraggableState
                             val heightPx = contentHeight.toFloat() -
                                 thumbTopPadding -
                                 thumbBottomPadding -
-                                listState.layoutInfo.afterContentPadding
+                                layoutInfo.afterContentPadding
                             val trackHeightPx = (heightPx - thumbHeightPx).coerceAtLeast(1f)
                             dragThumbOffsetY = (dragThumbOffsetY + delta).coerceIn(
                                 thumbTopPadding,
                                 thumbTopPadding + trackHeightPx,
+                            )
+                            val scrollHeightPx = contentHeight.toFloat() -
+                                layoutInfo.beforeContentPadding -
+                                layoutInfo.afterContentPadding -
+                                thumbBottomPadding
+                            val thumbProportion =
+                                ((dragThumbOffsetY - thumbTopPadding) / trackHeightPx).coerceIn(0f, 1f)
+                            if (thumbProportion <= 0.001f) {
+                                estimateConfidence.value = -1f
+                                listState.requestScrollToItem(index = 0, scrollOffset = 0)
+                                return@rememberDraggableState
+                            }
+                            val maxRemainingSections = cachedMaxSections.value.coerceAtLeast(0.5f)
+                            val scrollRemainingSections = (1f - thumbProportion) * maxRemainingSections
+                            val currentSection = layoutInfo.totalItemsCount - scrollRemainingSections
+                            val scrollSectionIndex =
+                                currentSection.toInt().coerceAtMost(layoutInfo.totalItemsCount)
+                            val expectedScrollItem =
+                                visibleItems.find { it.index == scrollSectionIndex } ?: visibleItems.first()
+                            val bottomItem = visibleItems.fastLastOrNull {
+                                it.top <= scrollHeightPx &&
+                                    ((it.key as? String)?.startsWith(STICKY_HEADER_KEY_PREFIX)?.not() ?: true)
+                            } ?: visibleItems.last()
+                            val scrollRelativeOffset =
+                                expectedScrollItem.size * (currentSection - scrollSectionIndex)
+                            val scrollSectionOffset = (scrollRelativeOffset - scrollHeightPx).roundToInt()
+                            val scrollItemIndex =
+                                scrollSectionIndex.coerceIn(0, layoutInfo.totalItemsCount - 1)
+                            val scrollItemOffset =
+                                scrollSectionOffset + (scrollSectionIndex - scrollItemIndex) * bottomItem.size
+                            listState.requestScrollToItem(
+                                index = scrollItemIndex,
+                                scrollOffset = scrollItemOffset,
                             )
                         },
                     )
@@ -288,6 +288,7 @@ private fun ListFastScrollerThumb(
                 },
             )
             .height(ThumbLength)
+            .testTag("fast-scroll-list-thumb")
             .padding(start = 8.dp, end = 4.dp)
             .padding(end = endContentPadding)
             .width(ThumbThickness),
