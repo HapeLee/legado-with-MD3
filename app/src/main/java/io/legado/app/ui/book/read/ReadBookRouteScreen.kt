@@ -47,6 +47,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -671,7 +673,7 @@ fun ReadBookRouteScreen(
         remember(displayConfiguration) { platformCapabilities.displayCornerRadiusPx }
     // 控制器自己发起的关闭（菜单里的「退出阅读」等）复用同一条退栈路径。
     SideEffect { controller.onClose = requestClose }
-    // 阅读页是普通 nav3 目的地：转场是 `readerEntryMetadata` 的 600ms 交叉淡入淡出，
+    // 阅读页是普通 nav3 目的地：转场是 `readerEntryMetadata` 的交叉淡入淡出，
     // 封面飞行交给共享元素 —— 正文被当成「只裁剪、不缩放」的一块面，从封面那一格长到满屏。
     Box(
         Modifier
@@ -704,7 +706,7 @@ fun ReadBookRouteScreen(
             // （首个可读页之前、退出之后）仍由根层兜底。
             val readerCanvasVisible = hasReadablePage
             val readerTransitionMode = ReaderTransitionMode.fromPageAnim(controller.pageAnim)
-            if (!readerCanvasVisible) {
+            if (!readerCanvasVisible && usesImageBackground) {
                 // 归因用：成对 marker 夹住子树，其间隔即该子树的组合耗时（都在
                 // `Compose:recompose` 之内）。子系统不用 tracing 时 marker 是空操作。
                 ReaderPerfTrace.marker("compose.background.begin")
@@ -716,9 +718,12 @@ fun ReadBookRouteScreen(
                 )
                 ReaderPerfTrace.marker("compose.background.end")
             }
+            // 展开只改变外层裁剪，静态正文暂存一层，避免随边界逐帧重绘字形。
+            val enteringFromCover = sharedCoverKey != null && sharedTransitionScope != null &&
+                animatedVisibilityScope?.transition?.currentState == EnterExitState.PreEnter
             AnimatedVisibility(
                 visible = readerCanvasVisible,
-                enter = fadeIn(animationSpec = tween(400)),
+                enter = fadeIn(tween(180)),
                 exit = fadeOut(animationSpec = tween(450)),
             ) {
                 ReaderPerfTrace.marker("compose.canvas.begin")
@@ -737,6 +742,11 @@ fun ReadBookRouteScreen(
                 autoPageIndicatorColor = LegadoTheme.colorScheme.primary,
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(
+                        if (enteringFromCover) {
+                            Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                        } else Modifier
+                    )
                     .then(
                         if (displayedReaderPageWindow?.current?.isPlaceholder == false) {
                             Modifier.testTag("reader_content")
@@ -961,10 +971,11 @@ fun ReadBookRouteScreen(
                                         sourceActions = ReaderBookSourceActions(
                                             onLogin = { viewModel.onIntent(ReadBookIntent.ShowLogin) },
                                             onPay = { viewModel.onIntent(ReadBookIntent.PayAction) },
-                                            onEdit = { viewModel.onIntent(ReadBookIntent.OpenSourceEdit) },
-                                            onDisable = { viewModel.onIntent(ReadBookIntent.DisableSource) },
+                                            onRestore = { viewModel.onIntent(ReadBookIntent.RestoreChapterSource) },
                                         ),
                                         chapterPayable = state.chapterPayable,
+                                        chapterSource = state.chapterSource,
+                                        restoringChapterSource = state.restoringChapterSource,
                                     )
                                 }
 

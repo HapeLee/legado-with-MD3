@@ -4,6 +4,9 @@ import androidx.compose.runtime.Immutable
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.data.entities.SearchBook
+import io.legado.app.domain.model.ChapterMatchMode
+import io.legado.app.domain.model.ChangeSourceSortMode
+import io.legado.app.ui.book.search.ScopeSelection
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 
@@ -11,9 +14,14 @@ import kotlinx.collections.immutable.persistentListOf
 data class ChangeChapterSourceUiState(
     val searchQuery: String = "",
     val isSearching: Boolean = false,
+    val isPaused: Boolean = false,
+    val isCancelled: Boolean = false,
+    val chapterMatchMode: ChapterMatchMode = ChapterMatchMode.TITLE,
+    val sortMode: ChangeSourceSortMode = ChangeSourceSortMode.DEFAULT,
     val searchProgress: Pair<Int, String> = 0 to "",
     val totalSourceCount: Int = 0,
-    val searchResults: ImmutableList<SearchBook> = persistentListOf(),
+    val searchResults: ImmutableList<ChangeSourceRow> = persistentListOf(),
+    val selectedBookKey: String = "",
     // Options
     val checkAuthor: Boolean = true,
     val loadInfo: Boolean = true,
@@ -34,8 +42,6 @@ data class ChangeChapterSourceUiState(
     ),
     val enabledGroups: ImmutableList<String> = persistentListOf(),
     val enabledSources: ImmutableList<BookSourcePart> = persistentListOf(),
-    // Source book map (for score flow)
-    val bookMap: Map<String, SearchBook> = emptyMap(),
 )
 
 @Immutable
@@ -51,6 +57,9 @@ sealed interface ChangeChapterSourceIntent {
     data class UpdateQuery(val query: String) : ChangeChapterSourceIntent
     data object StartStopSearch : ChangeChapterSourceIntent
     data object Refresh : ChangeChapterSourceIntent
+    data object PauseSearch : ChangeChapterSourceIntent
+    data object ResumeSearch : ChangeChapterSourceIntent
+    data object CancelSearch : ChangeChapterSourceIntent
 
     // Source selection
     data class SelectSource(val searchBook: SearchBook) : ChangeChapterSourceIntent
@@ -64,6 +73,8 @@ sealed interface ChangeChapterSourceIntent {
     data class SetLoadInfo(val enabled: Boolean) : ChangeChapterSourceIntent
     data class SetLoadToc(val enabled: Boolean) : ChangeChapterSourceIntent
     data class SetLoadWordCount(val enabled: Boolean) : ChangeChapterSourceIntent
+    data class SetChapterMatchMode(val mode: ChapterMatchMode) : ChangeChapterSourceIntent
+    data class SetSortMode(val mode: ChangeSourceSortMode) : ChangeChapterSourceIntent
 
     // Source actions
     data class TopSource(val searchBook: SearchBook) : ChangeChapterSourceIntent
@@ -77,11 +88,21 @@ sealed interface ChangeChapterSourceIntent {
     data object SelectAllScope : ChangeChapterSourceIntent
     data class ToggleScopeGroup(val groupName: String) : ChangeChapterSourceIntent
     data class ToggleScopeSource(val source: BookSourcePart) : ChangeChapterSourceIntent
-    data object ApplyScope : ChangeChapterSourceIntent
+    data class ApplyScope(val selection: ScopeSelection) : ChangeChapterSourceIntent
 }
 
 sealed interface ChangeChapterSourceEffect {
-    data class ReplaceContent(val content: String) : ChangeChapterSourceEffect
+    data class RestoreDefault(
+        val bookUrl: String, val chapterIndex: Int, val chapterTitle: String,
+    ) : ChangeChapterSourceEffect
+    data class ReplaceContent(
+        val content: String,
+        val bookUrl: String,
+        val chapterIndex: Int = -1,
+        val chapterTitle: String = "",
+        val origin: String,
+        val originName: String,
+    ) : ChangeChapterSourceEffect
     data class ShowToast(val message: String) : ChangeChapterSourceEffect
     data object Dismiss : ChangeChapterSourceEffect
 }

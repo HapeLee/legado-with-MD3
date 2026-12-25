@@ -7,7 +7,10 @@ import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.rule.ContentRule
 import io.legado.app.data.repository.BookCacheCleanupRepository
 import io.legado.app.data.repository.BookCacheManageRepository
+import io.legado.app.data.repository.BookRepository
+import io.legado.app.data.repository.BookSourceRepository
 import io.legado.app.data.repository.CacheBookDownloadRepository
+import io.legado.app.data.repository.ChapterSourceRepository
 import io.legado.app.domain.usecase.CacheBookChaptersUseCase
 import io.legado.app.domain.usecase.ClearBookCacheUseCase
 import io.legado.app.ui.book.cache.manage.BookCacheManageViewModel
@@ -160,6 +163,47 @@ class ChapterCacheThemeTest {
         assertFalse(legacyStamp.exists())
         assertFalse(File(file.path + ".theme-fp").exists())
         assertFalse(BookHelp.hasContent(book, chapter, night.fingerprint))
+    }
+
+    @Test
+    fun `chapter restore reuses matching theme only and respects edited default after theme changes`() = runBlocking {
+        val db = database.database
+        val source = source("""{"themeAware":true,"content":"@js:'Fresh A'"}""")
+        db.bookSourceDao.insert(source)
+        db.bookDao.insert(book)
+        db.bookChapterDao.insert(chapter)
+        val repository = ChapterSourceRepository(
+            BookRepository(db.bookDao, db.bookChapterDao, db), BookSourceRepository(db.bookSourceDao),
+        )
+        val day = ChapterCacheTheme.current(source)!!
+        val file = BookHelp.getChapterContentFile(book, chapter)
+        val themeStamp = File(file.path + ".theme-fp")
+        val editStamp = File(file.path + ".user-edit-v1")
+        BookHelp.saveContent(book, chapter, "Day A", day)
+        repository.save(book, 0, "B", "https://b.example", "B")
+        assertFalse(themeStamp.exists())
+        assertTrue(repository.restore(repository.prepare(book, 0)!!, false))
+        assertEquals(day.fingerprint, themeStamp.readText())
+        assertEquals("Day A", BookHelp.getContent(book, chapter, day.fingerprint))
+        assertFalse(editStamp.exists())
+
+        repository.save(book, 0, "B", "https://b.example", "B")
+        ReadSessionState.isDarkThemeOverride = true
+        val night = ChapterCacheTheme.current(source)!!
+        val request = repository.prepare(book, 0)!!
+        request.book.tocHtml = book.tocHtml
+        assertTrue(repository.restore(request, false))
+        assertEquals(night.fingerprint, themeStamp.readText())
+        assertTrue(BookHelp.getContent(book, chapter, night.fingerprint)!!.contains("Fresh A"))
+        assertFalse(editStamp.exists())
+
+        BookHelp.saveEditedText(book, chapter, "My night A")
+        repository.save(book, 0, "B", "https://b.example", "B")
+        ReadSessionState.isDarkThemeOverride = false
+        assertTrue(repository.restore(repository.prepare(book, 0)!!, false))
+        assertEquals("My night A", BookHelp.getContent(book, chapter, day.fingerprint))
+        assertTrue(editStamp.isFile)
+        assertFalse(themeStamp.exists())
     }
 
     @Test

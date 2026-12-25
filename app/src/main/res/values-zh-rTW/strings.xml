@@ -3389,4 +3389,16 @@
     <string name="dimensional_bookshelf_book_position">第 %1$d 本，共 %2$d 本</string>
     <string name="dimensional_bookshelf_previous_book">上一本</string>
     <string name="dimensional_bookshelf_next_book">下一本</string>
+    <string name="reader_source_single_chapter">單章</string>
+    <string name="reader_source_default_prefix">預設</string>
+    <string name="reader_source_whole_book_default">整書預設</string>
+    <string name="reader_source_this_chapter">僅本章</string>
+    <string name="reader_source_description">書源，本章使用%1$s，整書預設%2$s，單章</string>
+    <string name="reader_source_open_menu">開啟書源選單</string>
+    <string name="reader_source_restore">本章恢復預設書源</string>
+    <string name="reader_source_restoring">正在恢復預設書源…</string>
+    <string name="reader_source_restore_confirm">恢復預設書源將覆蓋這章的手動修改。是否繼續？</string>
+    <string name="reader_source_restore_failed">恢復預設書源失敗：%1$s</string>
+    <string name="reader_source_stale">章節或正文已變更，請重試</string>
+    <string name="reader_source_save_failed">單章換源儲存失敗：%1$s</string>
 </resources>

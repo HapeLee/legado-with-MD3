@@ -127,6 +127,26 @@ class ContentProcessorSemanticIntegrationTest {
         stopKoin()
     }
 
+    @Test fun singleChapterReplacementUsesReaderParagraphsWithoutMutatingRichCache() {
+        val plain = "第一段文字\n第二段文字\n<img src=\"https://fixture/img\">"
+        val rich = "<usehtml><p><big>第一段文字</big></p><h2>第二段文字</h2>" +
+            "<p><img src=\"https://fixture/img\"></p></usehtml>"
+        val processor = ContentProcessor.get(book)
+        fun processed(text: String) = processor.getContent(
+            book, chapter, text, includeTitle = false, paragraphIndent = "　　", includePresentation = true,
+        )
+        val original = processed(plain)
+        assertTrue(source(processed(rich)).blocks.any { it is ReaderChapterSourceBlock.Html })
+        BookHelp.saveChapterSourceText(book, chapter, rich, "other", "B")
+        val replacement = processed(BookHelp.getContent(book, chapter)!!)
+        assertEquals(original.textList, replacement.textList)
+        assertEquals(source(original), source(replacement))
+        read.settings.value = read.currentSettings.copy(adaptSpecialStyle = false)
+        assertEquals(original.textList, processed(BookHelp.getContent(book, chapter)!!).textList)
+        assertEquals(rich, BookHelp.getContent(book, chapter))
+        assertFalse(BookHelp.chapterSourceSnapshot(book, chapter)!!.hasManualChanges)
+    }
+
     @Test fun readerDisplaysParsedBodyWhenThemeStampCannotBeWritten() = runBlocking {
         val source = BookSource(bookSourceUrl = book.origin, ruleContent = ContentRule(
             themeAware = true, content = "@js:'Readable body'",
