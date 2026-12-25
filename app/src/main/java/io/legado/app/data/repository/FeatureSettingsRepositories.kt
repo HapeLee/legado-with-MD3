@@ -532,7 +532,7 @@ internal fun Preferences.toOtherSettings(): OtherSettings {
     return OtherSettings(
         updateToVariant = compatDsString(PreferKey.updateToVariant) ?: "official_version",
         updateEndpoint = compatDsString(PreferKey.updateEndpoint) ?: "auto",
-        autoCheckUpdateOnStart = compatDsBoolean(PreferKey.autoCheckUpdateOnStart) ?: true,
+        autoCheckUpdateOnStart = compatDsBoolean(PreferKey.autoCheckUpdateOnStart) ?: false,
         webServiceAutoStart = compatDsBoolean(PreferKey.webServiceAutoStart) ?: false,
         autoRefresh = compatDsBoolean(PreferKey.autoRefresh) ?: false,
         defaultToRead = compatDsBoolean(PreferKey.defaultToRead) ?: false,

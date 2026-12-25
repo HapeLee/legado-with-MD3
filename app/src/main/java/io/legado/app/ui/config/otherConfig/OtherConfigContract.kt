@@ -10,7 +10,7 @@ data class OtherConfigUiState(
     val language: String = "auto",
     val updateToVariant: String = "official_version",
     val updateEndpoint: String = "auto",
-    val autoCheckUpdateOnStart: Boolean = true,
+    val autoCheckUpdateOnStart: Boolean = false,
     val webServiceAutoStart: Boolean = false,
     val autoRefresh: Boolean = false,
     val defaultToRead: Boolean = false,

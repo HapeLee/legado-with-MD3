@@ -123,7 +123,6 @@ object SettingsSearchCatalog {
         SettingsSearchItem("other.language", SettingsSearchPage.Other, R.string.language, groupIndex = 0),
         SettingsSearchItem("other.update_to_variant_title", SettingsSearchPage.Other, R.string.update_to_variant_title, groupIndex = 0, descriptionRes = R.string.update_to_variant_summary),
         SettingsSearchItem("other.update_endpoint_title", SettingsSearchPage.Other, R.string.update_endpoint_title, groupIndex = 0, descriptionRes = R.string.update_endpoint_summary),
-        SettingsSearchItem("other.auto_check_update_on_start_title", SettingsSearchPage.Other, R.string.auto_check_update_on_start_title, groupIndex = 0, descriptionRes = R.string.auto_check_update_on_start_summary),
         SettingsSearchItem("other.web_service_auto_start", SettingsSearchPage.Other, R.string.web_service_auto_start, groupIndex = 0),
         SettingsSearchItem("other.pt_auto_refresh", SettingsSearchPage.Other, R.string.pt_auto_refresh, groupIndex = 0, groupTitleRes = R.string.main_activity, descriptionRes = R.string.ps_auto_refresh),
         SettingsSearchItem("other.pt_default_read", SettingsSearchPage.Other, R.string.pt_default_read, groupIndex = 0, groupTitleRes = R.string.main_activity, descriptionRes = R.string.ps_default_read),

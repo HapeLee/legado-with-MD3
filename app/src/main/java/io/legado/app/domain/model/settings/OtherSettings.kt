@@ -4,7 +4,7 @@ data class OtherSettings(
     val updateToVariant: String = "official_version",
     // 更新清单与安装包来源，取值见 AppUpdateEndpoint：auto / github / mirror
     val updateEndpoint: String = "auto",
-    val autoCheckUpdateOnStart: Boolean = true,
+    val autoCheckUpdateOnStart: Boolean = false,
     val webServiceAutoStart: Boolean = false,
     val autoRefresh: Boolean = false,
     val defaultToRead: Boolean = false,

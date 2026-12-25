@@ -3,6 +3,7 @@ package io.legado.app.data.repository
 import io.legado.app.constant.PreferKey
 import io.legado.app.domain.model.settings.OtherSettings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -17,10 +18,10 @@ class OtherSettingsMappingTest {
     }
 
     @Test
-    fun `空偏好默认启动检查更新并走自动更新源`() {
+    fun `空偏好默认不自动检查更新（已屏蔽更新推送）`() {
         val settings = emptyMap<String, Any?>().toTestPreferences().toOtherSettings()
 
-        assertTrue(settings.autoCheckUpdateOnStart)
+        assertFalse(settings.autoCheckUpdateOnStart)
         assertEquals("auto", settings.updateEndpoint)
     }
 

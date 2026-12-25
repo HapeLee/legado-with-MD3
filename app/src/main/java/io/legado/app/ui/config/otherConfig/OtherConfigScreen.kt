@@ -84,15 +84,6 @@ fun OtherConfigScreen(
                     )
                 }
 
-                SearchableSetting("other.auto_check_update_on_start_title") {
-                    SwitchSettingItem(
-                        title = stringResource(R.string.auto_check_update_on_start_title),
-                        description = stringResource(R.string.auto_check_update_on_start_summary),
-                        checked = state.autoCheckUpdateOnStart,
-                        onCheckedChange = { onIntent(OtherConfigIntent.AutoCheckUpdateOnStartChanged(it)) }
-                    )
-                }
-
                 SearchableSetting("other.web_service_auto_start") {
                     SwitchSettingItem(
                         title = stringResource(R.string.web_service_auto_start),

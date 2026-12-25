@@ -11,6 +11,7 @@ import io.legado.app.data.entities.HighlightRule
 import io.legado.app.data.repository.ReadStyleConfigStore
 import io.legado.app.domain.gateway.ReadSettingsGateway
 import io.legado.app.domain.model.settings.ReadSettings
+import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.model.ReadSessionState
 import io.legado.app.utils.GSON
 import io.legado.app.utils.fromJsonObject
@@ -41,8 +42,16 @@ object ReadBookConfig {
     ) {
         this.configStore = configStore
         this.readSettingsGateway = readSettingsGateway
-        configStore.initConfigs()
-        configStore.initShareConfig()
+        // 冷启动不在这里同步读盘解析两份排版配置（约 300ms）：
+        // 由 App 在后台调用 preloadStyleConfig() 预热；任何首次读取都会经
+        // ReadStyleConfigStore 的同一把锁按需同步兜底，不会读到空列表。
+    }
+
+    /** 后台预热排版配置，避免冷启动主线程同步读盘 + Gson 解析。 */
+    fun preloadStyleConfig() {
+        Coroutine.async {
+            configStore.preload()
+        }
     }
 
 
