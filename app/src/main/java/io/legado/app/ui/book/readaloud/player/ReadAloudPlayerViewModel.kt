@@ -159,6 +159,9 @@ class ReadAloudPlayerViewModel(
                     it.copy(systemMediaControlCompatibilityChange = selected)
                 }
 
+                ReadAloudConfigOption.LoudnessBalance ->
+                    readAloudSettingsGateway.update { it.copy(readAloudLoudnessBalance = selected) }
+
                 ReadAloudConfigOption.StreamAudio ->
                     readAloudSettingsGateway.update { it.copy(streamReadAloudAudio = selected) }
 
@@ -293,6 +296,7 @@ class ReadAloudPlayerViewModel(
             speed = source.speed,
             ttsFollowSys = source.ttsFollowSys,
             maxPlaybackSpeed = source.maxPlaybackSpeed,
+            supportsLoudnessBalance = source.supportsLoudnessBalance,
             timerMinutes = source.timerMinutes,
             timerMode = source.timerMode,
             timerChapters = source.timerChapters,
@@ -329,6 +333,7 @@ private fun toReadAloudSettingsUiState(
     readAloudAndroidMediaControl = aloud.androidMediaControlEnabled,
     readAloudSystemMediaCompat = aloud.systemMediaControlCompatibilityChange,
     readAloudStreamAudio = aloud.streamReadAloudAudio,
+    readAloudLoudnessBalance = aloud.readAloudLoudnessBalance,
     speechAnalysisMode = aloud.speechAnalysisMode,
     speechAnalysisReasoningLevel = aloud.speechAnalysisReasoningLevel,
     useMultiSpeaker = aloud.useMultiSpeaker,

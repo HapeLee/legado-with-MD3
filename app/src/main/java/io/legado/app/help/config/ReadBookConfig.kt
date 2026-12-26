@@ -54,6 +54,10 @@ object ReadBookConfig {
     /** 共享排版那一份，`config` 与 `getExportConfig()` 要用。 */
     private val shareConfig: Config get() = configStore.shareConfig
 
+    /** 排版样式数量，用于备份/恢复统计。 */
+    val configCount: Int
+        get() = if (::configStore.isInitialized) configStore.configsSnapshot().size else 0
+
     var durConfig
         get() = configStore.configAt(styleSelect)
         set(value) {
@@ -948,6 +952,23 @@ object ReadBookConfig {
             }
         }
 
+        /**
+         * 按给定阅读配色模式取对应槽位。与 [currentModeValue] 同一分支，
+         * 只是把模式作为入参，便于在没有 AppConfig/Koin 的单元测试里直接验证。
+         */
+        internal fun <T> styleValue(
+            mode: ReadStyleResolver.ReadStyleMode,
+            eInk: T,
+            night: T,
+            day: T
+        ): T {
+            return when (mode) {
+                ReadStyleResolver.ReadStyleMode.EInk -> eInk
+                ReadStyleResolver.ReadStyleMode.Night -> night
+                ReadStyleResolver.ReadStyleMode.Day -> day
+            }
+        }
+
         private inline fun <T> nightThemeValue(
             night: () -> T,
             day: () -> T
@@ -1000,12 +1021,15 @@ object ReadBookConfig {
             )
         }
 
-        fun curTextAccentColor(): Int {
+        fun curTextAccentColor(): Int = curTextAccentColor(ReadStyleResolver.currentMode())
+
+        internal fun curTextAccentColor(mode: ReadStyleResolver.ReadStyleMode): Int {
             ensureAccentColorInts()
-            return currentModeValue(
-                eInk = { textAccentColorIntEInk },
-                night = { textAccentColorIntNight },
-                day = { textAccentColorInt }
+            return styleValue(
+                mode = mode,
+                eInk = textAccentColorIntEInk,
+                night = textAccentColorIntNight,
+                day = textAccentColorInt
             )
         }
 
@@ -1026,12 +1050,15 @@ object ReadBookConfig {
             )
         }
 
-        fun curTextColor(): Int {
+        fun curTextColor(): Int = curTextColor(ReadStyleResolver.currentMode())
+
+        internal fun curTextColor(mode: ReadStyleResolver.ReadStyleMode): Int {
             ensureColorInts()
-            return currentModeValue(
-                eInk = { textColorIntEInk },
-                night = { textColorIntNight },
-                day = { textColorInt }
+            return styleValue(
+                mode = mode,
+                eInk = textColorIntEInk,
+                night = textColorIntNight,
+                day = textColorInt
             )
         }
 
@@ -1049,11 +1076,14 @@ object ReadBookConfig {
             day = { copy(darkStatusIcon = isDark) }
         )
 
-        fun curStatusIconDark(): Boolean {
-            return currentModeValue(
-                eInk = { darkStatusIconEInk },
-                night = { darkStatusIconNight },
-                day = { darkStatusIcon }
+        fun curStatusIconDark(): Boolean = curStatusIconDark(ReadStyleResolver.currentMode())
+
+        internal fun curStatusIconDark(mode: ReadStyleResolver.ReadStyleMode): Boolean {
+            return styleValue(
+                mode = mode,
+                eInk = darkStatusIconEInk,
+                night = darkStatusIconNight,
+                day = darkStatusIcon
             )
         }
 

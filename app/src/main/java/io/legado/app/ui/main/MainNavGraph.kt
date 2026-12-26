@@ -42,6 +42,7 @@ import io.legado.app.core.ui.morph.BookCoverMorphAnchors
 import io.legado.app.core.ui.morph.isAnchorVisibleInScreen
 import io.legado.app.core.ui.player.PlayerMorphAppearance
 import io.legado.app.core.ui.player.PlayerMorphHost
+import io.legado.app.domain.model.AiChatReadingContext
 import io.legado.app.domain.model.BookSearchScope
 import io.legado.app.domain.model.PlaybackCapsuleSource
 import io.legado.app.domain.model.PlaybackCapsuleState
@@ -58,7 +59,6 @@ import io.legado.app.ui.about.AboutEffect
 import io.legado.app.ui.about.AboutScreen
 import io.legado.app.ui.about.AboutViewModel
 import io.legado.app.ui.ai.chat.AiChatRouteScreen
-import io.legado.app.ui.ai.chat.AiReadingContext
 import io.legado.app.ui.book.audio.AudioPlayEffect
 import io.legado.app.ui.book.audio.AudioPlayIntent
 import io.legado.app.ui.book.audio.AudioPlayScreenContent
@@ -199,7 +199,6 @@ import io.legado.app.utils.openUrl
 import io.legado.app.utils.sendToClip
 import io.legado.app.utils.startActivityForBook
 import io.legado.app.utils.toastOnUi
-import io.legado.app.utils.toggleSystemBar
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.flow.collectLatest
@@ -301,6 +300,7 @@ fun MainActivity.mainEntryProvider(
     navigateToRoute: (NavKey) -> Unit,
     panesEnabled: Boolean,
     onNavigationRailWidthChanged: (androidx.compose.ui.unit.Dp) -> Unit,
+    onHomeFullScreenOverlayVisibleChanged: (Boolean) -> Unit = {},
     onNavigateBack: () -> Unit,
     /**
      * 「胶囊 ↔ 听书播放页」的形变状态。
@@ -537,6 +537,7 @@ fun MainActivity.mainEntryProvider(
             homePlaybackCapsuleEnabled = homePlaybackCapsuleEnabled,
             capsuleAnchorPreview = capsuleAnchorPreview,
             onNavigationRailWidthChanged = onNavigationRailWidthChanged,
+            onHomeFullScreenOverlayVisibleChanged = onHomeFullScreenOverlayVisibleChanged,
             onMainDestinationChanged = {
                 if (panesEnabled) onNavigateToRoute(MainRouteHome)
             },
@@ -794,7 +795,7 @@ fun MainActivity.mainEntryProvider(
     entry<MainRouteAiChat> { route ->
         val readingContext = remember(route) {
             route.bookUrl?.takeIf { it.isNotBlank() }?.let { bookUrl ->
-                AiReadingContext(
+                AiChatReadingContext(
                     bookUrl = bookUrl,
                     bookName = route.bookName.orEmpty(),
                     bookAuthor = route.bookAuthor.orEmpty(),
@@ -909,7 +910,7 @@ fun MainActivity.mainEntryProvider(
     ) { route ->
         // A legacy reading intent can carry a book URL or request the last-read book.
         // Resolve it before composing the text reader so it never starts a manga as text.
-        var routeChecked by remember(route) { mutableStateOf(false) }
+        var routeChecked by rememberSaveable(route) { mutableStateOf(false) }
         val isTopRoute = backStack.lastOrNull() == route
         LaunchedEffect(route, isTopRoute) {
             if (!isTopRoute || routeChecked) return@LaunchedEffect
@@ -946,6 +947,7 @@ fun MainActivity.mainEntryProvider(
                     // 画布在首次组合就会请求分页，本路由要开哪本书必须随构造就位：
                     // 那期间 ReadBook 单例里可能还是上一本书的章节。
                     routeBookUrl = route.bookUrl,
+                    canControlSystemBars = ::isForegroundReadBookHost,
                 )
             }
             ReaderPerfTrace.marker("nav.controller.ready")
@@ -1106,10 +1108,16 @@ fun MainActivity.mainEntryProvider(
                 },
             )
 
+            DisposableEffect(route, controller) {
+                registerReadBookHost(route, controller)
+                onDispose {
+                    unregisterReadBookHost(route, controller)
+                    navRouteTracker.onBackStackChanged(backStack)
+                    setupSystemBar()
+                }
+            }
+
             DisposableEffect(controller, lifecycleOwner, route.readAloud) {
-                activeReadBookInputHandler = controller
-                activeReadBookRoute = route
-                MainActivity.hasActiveReadBookRoute = true
                 controller.onClose = { onNavigateBack() }
                 controller.onStartContentLoadFinish = {
                     if (route.readAloud) {
@@ -1132,16 +1140,8 @@ fun MainActivity.mainEntryProvider(
                     pauseReader()
                     readBookViewModel.onIntent(ReadBookIntent.OnDispose)
                     lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
-                    if (activeReadBookInputHandler === controller) {
-                        activeReadBookInputHandler = null
-                    }
-                    if (activeReadBookRoute == route) {
-                        activeReadBookRoute = null
-                    }
-                    MainActivity.hasActiveReadBookRoute = false
                     controller.onClose = null
                     controller.clearTts()
-                    this@mainEntryProvider.toggleSystemBar(configuration.appShell.showStatusBar)
                 }
             }
 
@@ -1439,6 +1439,9 @@ fun MainActivity.mainEntryProvider(
                         rssTitle = article.title,
                     )
                 )
+            },
+            onFullscreenChanged = { fullscreen ->
+                updateRssReadFullscreen(route, fullscreen)
             },
         )
     }

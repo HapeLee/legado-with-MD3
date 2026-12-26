@@ -244,8 +244,11 @@ object BookCover : KoinComponent {
     }
 
     fun getConfig(): CoverRule? {
-        return GSON.fromJsonObject<CoverRule>(CacheManager.get(coverRuleConfigKey))
-            .getOrNull()
+        val rule = GSON.fromJsonObject<CoverRule>(CacheManager.get(coverRuleConfigKey))
+            .getOrNull() ?: return null
+        val searchUrl: String? = rule.searchUrl
+        val coverRule: String? = rule.coverRule
+        return if (searchUrl != null && coverRule != null) rule else null
     }
 
     suspend fun searchCover(book: Book): String? {
@@ -273,7 +276,33 @@ object BookCover : KoinComponent {
         saveCoverRule(json)
     }
 
+    /**
+     * 校验封面规则 JSON 结构：空对象 `{}` 返回 `false`（表示清空规则），
+     * 非空对象必须具备字符串 `searchUrl` 与 `coverRule` 字段且合法时返回 `true`。
+     */
+    internal fun validateCoverRuleJson(json: String): Boolean {
+        val parsed = com.google.gson.JsonParser.parseString(json)
+        require(parsed.isJsonObject) { "封面规则格式无效" }
+        val obj = parsed.asJsonObject
+        if (obj.entrySet().isEmpty()) {
+            return false
+        }
+        val searchUrl = obj.get("searchUrl")
+        val coverRule = obj.get("coverRule")
+        require(
+            searchUrl != null && searchUrl.isJsonPrimitive && searchUrl.asJsonPrimitive.isString &&
+                coverRule != null && coverRule.isJsonPrimitive && coverRule.asJsonPrimitive.isString
+        ) {
+            "封面规则缺少必要的 searchUrl 或 coverRule 字段"
+        }
+        return true
+    }
+
     fun saveCoverRule(json: String) {
+        if (!validateCoverRuleJson(json)) {
+            delCoverRule()
+            return
+        }
         CacheManager.put(coverRuleConfigKey, json)
     }
 

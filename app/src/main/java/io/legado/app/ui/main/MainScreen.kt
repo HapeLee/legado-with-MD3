@@ -84,7 +84,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -162,7 +161,6 @@ import io.legado.app.ui.widget.components.pager.rememberPagerFlingPassThroughCon
 import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.utils.sendToClip
 import io.legado.app.utils.startActivityForBook
-import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -227,24 +225,17 @@ fun MainScreen(
     onNavigateToAbout: () -> Unit,
     onMainDestinationChanged: () -> Unit = {},
     onNavigationRailWidthChanged: (androidx.compose.ui.unit.Dp) -> Unit = {},
+    onHomeFullScreenOverlayVisibleChanged: (Boolean) -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
     val context = LocalContext.current
-    val resources by rememberUpdatedState(LocalResources.current)
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(effects, context) {
         effects.collectLatest { effect ->
             when (effect) {
-                is MainEffect.RestoreFinished -> {
-                    if (effect.error == null) {
-                        context.toastOnUi(R.string.restore_success)
-                    } else {
-                        context.toastOnUi(resources.getString(R.string.webdav_restore_fail, effect.error))
-                    }
-                }
                 is MainEffect.OpenUrl -> {
                     context.startActivity(
                         Intent(Intent.ACTION_VIEW, effect.url.toUri())
@@ -266,7 +257,8 @@ fun MainScreen(
         }
     }
 
-    val customSecondaryColor = if (LegadoTheme.isDark) {
+    val isDark = LegadoTheme.isDark
+    val customSecondaryColor = if (isDark) {
         mainUiState.secondaryThemeColorNight.takeIf { it != 0 }
             ?: mainUiState.secondaryThemeColor
     } else {
@@ -409,8 +401,8 @@ fun MainScreen(
     val mochiTabs = if (isMochi) {
         destinations.map { destination ->
             val label = stringResource(destination.labelId)
-            val iconPath = mainUiState.customIconPath(destination)
-            val selectedPath = mainUiState.selectedCustomIconPath(destination).ifEmpty { iconPath }
+            val iconPath = mainUiState.resolvedIconPath(destination, selected = false, dark = isDark)
+            val selectedPath = mainUiState.resolvedIconPath(destination, selected = true, dark = isDark)
             MochiTabItem(
                 label = label,
                 selectedIcon = { tint -> ProvideAppContentColor(tint) {
@@ -434,13 +426,23 @@ fun MainScreen(
         else
             WideNavigationRailValue.Collapsed
     )
+    var homeFullScreenOverlayVisible by remember { mutableStateOf(false) }
+    val currentOnHomeOverlayChanged by rememberUpdatedState(onHomeFullScreenOverlayVisibleChanged)
+    LaunchedEffect(destinations) {
+        if (MainDestination.Home !in destinations) {
+            homeFullScreenOverlayVisible = false
+        }
+    }
+    LaunchedEffect(homeFullScreenOverlayVisible) {
+        currentOnHomeOverlayChanged(homeFullScreenOverlayVisible)
+    }
 
     Row(
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(mainAdaptiveInsets.only(WindowInsetsSides.Horizontal))
     ) {
-        if (useRail && showMainBottomNavigation) {
+        if (useRail && showMainBottomNavigation && !homeFullScreenOverlayVisible) {
             if (LegadoTheme.composeEngine == ComposeEngine.Miuix) {
                 val miuixNavState = rememberNavigationRailState(
                     initialValue = if (mainUiState.navExtended) {
@@ -661,7 +663,11 @@ fun MainScreen(
                                 NavigationIcon(
                                     destination = destination,
                                     selected = selected,
-                                    customIconPath = mainUiState.customIconPath(destination),
+                                    customIconPath = mainUiState.resolvedIconPath(
+                                        destination,
+                                        selected = false,
+                                        dark = isDark,
+                                    ),
                                     modifier = if (destination == MainDestination.Bookshelf) {
                                         Modifier.combinedClickable(
                                             interactionSource = remember { MutableInteractionSource() },
@@ -708,7 +714,7 @@ fun MainScreen(
                 Modifier.weight(1f)
             },
             topBar = {
-                if (usePagerTopBar) {
+                if (usePagerTopBar && !homeFullScreenOverlayVisible) {
                     MainPagerTopBar(
                         pagerState = pagerState,
                         titles = pagerTopBarTitles,
@@ -717,7 +723,7 @@ fun MainScreen(
                     )
                 }
             },
-            bottomBar = if (!useRail && showMainBottomNavigation && !useFloatingBottomBar) {
+            bottomBar = if (!useRail && showMainBottomNavigation && !useFloatingBottomBar && !homeFullScreenOverlayVisible) {
                 {
                     if (isMochi) AppMochiNavigationBar(
                         mochiTabs, pagerState.targetPage, onMochiTabSelect,
@@ -729,9 +735,16 @@ fun MainScreen(
                         ) {
                             destinations.forEachIndexed { index, destination ->
                                 val selected = pagerState.targetPage == index
-                                val customIconPath = mainUiState.customIconPath(destination)
-                                val selectedCustomIconPath =
-                                    mainUiState.selectedCustomIconPath(destination)
+                                val customIconPath = mainUiState.resolvedIconPath(
+                                    destination,
+                                    selected = selected,
+                                    dark = isDark,
+                                )
+                                val hasCustomIcon = mainUiState.resolvedIconPath(
+                                    destination,
+                                    selected = true,
+                                    dark = isDark,
+                                ).isNotEmpty()
                                 val destinationLabel = stringResource(destination.labelId)
                                 // 标签可见时交给合并的文本节点朗读；只有标签被隐藏
                                 // （unlabeled / 未选中不带标签）时才用 contentDescription 兜底，
@@ -754,9 +767,7 @@ fun MainScreen(
                                         NavigationIcon(
                                             destination = destination,
                                             selected = selected,
-                                            customIconPath = if (selected) {
-                                                selectedCustomIconPath.ifEmpty { customIconPath }
-                                            } else customIconPath,
+                                            customIconPath = customIconPath,
                                         )
                                     },
                                     m3IndicatorColor = GlassDefaults.glassColor(
@@ -765,8 +776,7 @@ fun MainScreen(
                                     ),
                                     m3ShowLabel = showLabel,
                                     m3AlwaysShowLabel = alwaysShowLabel,
-                                    useCustomIcon =
-                                        customIconPath.isNotEmpty() || selectedCustomIconPath.isNotEmpty(),
+                                    useCustomIcon = hasCustomIcon,
                                 )
                             }
                         }
@@ -805,7 +815,7 @@ fun MainScreen(
                                     if (this != null) Modifier.skipToLookaheadSize() else Modifier
                                 }
                             ),
-                        userScrollEnabled = true,
+                        userScrollEnabled = !homeFullScreenOverlayVisible,
                         beyondViewportPageCount = 4
                     ) { page ->
                         val destination = destinations.getOrNull(page) ?: return@HorizontalPager
@@ -818,7 +828,7 @@ fun MainScreen(
                         CompositionLocalProvider(
                             LocalLifecycleOwner provides pageLifecycleOwner,
                             LocalBottomOverlayPadding provides when {
-                                useFloatingBottomBar -> floatingFooterHeight + 12.dp
+                                useFloatingBottomBar && !homeFullScreenOverlayVisible -> floatingFooterHeight + 12.dp
                                 // 内容已铺到导航栏下，列表至少要让出导航栏高度。
                                 usePagerTopBar -> navigationBarsBottom
                                 else -> 0.dp
@@ -848,6 +858,7 @@ fun MainScreen(
                                 onOpenBackupSettings = onNavigateToBackupSettings,
                                 onNavigateToReadRecord = onNavigateToReadRecord,
                                 onNavigateToReadRecordOverview = onNavigateToReadRecordOverview,
+                                onFullScreenOverlayVisibleChange = { homeFullScreenOverlayVisible = it },
                                 sharedTransitionScope = sharedTransitionScope,
                                 animatedVisibilityScope = animatedVisibilityScope,
                             )
@@ -941,7 +952,7 @@ fun MainScreen(
                     }
                 }
 
-                if (useFloatingBottomBar) {
+                if (useFloatingBottomBar && !homeFullScreenOverlayVisible) {
                     var readAloudCapsuleShown by remember { mutableStateOf(false) }
                     var playbackControlsExpanded by rememberSaveable { mutableStateOf(false) }
                     val expansion by animateFloatAsState(
@@ -989,8 +1000,11 @@ fun MainScreen(
                             val navigationWidth = normalNavigationWidth +
                                     (ReadAloudBarCapsuleSize.coerceAtMost(maxWidth) - normalNavigationWidth) * expansion
                             val hasCustomIcons = destinations.any { destination ->
-                                mainUiState.customIconPath(destination).isNotEmpty() ||
-                                    mainUiState.selectedCustomIconPath(destination).isNotEmpty()
+                                mainUiState.resolvedIconPath(
+                                    destination,
+                                    selected = true,
+                                    dark = isDark,
+                                ).isNotEmpty()
                             }
                             if (isMochi && !playbackControlsExpanded && expansion <= 0f) {
                                 AppMochiNavigationBar(
@@ -1062,9 +1076,11 @@ fun MainScreen(
                             ) {
                                 destinations.forEachIndexed { index, destination ->
                                     val selected = pagerState.targetPage == index
-                                    val customIconPath = mainUiState.customIconPath(destination)
-                                    val selectedCustomIconPath =
-                                        mainUiState.selectedCustomIconPath(destination)
+                                    val customIconPath = mainUiState.resolvedIconPath(
+                                        destination,
+                                        selected = selected,
+                                        dark = isDark,
+                                    )
                                     val destinationLabel = stringResource(destination.labelId)
                                     val tint = if (isCoui) {
                                         (if (LegadoTheme.isDark) Color.White else Color.Black)
@@ -1086,9 +1102,7 @@ fun MainScreen(
                                     ) {
                                         NavigationIcon(
                                             destination = destination,
-                                            customIconPath = if (selected) {
-                                                selectedCustomIconPath.ifEmpty { customIconPath }
-                                            } else customIconPath,
+                                            customIconPath = customIconPath,
                                             selected = selected,
                                             tint = tint,
                                             useCouiIcons = isCoui,

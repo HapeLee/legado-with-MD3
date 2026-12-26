@@ -7,10 +7,12 @@ import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookProgress
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.domain.gateway.BackupSettingsGateway
+import io.legado.app.domain.model.RestoreOperationResult
 import io.legado.app.help.config.AppConfigStore
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.storage.Backup
 import io.legado.app.help.storage.BackupRestoreLock
+import io.legado.app.help.storage.BackupZipExtractor
 import io.legado.app.help.storage.Restore
 import io.legado.app.lib.webdav.Authorization
 import io.legado.app.lib.webdav.WebDav
@@ -22,7 +24,6 @@ import io.legado.app.utils.FileUtils
 import io.legado.app.utils.GSON
 import io.legado.app.utils.NetworkUtils
 import io.legado.app.utils.UrlUtil
-import io.legado.app.utils.compress.ZipUtils
 import io.legado.app.utils.fromJsonObject
 import io.legado.app.utils.isJson
 import io.legado.app.utils.normalizeFileName
@@ -32,6 +33,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,7 +44,9 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.core.context.GlobalContext
+import splitties.init.appCtx
 import java.io.File
+import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 
 data class WebDavConfig(
@@ -135,16 +140,32 @@ class WebDavManager(
     }
 
     @Throws(WebDavException::class)
-    suspend fun restoreWebDav(name: String) {
+    suspend fun restoreWebDav(name: String): RestoreOperationResult {
         val auth = requireAuthorization()
         val rootUrl = buildRootUrl(configFlow.value)
         val webDav = WebDav(rootUrl + name, auth)
-        BackupRestoreLock.withLock {
-            webDav.downloadTo(Backup.zipFilePath, true)
-            FileUtils.delete(Backup.backupPath)
-            ZipUtils.unZipToPath(File(Backup.zipFilePath), Backup.backupPath)
-            Restore.restoreUnzipped(Backup.backupPath)
-            LocalConfig.lastBackup = System.currentTimeMillis()
+        val scopeContext = currentCoroutineContext()
+        val stagingRoot = File(appCtx.cacheDir, "webdav-manager-restore-${UUID.randomUUID()}")
+        val zipFile = File(stagingRoot, "backup.zip")
+        val extractDir = File(stagingRoot, "extracted")
+        try {
+            stagingRoot.mkdirs()
+            webDav.downloadTo(zipFile.absolutePath, true)
+            scopeContext.ensureActive()
+            zipFile.inputStream().use { input ->
+                BackupZipExtractor.extract(input, extractDir) {
+                    scopeContext.ensureActive()
+                }
+            }
+            return BackupRestoreLock.withLock {
+                val result = Restore.restoreUnzipped(extractDir.absolutePath)
+                if (result.success) {
+                    LocalConfig.lastBackup = System.currentTimeMillis()
+                }
+                result
+            }
+        } finally {
+            FileUtils.delete(stagingRoot)
         }
     }
 

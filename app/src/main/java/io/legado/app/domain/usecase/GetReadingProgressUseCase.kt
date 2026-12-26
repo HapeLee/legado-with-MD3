@@ -23,4 +23,11 @@ class GetReadingProgressUseCase(
     suspend fun execute(name: String, author: String): ReadingProgress? {
         return readingProgressGateway.getProgress(name, author)
     }
+
+    /**
+     * 显式拉取云端进度，保留失败原因供交互式提示区分「无进度」与「拉取失败」。
+     */
+    suspend fun pull(name: String, author: String): Result<ReadingProgress?> {
+        return readingProgressGateway.pullProgress(name, author)
+    }
 }

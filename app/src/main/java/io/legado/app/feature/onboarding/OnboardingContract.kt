@@ -23,6 +23,7 @@ data class OnboardingUiState(
     val themeMode: String = "0",
     val eInkGlobalMode: Boolean = false,
     val busyText: String? = null,
+    val busyCancellable: Boolean = true,
     val backupNames: ImmutableList<String>? = null,
     val restoreErrorMessage: String? = null,
 )

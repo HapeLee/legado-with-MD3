@@ -1,7 +1,27 @@
 package io.legado.app.ui.main
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.staticCompositionLocalOf
 import io.legado.app.domain.model.PlaybackCapsuleSource
 import io.legado.app.domain.model.PlaybackCapsuleState
+
+/**
+ * 导航目的内部的覆盖式子页（如恢复预览/备份清单/恢复详情）在旋转重建后可能早于宿主
+ * 非预测性返回 [androidx.activity.compose.BackHandler] 注册；通过此计数器让宿主
+ * 在子页活跃时让位，确保系统返回优先交回给子页。
+ */
+internal val LocalSubPageBackSuppression = staticCompositionLocalOf<MutableIntState?> { null }
+
+@Composable
+internal fun SubPageBackSuppression() {
+    val counter = LocalSubPageBackSuppression.current ?: return
+    DisposableEffect(counter) {
+        counter.intValue += 1
+        onDispose { counter.intValue = (counter.intValue - 1).coerceAtLeast(0) }
+    }
+}
 
 /** 只有同一播放会话的胶囊才能作为封面飞行起点。不同会话仍使用真实胶囊位置，但封面只淡出交接。 */
 internal fun capsuleMatchesPlayer(
