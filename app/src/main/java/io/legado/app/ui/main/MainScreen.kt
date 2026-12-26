@@ -56,6 +56,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -65,6 +66,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -126,6 +128,7 @@ import io.legado.app.ui.theme.ProvideAppContentColor
 import io.legado.app.ui.widget.components.mochi.AppMochiNavigationBar
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.flow.distinctUntilChanged
 import ui.feice.mochi.basic.MochiTabItem
 import ui.feice.mochi.effect.glass.LocalMochiBackdrop
 import ui.feice.mochi.effect.glass.rememberMochiBackdrop
@@ -278,12 +281,16 @@ fun MainScreen(
     var lastSettledMainPage by remember(pagerState) { mutableIntStateOf(pagerState.settledPage) }
     val currentOnMainDestinationChanged by rememberUpdatedState(onMainDestinationChanged)
     val mainPagerBottomBarState = remember { MainPagerBottomBarState() }
-    LaunchedEffect(pagerState.settledPage) {
-        if (lastSettledMainPage != pagerState.settledPage) {
-            lastSettledMainPage = pagerState.settledPage
-            currentOnMainDestinationChanged()
-            mainPagerBottomBarState.reveal()
-        }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { settledPage ->
+                if (lastSettledMainPage != settledPage) {
+                    lastSettledMainPage = settledPage
+                    currentOnMainDestinationChanged()
+                    mainPagerBottomBarState.reveal()
+                }
+            }
     }
     val pagerNestedScrollConnection = rememberPagerFlingPassThroughConnection(
         state = pagerState,
@@ -391,20 +398,24 @@ fun MainScreen(
             drawContent()
         }
     } else null
-    val mochiTabs = destinations.map { destination ->
-        val label = stringResource(destination.labelId)
-        val iconPath = mainUiState.resolvedIconPath(destination, selected = false, dark = isDark)
-        val selectedPath = mainUiState.resolvedIconPath(destination, selected = true, dark = isDark)
-        MochiTabItem(
-            label = label,
-            selectedIcon = { tint -> ProvideAppContentColor(tint) {
-                NavigationIcon(destination, true, selectedPath, tint = tint)
-            } },
-            icon = { tint -> ProvideAppContentColor(tint) {
-                NavigationIcon(destination, false, iconPath, tint = tint)
-            } },
-        )
-    }.toImmutableList()
+    val mochiTabs = if (isMochi) {
+        destinations.map { destination ->
+            val label = stringResource(destination.labelId)
+            val iconPath = mainUiState.resolvedIconPath(destination, selected = false, dark = isDark)
+            val selectedPath = mainUiState.resolvedIconPath(destination, selected = true, dark = isDark)
+            MochiTabItem(
+                label = label,
+                selectedIcon = { tint -> ProvideAppContentColor(tint) {
+                    NavigationIcon(destination, true, selectedPath, tint = tint)
+                } },
+                icon = { tint -> ProvideAppContentColor(tint) {
+                    NavigationIcon(destination, false, iconPath, tint = tint)
+                } },
+            )
+        }.toImmutableList()
+    } else {
+        persistentListOf()
+    }
     val onMochiTabSelect: (Int) -> Unit = { index ->
         destinations.getOrNull(index)?.let { handleMainDestinationClick(index, it) }
     }
@@ -808,8 +819,11 @@ fun MainScreen(
                         beyondViewportPageCount = 4
                     ) { page ->
                         val destination = destinations.getOrNull(page) ?: return@HorizontalPager
+                        val isPageActive by remember(pagerState, page) {
+                            derivedStateOf { pagerState.currentPage == page }
+                        }
                         val pageLifecycleOwner = rememberMainPageLifecycleOwner(
-                            isActive = page == pagerState.currentPage
+                            isActive = isPageActive
                         )
                         CompositionLocalProvider(
                             LocalLifecycleOwner provides pageLifecycleOwner,

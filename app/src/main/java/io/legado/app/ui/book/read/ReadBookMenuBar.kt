@@ -88,6 +88,7 @@ import io.legado.app.ui.book.read.sheet.TypographyPage
 import io.legado.app.ui.book.read.sheet.TypographySection
 import io.legado.app.ui.book.readaloud.ReadAloudTimerConfig
 import io.legado.app.ui.book.readaloud.ReadAloudTimerSheet
+import io.legado.app.ui.book.read.sheet.rememberSheetAlive
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.LocalAppUiConfiguration
 import io.legado.app.ui.widget.components.button.series.SmallTonalButton
@@ -124,11 +125,20 @@ fun ReadBookMenuBar(
     val uiConfig = LocalAppUiConfiguration.current
     val isEInkMode = uiConfig.isEInkTheme
     val outlineArgb = LegadoTheme.colorScheme.outline.toArgb()
-    val effectiveState = remember(state, isEInkMode, outlineArgb) {
+    // 菜单与搜索栏均不可见且退场动画结束后，冻结传给内部内容的 state 引用：
+    // 纯阅读翻页期间 ReadBookUiState 进度/标题高频更新不再穿透触发隐藏菜单栏重组，
+    // 呼出瞬间同步恢复最新 state，开合动效 100% 保留。
+    val menuOrSearchVisible = state.menuVisible || (state.isShowingSearchResult && state.searchMenuVisible)
+    val menuAlive = rememberSheetAlive(show = menuOrSearchVisible, exitMillis = 500L)
+    var renderedState by remember { mutableStateOf(state) }
+    if (menuAlive) {
+        renderedState = state
+    }
+    val effectiveState = remember(renderedState, isEInkMode, outlineArgb) {
         if (isEInkMode) {
-            state.copy(menuConfig = state.menuConfig.effectiveForEInk(isEInkMode = true, outlineColorArgb = outlineArgb))
+            renderedState.copy(menuConfig = renderedState.menuConfig.effectiveForEInk(isEInkMode = true, outlineColorArgb = outlineArgb))
         } else {
-            state
+            renderedState
         }
     }
     ReadBookMenuBarContent(
