@@ -1,17 +1,21 @@
 package io.legado.app.data.repository
 
 import android.app.Application
+import com.google.gson.JsonParser
 import androidx.room.Room
 import androidx.room.withTransaction
 import io.legado.app.data.AppDatabase
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookGroup
+import io.legado.app.data.entities.Bookmark
 import io.legado.app.data.entities.readRecord.ReadRecord
 import io.legado.app.data.entities.readRecord.ReadRecordDetail
 import io.legado.app.data.entities.readRecord.ReadRecordSession
 import io.legado.app.data.local.preferences.LocalPreferencesKeys
 import io.legado.app.domain.model.HomeDashboardSection
 import io.legado.app.help.config.AppConfigStore
+import io.legado.app.ui.main.homepage.HtmlTemplatePayloadBuilder
+import io.legado.app.ui.main.homepage.htmlReadingDataAllowed
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -66,6 +70,64 @@ class ReadRecordRepositoryTest {
             listOf(null to false, groupBook.bookUrl to true, privateBook.bookUrl to true, publicBook.bookUrl to false),
             recent.map { it.bookUrl to it.isPrivate },
         )
+    }
+
+    @Test
+    fun `homepage template uses configured goal and aggregates reading time by day`() = runBlocking {
+        val dashboard = HomeDashboardRepository(database.readRecordDao, SettingsRepository())
+        dashboard.updateDailyGoal(55)
+        database.readRecordDao.insertDetail(
+            ReadRecordDetail("phone", "First", "", "2026-10-09", readTime = 20 * 60_000L),
+        )
+        database.readRecordDao.insertDetail(
+            ReadRecordDetail("phone", "Second", "", "2026-10-09", readTime = 35 * 60_000L),
+        )
+        database.readRecordDao.insertDetail(
+            ReadRecordDetail("phone", "First", "", "2026-10-10", readTime = 40 * 60_000L),
+        )
+        val builder = HtmlTemplatePayloadBuilder(dashboard, repository, BookmarkRepository(database.bookmarkDao))
+        val payload = JsonParser.parseString(builder.build()).asJsonObject
+        val statistics = payload.getAsJsonObject("statistics")
+
+        assertEquals(55, payload.getAsJsonObject("goal").get("goalMinutes").asInt)
+        assertEquals(55, statistics.get("maxDayReadMinutes").asInt)
+        assertEquals("2026-10-09", statistics.get("maxDayReadSecondsDate").asString)
+    }
+
+    @Test
+    fun `homepage template notes only include bookmarks from confirmed public books`() = runBlocking {
+        val dashboard = HomeDashboardRepository(database.readRecordDao, SettingsRepository())
+        database.bookGroupDao.insert(BookGroup(groupId = 2L, isPrivate = true))
+        database.bookDao.insert(
+            Book(bookUrl = "public", name = "Public", author = "Author"),
+            Book(bookUrl = "private", name = "Private", author = "Author", isPrivate = true),
+            Book(bookUrl = "group-private", name = "Group private", group = 2L),
+            Book(bookUrl = "shared-name", name = "Ambiguous", author = "Author"),
+            Book(bookUrl = "shared-name-private", name = "Ambiguous", author = "Author", isPrivate = true),
+        )
+        database.bookmarkDao.insert(
+            Bookmark(time = 1, bookName = "Public", bookAuthor = "Author", content = "Visible"),
+            Bookmark(time = 2, bookName = "Private", bookAuthor = "Author", content = "Private note"),
+            Bookmark(time = 3, bookUrl = "group-private", bookName = "Old title", content = "Group note"),
+            Bookmark(time = 4, bookName = "Former book", content = "Unknown note"),
+            Bookmark(time = 5, bookUrl = "shared-name", bookName = "Ambiguous", bookAuthor = "Author"),
+        )
+        val bookmarks = BookmarkRepository(database.bookmarkDao)
+        val builder = HtmlTemplatePayloadBuilder(dashboard, repository, bookmarks)
+        val payload = JsonParser.parseString(builder.build()).asJsonObject
+
+        assertEquals(1L, bookmarks.getLatestForHomepageTemplate()?.time)
+        assertEquals(1, bookmarks.countForHomepageTemplate())
+        assertEquals("Visible", payload.getAsJsonObject("note").get("content").asString)
+        assertEquals(1, payload.getAsJsonObject("statistics").get("noteCount").asInt)
+    }
+
+    @Test
+    fun `homepage HTML requires explicit boolean consent`() {
+        assertEquals(false, htmlReadingDataAllowed(null))
+        assertEquals(false, htmlReadingDataAllowed("invalid"))
+        assertEquals(false, htmlReadingDataAllowed("""{"allowReadingData":"true"}"""))
+        assertEquals(true, htmlReadingDataAllowed("""{"allowReadingData":true}"""))
     }
 
     @Test

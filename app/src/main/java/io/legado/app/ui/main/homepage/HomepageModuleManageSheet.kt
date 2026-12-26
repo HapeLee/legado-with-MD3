@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -47,6 +48,8 @@ import kotlinx.collections.immutable.toImmutableList
 /** 分组筛选项里的「全部」：分组名可能重复，用保留 ID 区分。 */
 private const val HOMEPAGE_GROUP_FILTER_ALL = "homepage_group_filter_all"
 
+private data class HtmlAddDialogData(val targetSetId: String?)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun <T> HomepageModuleManageSheet(
@@ -61,6 +64,7 @@ fun <T> HomepageModuleManageSheet(
     var renameSetId by remember(data != null) { mutableStateOf<String?>(null) }
     var showCreateSetDialog by remember(data != null) { mutableStateOf(false) }
     var addDialogPrefill by remember(data != null) { mutableStateOf<AddDialogPrefill?>(null) }
+    var htmlAddDialog by remember(data != null) { mutableStateOf<HtmlAddDialogData?>(null) }
     var editingModule by remember(data != null) { mutableStateOf<HomepageModuleManageUi?>(null) }
     var deleteConfirmId by remember(data != null) { mutableStateOf<String?>(null) }
     var deleteSetConfirmId by remember(data != null) { mutableStateOf<String?>(null) }
@@ -117,6 +121,7 @@ fun <T> HomepageModuleManageSheet(
             browsingSourceUrl = null
             showSourceBrowser = false
             groupFilter = null
+            htmlAddDialog = null
         },
         title = when {
             showCustomSetAddModules -> stringResource(R.string.homepage_add_module)
@@ -194,6 +199,14 @@ fun <T> HomepageModuleManageSheet(
                     }.toImmutableList(),
                 )
             }
+
+            selectingSetUrl == null && !showSourceBrowser && browsingSourceUrl == null -> SheetAction(
+                // 这里没有「当前分组」上下文：交给 addHtmlModule(null) 复用/创建
+                // 「自定义 HTML」本地分组，而不是猜一个已有分组塞进去。
+                onClick = { htmlAddDialog = HtmlAddDialogData(null) },
+                icon = Icons.Default.Add,
+                contentDescription = stringResource(R.string.homepage_add_custom_html),
+            )
 
             else -> null
         }
@@ -328,6 +341,11 @@ fun <T> HomepageModuleManageSheet(
                         onAddModules = {
                             showCustomSetAddModules = true
                         },
+                        onAddHtmlModule = {
+                            htmlAddDialog = HtmlAddDialogData(
+                                HomepageViewModel.customSetIdFromUrl(setUrl)
+                            )
+                        },
                     )
                 }
 
@@ -341,6 +359,8 @@ fun <T> HomepageModuleManageSheet(
                         onDeleteSet = { deleteSetConfirmId = it },
                         onCreateSet = { showCreateSetDialog = true },
                         onBrowseSources = { showSourceBrowser = true },
+                        // 分组列表页没有具体目标分组，同样交给本地「自定义 HTML」分组。
+                        onAddHtmlModule = { htmlAddDialog = HtmlAddDialogData(null) },
                     )
                 }
             }
@@ -453,6 +473,21 @@ fun <T> HomepageModuleManageSheet(
             onConfirm = { def ->
                 actions.onUpdateModule(editingModule!!.id, def)
                 editingModule = null
+            }
+        )
+
+        AddCustomModuleDialog(
+            data = htmlAddDialog,
+            sourceUrl = "",
+            targetSetId = htmlAddDialog?.targetSetId ?: "",
+            prefillTitle = "",
+            prefillUrl = "",
+            prefillType = HomepageModuleType.CustomHtml.key,
+            htmlOnly = true,
+            onDismissRequest = { htmlAddDialog = null },
+            onConfirm = { def ->
+                actions.onAddHtmlModule(htmlAddDialog?.targetSetId, def)
+                htmlAddDialog = null
             }
         )
 

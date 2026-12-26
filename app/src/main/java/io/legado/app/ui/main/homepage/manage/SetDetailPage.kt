@@ -45,6 +45,7 @@ fun SetDetailPage(
     onRequestDeleteModule: (String) -> Unit,
     onBrowseSourceModules: () -> Unit,
     onAddModules: () -> Unit,
+    onAddHtmlModule: () -> Unit,
 ) {
     val setId = HomepageViewModel.customSetIdFromUrl(setUrl)
     val modules = remember(setId, allJoinedModules) {
@@ -72,6 +73,10 @@ fun SetDetailPage(
                     if (setId.startsWith("src_")) onBrowseSourceModules()
                     else onAddModules()
                 }
+            )
+            SecondaryButton(
+                text = stringResource(R.string.homepage_add_custom_html),
+                onClick = onAddHtmlModule
             )
         }
     } else {
@@ -192,6 +197,13 @@ fun SetDetailPage(
                         if (setId.startsWith("src_")) onBrowseSourceModules()
                         else onAddModules()
                     },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            item(key = "add_custom_html_from_set") {
+                SecondaryButton(
+                    text = stringResource(R.string.homepage_add_custom_html),
+                    onClick = onAddHtmlModule,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
