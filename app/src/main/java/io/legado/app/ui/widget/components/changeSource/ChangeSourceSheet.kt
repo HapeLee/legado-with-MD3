@@ -4,18 +4,24 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PauseCircleOutline
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -24,16 +30,15 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
 import io.legado.app.constant.AppLog
@@ -45,9 +50,13 @@ import io.legado.app.domain.model.BookshelfConflict
 import io.legado.app.domain.usecase.ChangeSourceMigrationOptions
 import io.legado.app.domain.usecase.copyMigratableFieldsTo
 import io.legado.app.help.book.isNotShelf
+import io.legado.app.help.book.primaryStr
 import io.legado.app.ui.book.changesource.ChangeBookSourceComposeViewModel
 import io.legado.app.ui.book.changesource.ChangeBookSourceEffect
 import io.legado.app.ui.book.changesource.ChangeSourceMigrationOptionsSheet
+import io.legado.app.ui.book.changesource.ChangeSourceRow
+import io.legado.app.ui.book.changesource.buildChangeSourceMenu
+import io.legado.app.ui.book.changesource.changeSourceBookIdentity
 import io.legado.app.ui.book.search.ScopeSelectSheet
 import io.legado.app.ui.main.MainActivity
 import io.legado.app.ui.theme.LegadoTheme
@@ -55,6 +64,7 @@ import io.legado.app.ui.widget.components.AppTextField
 import io.legado.app.ui.widget.components.EmptyMessage
 import io.legado.app.ui.widget.components.alert.AppAlertDialog
 import io.legado.app.ui.widget.components.button.series.MediumPlainButton
+import io.legado.app.ui.widget.components.button.series.SmallPlainButton
 import io.legado.app.ui.widget.components.card.SelectionItemCard
 import io.legado.app.ui.widget.components.conflict.BookshelfConflictSheet
 import io.legado.app.ui.widget.components.menuItem.RoundDropdownMenuItem
@@ -65,9 +75,229 @@ import io.legado.app.ui.widget.components.progressIndicator.AppCircularProgressI
 import io.legado.app.ui.widget.components.progressIndicator.AppLinearProgressIndicator
 import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.utils.toastOnUi
+import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
+import java.util.Locale
+
+internal fun formatRespondTime(millis: Int): String {
+    if (millis < 1000) return "${millis}ms"
+    val seconds = millis / 1000.0
+    return if (millis % 1000 == 0) "${millis / 1000}s" else String.format(Locale.US, "%.1fs", seconds)
+}
+
+/** 当前书源行必须同时匹配“书源 + 书籍地址”：不同书源可能返回相同的 bookUrl 路径。 */
+internal fun isCurrentBookSource(book: SearchBook, currentBookKey: String?): Boolean =
+    !currentBookKey.isNullOrBlank() && book.primaryStr() == currentBookKey
+
+@Composable
+internal fun ChangeSourceProgress(
+    searching: Boolean,
+    paused: Boolean,
+    processed: Int,
+    total: Int,
+    count: Int,
+    onToggleSelected: (() -> Unit)? = null,
+    showingSelected: Boolean = false,
+) {
+    if (!searching && !paused && total <= 0) return
+    Spacer(Modifier.height(12.dp))
+    if (searching || paused) {
+        AppLinearProgressIndicator(
+            modifier = Modifier.fillMaxWidth(),
+            progress = when {
+                total > 0 -> processed.toFloat() / total
+                else -> null
+            },
+        )
+        Spacer(Modifier.height(8.dp))
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        val sourceCountText = "书源 $total"
+        if (onToggleSelected != null) {
+            SmallPlainButton(
+                onClick = onToggleSelected,
+                text = sourceCountText,
+                contentColor = LegadoTheme.colorScheme.primary,
+                contentDescription = if (showingSelected) "返回上次浏览位置" else "跳转到当前选中书源",
+            )
+        } else {
+            AppText(
+                text = sourceCountText,
+                style = LegadoTheme.typography.labelSmallEmphasized,
+                color = LegadoTheme.colorScheme.primary,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        val summaryText = buildString {
+            if (paused) append("已暂停 · ")
+            append("已搜索 ").append(processed).append('/').append(total)
+            append(" · 找到 ").append(count)
+        }
+        AppText(
+            text = summaryText,
+            style = LegadoTheme.typography.bodySmall,
+            color = LegadoTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    Spacer(Modifier.height(12.dp))
+}
+
+@Composable
+internal fun ChangeSourceResultList(
+    rows: ImmutableList<ChangeSourceRow>,
+    loading: Boolean,
+    showWordCount: Boolean,
+    showChapterMatch: Boolean = true,
+    selectedBookKey: String? = null,
+    bookScoreFlow: (SearchBook) -> StateFlow<Int>,
+    onBookScoreClick: (SearchBook) -> Unit,
+    onSelect: (SearchBook) -> Unit,
+    onTop: (SearchBook) -> Unit,
+    onBottom: (SearchBook) -> Unit,
+    onEdit: (String) -> Unit,
+    onDisable: (SearchBook) -> Unit,
+    onDelete: (SearchBook) -> Unit,
+    listState: LazyListState = rememberLazyListState(),
+) {
+    if (rows.isEmpty()) {
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (!loading) EmptyMessage(message = stringResource(R.string.search_empty))
+        }
+        return
+    }
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(rows, key = { it.key }) { row ->
+            val item = row.book
+            val score by remember(item.origin, item.name, item.author) {
+                bookScoreFlow(item)
+            }.collectAsStateWithLifecycle()
+            SelectionItemCard(
+                title = item.originName,
+                // 由外层面板统一过渡高度，避免每行的弹簧逐帧改变列表和面板的目标尺寸。
+                animateContentSize = false,
+                containerColor = LegadoTheme.colorScheme.onSheetContent,
+                selectedContainerColor = LegadoTheme.colorScheme.primaryContainer.copy(alpha = 0.32f),
+                isSelected = isCurrentBookSource(item, selectedBookKey),
+                onToggleSelection = { onSelect(item) },
+                leadingContent = {
+                    MediumPlainButton(
+                        onClick = { onBookScoreClick(item) },
+                        icon = Icons.Default.PushPin,
+                        tint = if (score > 0) LegadoTheme.colorScheme.primary else LegadoTheme.colorScheme.outline,
+                        contentDescription = stringResource(R.string.a11y_pin_source),
+                    )
+                },
+                supportingContent = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (item.author.isNotBlank()) {
+                            AppText(
+                                text = item.author,
+                                style = LegadoTheme.typography.labelLargeEmphasized,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        AppText(
+                            text = item.getDisplayLastChapterTitle(),
+                            style = LegadoTheme.typography.labelMediumEmphasized,
+                            color = LegadoTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        item.chapterWordCountText?.let { match ->
+                            val lines = remember(match) { match.split('\n', limit = 2) }
+                            val hasWordCountLine = lines.size > 1
+                            val showLocation = showChapterMatch && lines[0].isNotBlank()
+                            val showCount = showWordCount && hasWordCountLine
+                            if (showLocation || showCount) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    if (showLocation) {
+                                        AppText(
+                                            text = lines[0],
+                                            style = LegadoTheme.typography.labelSmallEmphasized,
+                                            color = LegadoTheme.colorScheme.primary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (showCount) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            AppText(
+                                                text = lines[1],
+                                                style = LegadoTheme.typography.labelSmallEmphasized,
+                                                color = LegadoTheme.colorScheme.primary,
+                                            )
+                                            if (item.respondTime >= 0) {
+                                                Spacer(Modifier.width(12.dp))
+                                                AppText(
+                                                    text = remember(item.respondTime) {
+                                                        formatRespondTime(item.respondTime)
+                                                    },
+                                                    style = LegadoTheme.typography.labelSmallEmphasized,
+                                                    color = LegadoTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                dropdownContent = { dismiss ->
+                    RoundDropdownMenuItem(
+                        text = stringResource(R.string.to_top),
+                        onClick = {
+                            dismiss()
+                            onTop(item)
+                        },
+                    )
+                    RoundDropdownMenuItem(
+                        text = stringResource(R.string.to_bottom),
+                        onClick = {
+                            dismiss()
+                            onBottom(item)
+                        },
+                    )
+                    RoundDropdownMenuItem(
+                        text = stringResource(R.string.edit),
+                        onClick = {
+                            dismiss()
+                            onEdit(item.origin)
+                        },
+                    )
+                    RoundDropdownMenuItem(
+                        text = stringResource(R.string.disable_source),
+                        onClick = {
+                            dismiss()
+                            onDisable(item)
+                        },
+                    )
+                    RoundDropdownMenuItem(
+                        text = stringResource(R.string.delete),
+                        color = LegadoTheme.colorScheme.error,
+                        onClick = {
+                            dismiss()
+                            onDelete(item)
+                        },
+                    )
+                },
+            )
+        }
+    }
+}
 
 @Stable
 private data class PendingShelfConflict(
@@ -105,16 +335,15 @@ fun ChangeSourceSheet(
     onEditSource: ((String) -> Unit)? = null,
     editedSourceUrl: String? = null,
     onSourceEditHandled: (String) -> Unit = {},
-    viewModel: ChangeBookSourceComposeViewModel = koinViewModel(key = "source-${oldBook.bookUrl}"),
+    viewModel: ChangeBookSourceComposeViewModel = koinViewModel(
+        key = "source-${changeSourceBookIdentity(oldBook.name, oldBook.author)}"
+    ),
+    sessionActive: Boolean = show,
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val items by viewModel.searchDataFlow.collectAsStateWithLifecycle(initialValue = emptyList<SearchBook>())
+    val items by viewModel.searchDataFlow.collectAsStateWithLifecycle()
     val isSearching by viewModel.isSearching.collectAsStateWithLifecycle()
-    val progress by viewModel.changeSourceProgress.collectAsStateWithLifecycle()
-    val groups by viewModel.enabledGroups.collectAsStateWithLifecycle(initialValue = emptyList<String>())
-    val enabledSources by viewModel.enabledSources.collectAsStateWithLifecycle(initialValue = emptyList<io.legado.app.data.entities.BookSourcePart>())
-    val scopeState by viewModel.scopeUiState.collectAsStateWithLifecycle()
+    val isPaused by viewModel.isPaused.collectAsStateWithLifecycle()
     val emptyScopeName by viewModel.emptyScopeName.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -138,11 +367,11 @@ fun ChangeSourceSheet(
         viewModel.startSearch(origin)
     }
 
-    LaunchedEffect(oldBook.bookUrl, fromReadBookActivity) {
-        // A returned editor result targets the retained search session. Reinitializing it here
-        // would race the single-source retry with an asynchronous database reload.
-        if (editedSourceUrl == null) {
+    if (sessionActive) {
+        DisposableEffect(viewModel, oldBook.bookUrl, fromReadBookActivity) {
+            viewModel.screen(searchQuery)
             viewModel.initData(oldBook.name, oldBook.author, oldBook, fromReadBookActivity)
+            onDispose { viewModel.dispose() }
         }
     }
 
@@ -163,25 +392,7 @@ fun ChangeSourceSheet(
         }
     }
 
-    DisposableEffect(lifecycleOwner, viewModel) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> viewModel.resume()
-                Lifecycle.Event.ON_PAUSE -> viewModel.pause()
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
-    }
-
-    DisposableEffect(oldBook.bookUrl) {
-        onDispose {
-            viewModel.stopSearch()
-        }
-    }
+    // 换源搜索由应用级会话托管：页面生命周期切换、关闭 Sheet 都不再自动暂停/取消。
 
     val performAction = fun(searchBook: SearchBook, replace: Boolean) {
         val book = viewModel.getBookFromMap(searchBook.primaryStr()) ?: searchBook.toBook()
@@ -237,47 +448,96 @@ fun ChangeSourceSheet(
         )
     }
 
+    val resultListState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    var selectedJumpOrigin by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var selectedJumpKey by remember { mutableStateOf<String?>(null) }
+    var showingSelected by remember { mutableStateOf(false) }
+    val selectedIndex = items.indexOfFirst { isCurrentBookSource(it.book, oldBook.primaryStr()) }
+    LaunchedEffect(settings.sortMode) {
+        showingSelected = false
+        selectedJumpOrigin = null
+        selectedJumpKey = null
+    }
+    LaunchedEffect(isSearching) {
+        if (isSearching) {
+            showingSelected = false
+            selectedJumpOrigin = null
+            selectedJumpKey = null
+        }
+    }
+    // 只要已经开启过定位，就保留返回入口：当前书源被排序隐藏或删除时也能回到原位。
+    val toggleSelectedPosition: (() -> Unit)? = if (selectedIndex >= 0 || showingSelected) {
+        {
+            if (!showingSelected) {
+                selectedJumpOrigin = resultListState.firstVisibleItemIndex to
+                    resultListState.firstVisibleItemScrollOffset
+                selectedJumpKey = items.getOrNull(resultListState.firstVisibleItemIndex)
+                    ?.book?.primaryStr()
+                showingSelected = true
+                if (selectedIndex >= 0) {
+                    coroutineScope.launch {
+                        resultListState.animateScrollToItem(selectedIndex)
+                    }
+                }
+            } else {
+                showingSelected = false
+                val origin = selectedJumpOrigin
+                val anchorKey = selectedJumpKey
+                coroutineScope.launch {
+                    if (origin != null) {
+                        // 定位期间结果可能被筛选、补齐或重排，优先按行 key 找回原锚点。
+                        val anchorIndex = if (anchorKey != null) {
+                            items.indexOfFirst { it.book.primaryStr() == anchorKey }
+                        } else -1
+                        if (anchorIndex >= 0) {
+                            resultListState.animateScrollToItem(anchorIndex, origin.second)
+                        } else {
+                            val safeIndex = origin.first.coerceIn(
+                                0, (items.size - 1).coerceAtLeast(0)
+                            )
+                            resultListState.animateScrollToItem(safeIndex, origin.second)
+                        }
+                    } else {
+                        resultListState.animateScrollToItem(0)
+                    }
+                }
+            }
+        }
+    } else null
     AppModalBottomSheet(
         show = show,
+        retainExpansion = sessionActive,
+        compactMotion = true,
         onDismissRequest = onDismissRequest,
         title = stringResource(R.string.change_origin),
         startSheetActions = persistentListOf(
             SheetAction(
                 icon = Icons.Default.MoreVert,
                 contentDescription = stringResource(R.string.more_menu),
-                menu = persistentListOf(
-                    SheetMenuAction(
-                        id = "check_author",
-                        label = "校验作者",
-                        checked = checkAuthor,
-                        onClick = { viewModel.onCheckAuthorChange(!checkAuthor) },
-                    ),
-                    SheetMenuAction(
-                        id = "load_info",
-                        label = "加载详情",
-                        checked = loadInfo,
-                        onClick = { viewModel.onLoadInfoChange(!loadInfo) },
-                    ),
-                    SheetMenuAction(
-                        id = "load_toc",
-                        label = "加载目录",
-                        checked = loadToc,
-                        onClick = { viewModel.onLoadTocChange(!loadToc) },
-                    ),
-                    SheetMenuAction(
-                        id = "load_word_count",
-                        label = "显示更多信息",
-                        checked = loadWordCount,
-                        onClick = { viewModel.onLoadWordCountChange(!loadWordCount) },
-                    ),
-                    SheetMenuAction(
-                        id = "open_source_manage",
-                        label = stringResource(R.string.book_source_manage),
-                        onClick = {
-                            context.startActivity(
-                                MainActivity.createBookSourceManageIntent(context)
-                            )
-                        },
+                menu = buildChangeSourceMenu(
+                    checkAuthor = checkAuthor,
+                    loadInfo = loadInfo,
+                    loadToc = loadToc,
+                    loadWordCount = loadWordCount,
+                    sortMode = settings.sortMode,
+                    chapterMatchMode = settings.chapterMatchMode,
+                    onCheckAuthorChange = viewModel::onCheckAuthorChange,
+                    onLoadInfoChange = viewModel::onLoadInfoChange,
+                    onLoadTocChange = viewModel::onLoadTocChange,
+                    onLoadWordCountChange = viewModel::onLoadWordCountChange,
+                    onSortModeChange = viewModel::onSortModeChange,
+                    onChapterMatchModeChange = viewModel::onChapterMatchModeChange,
+                    extraActions = listOf(
+                        SheetMenuAction(
+                            id = "open_source_manage",
+                            label = stringResource(R.string.book_source_manage),
+                            onClick = {
+                                context.startActivity(
+                                    MainActivity.createBookSourceManageIntent(context)
+                                )
+                            },
+                        )
                     ),
                 ),
             ),
@@ -287,20 +547,43 @@ fun ChangeSourceSheet(
                 contentDescription = stringResource(R.string.setting),
             ),
         ),
-        endSheetActions = persistentListOf(
-            SheetAction(
-                onClick = { viewModel.startOrStopSearch() },
-                icon = if (isSearching) Icons.Default.PauseCircleOutline else Icons.Default.Refresh,
-                contentDescription = stringResource(
-                    if (isSearching) R.string.pause else R.string.refresh
-                ),
-            ),
-            SheetAction(
-                onClick = { showFilterSheet = true },
-                icon = Icons.Default.FilterList,
-                contentDescription = stringResource(R.string.screen),
-            ),
-        ),
+        endSheetActions = buildList<SheetAction> {
+            if (isSearching || isPaused) {
+                add(
+                    SheetAction(
+                        onClick = {
+                            if (isPaused) viewModel.resumeSearch() else viewModel.pauseSearch()
+                        },
+                        icon = if (isPaused) Icons.Default.PlayArrow else Icons.Default.PauseCircleOutline,
+                        contentDescription = stringResource(
+                            if (isPaused) R.string.resume else R.string.pause
+                        ),
+                    )
+                )
+                add(
+                    SheetAction(
+                        onClick = { viewModel.cancelSearch() },
+                        icon = Icons.Default.Stop,
+                        contentDescription = stringResource(R.string.stop),
+                    )
+                )
+            } else {
+                add(
+                    SheetAction(
+                        onClick = { viewModel.startSearch() },
+                        icon = Icons.Default.Refresh,
+                        contentDescription = stringResource(R.string.refresh),
+                    )
+                )
+            }
+            add(
+                SheetAction(
+                    onClick = { showFilterSheet = true },
+                    icon = Icons.Default.FilterList,
+                    contentDescription = stringResource(R.string.screen),
+                )
+            )
+        }.toImmutableList(),
     ) {
         AppTextField(
             value = searchQuery,
@@ -312,143 +595,51 @@ fun ChangeSourceSheet(
             label = stringResource(R.string.screen),
             modifier = Modifier.fillMaxWidth()
         )
-        Spacer(modifier = Modifier.height(12.dp))
-        if (isSearching) {
-            AppLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            Spacer(modifier = Modifier.height(8.dp))
-            AppText(
-                text = "${progress.first} / ${viewModel.totalSourceCount} · ${items.size}",
-                style = LegadoTheme.typography.bodySmall
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-        }
-
-        if (items.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 40.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                EmptyMessage(
-                    message = stringResource(R.string.search_empty)
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(items, key = { it.bookUrl + it.origin }) { item ->
-                    val bookScore by remember(item.origin, item.name, item.author) {
-                        viewModel.bookScoreFlow(item)
-                    }.collectAsStateWithLifecycle()
-                    SelectionItemCard(
-                        title = item.originName,
-                        containerColor = LegadoTheme.colorScheme.onSheetContent,
-                        selectedContainerColor = LegadoTheme.colorScheme.primaryContainer.copy(alpha = 0.32f),
-                        leadingContent = {
-                            MediumPlainButton(
-                                onClick = {
-                                    viewModel.onBookScoreClick(item)
-                                },
-                                icon = Icons.Default.PushPin,
-                                tint = if (bookScore > 0) LegadoTheme.colorScheme.primary else LegadoTheme.colorScheme.outline,
-                                contentDescription = stringResource(R.string.a11y_pin_source)
-                            )
-                        },
-                        supportingContent = {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                AppText(
-                                    text = item.author,
-                                    style = LegadoTheme.typography.labelLargeEmphasized
-                                )
-                                AppText(
-                                    text = item.getDisplayLastChapterTitle(),
-                                    style = LegadoTheme.typography.labelMediumEmphasized
-                                )
-                                item.chapterWordCountText?.takeIf { loadWordCount }?.let {
-                                    AppText(
-                                        text = it,
-                                        style = LegadoTheme.typography.labelSmallEmphasized,
-                                        color = LegadoTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        },
-                        isSelected = item.bookUrl == oldBook.bookUrl,
-                        onToggleSelection = {
-                            if (item.bookUrl != oldBook.bookUrl) {
-                                if (!item.sameBookTypeLocal(oldBook.type)) {
-                                    mismatchBook = item
-                                } else if (canAddAsNew) {
-                                    actionBook = item
-                                } else {
-                                    performAction(item, true)
-                                }
-                            }
-                        },
-                        dropdownContent = { onDismiss: () -> Unit ->
-                            RoundDropdownMenuItem(
-                                text = stringResource(R.string.to_top),
-                                onClick = {
-                                    viewModel.topSource(item)
-                                    onDismiss()
-                                }
-                            )
-                            RoundDropdownMenuItem(
-                                text = "置底",
-                                onClick = {
-                                    viewModel.bottomSource(item)
-                                    onDismiss()
-                                }
-                            )
-                            RoundDropdownMenuItem(
-                                text = stringResource(R.string.edit),
-                                onClick = {
-                                    onDismiss()
-                                    if (onEditSource != null) {
-                                        onEditSource(item.origin)
-                                    } else {
-                                        editSourceResult.launch(
-                                            MainActivity.createBookSourceEditIntent(
-                                                context,
-                                                item.origin
-                                            )
-                                        )
-                                    }
-                                }
-                            )
-                            RoundDropdownMenuItem(
-                                text = "禁用",
-                                onClick = {
-                                    viewModel.disableSource(item)
-                                    onDismiss()
-                                }
-                            )
-                            RoundDropdownMenuItem(
-                                text = stringResource(R.string.delete),
-                                color = LegadoTheme.colorScheme.error,
-                                onClick = {
-                                    viewModel.del(item)
-                                    if (oldBook.bookUrl == item.bookUrl) {
-                                        viewModel.autoChangeSource(oldBook.type) { book, toc, source ->
-                                            onReplace(
-                                                source,
-                                                book,
-                                                toc,
-                                                settings.migrationOptions()
-                                            )
-                                        }
-                                    }
-                                    onDismiss()
-                                }
-                            )
-                        }
-                    )
+        val progress by viewModel.changeSourceProgress.collectAsStateWithLifecycle()
+        ChangeSourceProgress(
+            searching = isSearching,
+            paused = isPaused,
+            processed = progress.first,
+            total = progress.second,
+            count = items.size,
+            onToggleSelected = toggleSelectedPosition,
+            showingSelected = showingSelected,
+        )
+        ChangeSourceResultList(
+            rows = items,
+            listState = resultListState,
+            loading = isSearching || isPaused,
+            showWordCount = loadWordCount,
+            showChapterMatch = loadToc,
+            selectedBookKey = oldBook.primaryStr(),
+            bookScoreFlow = viewModel::bookScoreFlow,
+            onBookScoreClick = viewModel::onBookScoreClick,
+            onSelect = { item ->
+                if (!isCurrentBookSource(item, oldBook.primaryStr())) {
+                    if (!item.sameBookTypeLocal(oldBook.type)) {
+                        mismatchBook = item
+                    } else if (canAddAsNew) {
+                        actionBook = item
+                    } else {
+                        performAction(item, true)
+                    }
                 }
-            }
-        }
+            },
+            onTop = viewModel::topSource,
+            onBottom = viewModel::bottomSource,
+            onEdit = onEditSource ?: { origin ->
+                editSourceResult.launch(MainActivity.createBookSourceEditIntent(context, origin))
+            },
+            onDisable = viewModel::disableSource,
+            onDelete = { item ->
+                viewModel.del(item)
+                if (isCurrentBookSource(item, oldBook.primaryStr())) {
+                    viewModel.autoChangeSource(oldBook.type) { book, toc, source ->
+                        onReplace(source, book, toc, settings.migrationOptions())
+                    }
+                }
+            },
+        )
         Spacer(modifier = Modifier.height(16.dp))
     }
 
@@ -564,8 +755,11 @@ fun ChangeSourceSheet(
         }
     )
 
+    val groups by viewModel.enabledGroups.collectAsStateWithLifecycle(initialValue = emptyList())
+    val enabledSources by viewModel.enabledSources.collectAsStateWithLifecycle()
+    val scopeState by viewModel.scopeUiState.collectAsStateWithLifecycle()
     ScopeSelectSheet(
-        show = showFilterSheet,
+        show = show && showFilterSheet,
         onDismissRequest = { showFilterSheet = false },
         isAll = scopeState.isAll,
         onSelectAll = { viewModel.selectAllScope() },

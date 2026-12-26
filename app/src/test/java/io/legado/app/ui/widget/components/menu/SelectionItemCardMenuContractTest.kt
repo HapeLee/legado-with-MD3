@@ -63,9 +63,9 @@ class SelectionItemCardMenuContractTest {
         )
     }
 
-    /** 5 个业务调用点仍传 `dropdownContent`，且每项都使用传入的关闭回调。 */
+    /** 整书、单章共用一份结果菜单，其余调用点各自提供菜单。 */
     @Test
-    fun fiveCallersKeepPassingDropdownContentAndDismissCallback() {
+    fun callersKeepPassingDropdownContentAndDismissCallback() {
         CALLERS.forEach { path ->
             val source = codeOf(path)
             assertTrue("$path 未传 dropdownContent", source.contains("dropdownContent = {"))
@@ -74,6 +74,13 @@ class SelectionItemCardMenuContractTest {
                 Regex("dismiss\\(\\)|onDismiss\\(\\)").containsMatchIn(source),
             )
         }
+        val chapter = codeOf("io/legado/app/ui/book/read/sheet/ChangeChapterSourceSheet.kt")
+        assertTrue("单章换源必须使用共享结果菜单", chapter.contains("ChangeSourceResultList("))
+        assertTrue("单章换源未转发编辑动作", chapter.contains("onEdit = onEditSource,"))
+        assertTrue(
+            "编辑前应关闭当前条目菜单，并传递对应书源",
+            Regex("""dismiss\(\)\s+onEdit\(item\.origin\)""").containsMatchIn(codeOf(CHANGE_SOURCE)),
+        )
     }
 
     /** ⋮ 按钮的外观与无障碍名称由卡片自己给，点击只交给入口展开。 */
@@ -113,12 +120,12 @@ class SelectionItemCardMenuContractTest {
 
     private companion object {
         const val CARD = "io/legado/app/ui/widget/components/card/SelectionItemCard.kt"
+        const val CHANGE_SOURCE = "io/legado/app/ui/widget/components/changeSource/ChangeSourceSheet.kt"
         val CALLERS = listOf(
-            "io/legado/app/ui/widget/components/changeSource/ChangeSourceSheet.kt",
+            CHANGE_SOURCE,
             "io/legado/app/ui/rss/subscription/RuleSubScreen.kt",
             "io/legado/app/ui/rss/favorites/RssFavoritesScreen.kt",
             "io/legado/app/ui/main/bookshelf/autoGroup/AiAutoGroupSheet.kt",
-            "io/legado/app/ui/book/read/sheet/ChangeChapterSourceSheet.kt",
         )
     }
 }

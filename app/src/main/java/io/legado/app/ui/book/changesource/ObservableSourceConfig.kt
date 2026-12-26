@@ -38,7 +38,7 @@ object ObservableSourceConfig : SharedPreferences.OnSharedPreferenceChangeListen
     }
 
     fun getBookScore(searchBook: SearchBook): Int {
-        return bookScoreFlow(searchBook).value
+        return SourceConfig.getBookScore(searchBook.origin, searchBook.name, searchBook.author)
     }
 
     fun setBookScore(searchBook: SearchBook, score: Int) {
