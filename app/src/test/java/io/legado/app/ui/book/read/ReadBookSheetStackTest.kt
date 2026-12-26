@@ -126,4 +126,30 @@ class ReadBookSheetStackTest {
         assertNull(state.withSheet(null).pendingEditedSource)
         assertNull(state.clearSheets().pendingEditedSource)
     }
+
+    @Test
+    fun `reopening chapter source while the old layer exits shows only the new layer`() {
+        val target = ReadBookSheet.ChangeChapterSource(3, "chapter", "book")
+        val opened = ReadBookUiState().withSheet(target)
+        val reopened = opened.withDismissedSheet().withSheet(target).withSheet(target)
+        val layers = listOf(
+            ReaderSheetLayer(1L, target, present = false),
+            ReaderSheetLayer(2L, target, present = true),
+        )
+
+        assertEquals(listOf(target), reopened.sheetStack)
+        assertEquals(2L, topReaderSheetLayerId(layers, reopened.sheetStack))
+        assertNull(topReaderSheetLayerId(layers, reopened.withDismissedSheet().sheetStack))
+    }
+
+    @Test
+    fun `late chapter replacement cannot match another book or chapter on top`() {
+        val target = ReadBookSheet.ChangeChapterSource(3, "chapter", "book")
+        val opened = ReadBookUiState().withSheet(target)
+        val otherBook = target.copy(bookUrl = "other")
+        val nextChapter = target.copy(chapterIndex = 4)
+
+        assertEquals(false, opened.withSheet(otherBook).activeSheet == target)
+        assertEquals(false, opened.withSheet(nextChapter).activeSheet == target)
+    }
 }

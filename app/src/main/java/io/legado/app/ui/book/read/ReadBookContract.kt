@@ -16,6 +16,7 @@ import io.legado.app.data.entities.HighlightRule
 import io.legado.app.data.entities.ReplaceRule
 import io.legado.app.data.repository.ReadAloudSettingsRepository
 import io.legado.app.domain.model.AiReasoningLevel
+import io.legado.app.domain.model.ChapterSourceOverride
 import io.legado.app.domain.model.TextProcessStyle
 import io.legado.app.domain.model.readaloud.SpeechRoleType
 import io.legado.app.domain.model.settings.ReadAloudContentSplitMode
@@ -251,6 +252,8 @@ data class ReadBookUiState(
     val book: Book? = null,
     val inBookshelf: Boolean = true,
     val bookSource: BookSource? = null,
+    val chapterSource: ChapterSourceOverride? = null,
+    val restoringChapterSource: Boolean = false,
     val bookName: String = "",
     val chapterName: String = "",
     val chapterUrl: String = "",
@@ -1174,7 +1177,11 @@ sealed interface ReadBookIntent {
     data class ScanCacheRange(val start: Int, val end: Int) : ReadBookIntent
 
     // Save chapter content (from chapter source change)
-    data class SaveChapterContent(val content: String, val chapterIndex: Int) : ReadBookIntent
+    data class SaveChapterContent(
+        val content: String, val chapterIndex: Int, val bookUrl: String, val origin: String, val originName: String,
+    ) : ReadBookIntent
+    data object RestoreChapterSource : ReadBookIntent
+    data object ConfirmRestoreChapterSource : ReadBookIntent
 
     // Lifecycle (from route DisposableEffect)
     data object OnResume : ReadBookIntent
@@ -1353,7 +1360,11 @@ sealed interface ReadBookSheet {
     data object AiTextRewrite : ReadBookSheet
     data object AiRewritePresetConfig : ReadBookSheet
     data object AppLog : ReadBookSheet
-    data class ChangeChapterSource(val chapterIndex: Int, val chapterTitle: String) : ReadBookSheet
+    data class ChangeChapterSource(
+        val chapterIndex: Int,
+        val chapterTitle: String,
+        val bookUrl: String,
+    ) : ReadBookSheet
     data object ChangeBookSource : ReadBookSheet
     data object ShadowSet : ReadBookSheet
 
@@ -1418,6 +1429,7 @@ sealed interface ReadBookDialog {
     data object RestoreLastBookProgress : ReadBookDialog
     data object ConfirmSkipToChapter : ReadBookDialog
     data class ConfirmChapterPay(val chapterTitle: String) : ReadBookDialog
+    data object ConfirmRestoreChapterSource : ReadBookDialog
     data class ConfirmAddToBookshelf(val bookName: String) : ReadBookDialog
     data class ConfirmOpenExternalUrl(val url: String) : ReadBookDialog
     data object ConfirmRetranslate : ReadBookDialog

@@ -2,127 +2,164 @@ package io.legado.app.ui.book.read.sheet
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PauseCircleOutline
-import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
+import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.ui.book.changesource.ChangeChapterSourceIntent
 import io.legado.app.ui.book.changesource.ChangeChapterSourceUiState
+import io.legado.app.ui.book.changesource.buildChangeSourceMenu
 import io.legado.app.ui.book.search.ScopeSelectSheet
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.AppTextField
-import io.legado.app.ui.widget.components.EmptyMessage
-import io.legado.app.ui.widget.components.button.series.MediumPlainButton
 import io.legado.app.ui.widget.components.card.SelectionItemCard
-import io.legado.app.ui.widget.components.menuItem.RoundDropdownMenuItem
+import io.legado.app.ui.widget.components.changeSource.ChangeSourceProgress
+import io.legado.app.ui.widget.components.changeSource.ChangeSourceResultList
+import io.legado.app.ui.widget.components.changeSource.isCurrentBookSource
+import io.legado.app.ui.widget.components.icon.AppIcons
 import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
 import io.legado.app.ui.widget.components.modalBottomSheet.SheetAction
-import io.legado.app.ui.widget.components.modalBottomSheet.SheetMenuAction
 import io.legado.app.ui.widget.components.progressIndicator.AppCircularProgressIndicator
-import io.legado.app.ui.widget.components.progressIndicator.AppLinearProgressIndicator
-import io.legado.app.ui.widget.components.text.AppText
+import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 @Composable
 fun ChangeChapterSourceSheet(
-    state: ChangeChapterSourceUiState,
+    uiState: StateFlow<ChangeChapterSourceUiState>,
     onIntent: (ChangeChapterSourceIntent) -> Unit,
     show: Boolean = true,
     onDismissRequest: () -> Unit,
-    onAnimationFinish: () -> Unit = onDismissRequest,
     bookScoreFlow: (SearchBook) -> kotlinx.coroutines.flow.StateFlow<Int>,
     onBookScoreClick: (SearchBook) -> Unit,
     onEditSource: (String) -> Unit,
 ) {
-    var showFilterSheet by remember { mutableStateOf(false) }
+    // 退场时定格原内容，避免同一个 ViewModel 重新绑定后旧层跟着新章节刷新。
+    val state = if (show) uiState.collectAsStateWithLifecycle().value else remember(uiState) { uiState.value }
+    var showFilterSheet by remember(show) { mutableStateOf(false) }
+    val resultListState = rememberLazyListState()
 
     AppModalBottomSheet(
         show = show,
-        onDismissRequest = onAnimationFinish,
+        retainExpansion = true,
+        compactMotion = true,
+        onDismissRequest = onDismissRequest,
         title = if (state.showToc) state.selectedSourceName else stringResource(R.string.chapter_change_source),
         startSheetAction = if (!state.showToc) SheetAction(
             icon = Icons.Default.MoreVert,
             contentDescription = stringResource(R.string.more_menu),
-            menu = persistentListOf(
-                SheetMenuAction(
-                    id = "check_author",
-                    label = "校验作者",
-                    checked = state.checkAuthor,
-                    onClick = {
-                        onIntent(ChangeChapterSourceIntent.SetCheckAuthor(!state.checkAuthor))
-                    },
-                ),
-                SheetMenuAction(
-                    id = "load_info",
-                    label = "加载详情",
-                    checked = state.loadInfo,
-                    onClick = { onIntent(ChangeChapterSourceIntent.SetLoadInfo(!state.loadInfo)) },
-                ),
-                SheetMenuAction(
-                    id = "load_toc",
-                    label = "加载目录",
-                    checked = state.loadToc,
-                    onClick = { onIntent(ChangeChapterSourceIntent.SetLoadToc(!state.loadToc)) },
-                ),
-                SheetMenuAction(
-                    id = "load_word_count",
-                    label = "显示更多信息",
-                    checked = state.loadWordCount,
-                    onClick = {
-                        onIntent(ChangeChapterSourceIntent.SetLoadWordCount(!state.loadWordCount))
-                    },
-                ),
+            menu = buildChangeSourceMenu(
+                checkAuthor = state.checkAuthor,
+                loadInfo = state.loadInfo,
+                loadToc = state.loadToc,
+                loadWordCount = state.loadWordCount,
+                sortMode = state.sortMode,
+                chapterMatchMode = state.chapterMatchMode,
+                onCheckAuthorChange = {
+                    onIntent(ChangeChapterSourceIntent.SetCheckAuthor(it))
+                },
+                onLoadInfoChange = {
+                    onIntent(ChangeChapterSourceIntent.SetLoadInfo(it))
+                },
+                onLoadTocChange = {
+                    onIntent(ChangeChapterSourceIntent.SetLoadToc(it))
+                },
+                onLoadWordCountChange = {
+                    onIntent(ChangeChapterSourceIntent.SetLoadWordCount(it))
+                },
+                onSortModeChange = {
+                    onIntent(ChangeChapterSourceIntent.SetSortMode(it))
+                },
+                onChapterMatchModeChange = {
+                    onIntent(ChangeChapterSourceIntent.SetChapterMatchMode(it))
+                },
             ),
-        ) else null,
-        endSheetActions = if (!state.showToc) persistentListOf(
-            SheetAction(
-                onClick = { onIntent(ChangeChapterSourceIntent.StartStopSearch) },
-                icon = if (state.isSearching) Icons.Default.PauseCircleOutline
-                else Icons.Default.Refresh,
-                contentDescription = stringResource(
-                    if (state.isSearching) R.string.pause else R.string.refresh
-                ),
-            ),
-            SheetAction(
-                onClick = { showFilterSheet = true },
-                icon = Icons.Default.FilterList,
-                contentDescription = stringResource(R.string.screen),
-            ),
-        ) else persistentListOf()
+        ) else SheetAction(
+            icon = AppIcons.Back,
+            contentDescription = stringResource(R.string.back),
+            onClick = { onIntent(ChangeChapterSourceIntent.BackFromToc) },
+        ),
+        endSheetActions = if (!state.showToc) buildList<SheetAction> {
+            if (state.isSearching || state.isPaused) {
+                add(
+                    SheetAction(
+                        onClick = {
+                            onIntent(
+                                if (state.isPaused) ChangeChapterSourceIntent.ResumeSearch
+                                else ChangeChapterSourceIntent.PauseSearch
+                            )
+                        },
+                        icon = if (state.isPaused) Icons.Default.PlayArrow
+                        else Icons.Default.PauseCircleOutline,
+                        contentDescription = stringResource(
+                            if (state.isPaused) R.string.resume else R.string.pause
+                        ),
+                    )
+                )
+                add(
+                    SheetAction(
+                        onClick = { onIntent(ChangeChapterSourceIntent.CancelSearch) },
+                        icon = Icons.Default.Stop,
+                        contentDescription = stringResource(R.string.stop),
+                    )
+                )
+            } else {
+                add(
+                    SheetAction(
+                        onClick = { onIntent(ChangeChapterSourceIntent.StartStopSearch) },
+                        icon = Icons.Default.Refresh,
+                        contentDescription = stringResource(R.string.refresh),
+                    )
+                )
+            }
+            add(
+                SheetAction(
+                    onClick = { showFilterSheet = true },
+                    icon = Icons.Default.FilterList,
+                    contentDescription = stringResource(R.string.screen),
+                )
+            )
+        }.toImmutableList() else persistentListOf<SheetAction>()
     ) {
         if (state.showToc) {
             TocContent(
-                state = state,
+                loading = state.isLoadingToc,
+                chapters = state.tocItems,
+                currentIndex = state.currentTocIndex,
                 onIntent = onIntent,
             )
         } else {
             SearchContent(
                 state = state,
+                listState = resultListState,
                 onIntent = onIntent,
                 bookScoreFlow = bookScoreFlow,
                 onBookScoreClick = onBookScoreClick,
@@ -133,7 +170,7 @@ fun ChangeChapterSourceSheet(
     }
 
     ScopeSelectSheet(
-        show = showFilterSheet,
+        show = show && showFilterSheet,
         onDismissRequest = { showFilterSheet = false },
         isAll = state.scopeState.isAll,
         onSelectAll = { onIntent(ChangeChapterSourceIntent.SelectAllScope) },
@@ -145,7 +182,7 @@ fun ChangeChapterSourceSheet(
         onToggleSource = { onIntent(ChangeChapterSourceIntent.ToggleScopeSource(it)) },
         isSourceScope = state.scopeState.isSource,
         onApplyScope = { selection ->
-            onIntent(ChangeChapterSourceIntent.ApplyScope)
+            onIntent(ChangeChapterSourceIntent.ApplyScope(selection))
             showFilterSheet = false
         }
     )
@@ -153,10 +190,12 @@ fun ChangeChapterSourceSheet(
 
 @Composable
 private fun TocContent(
-    state: ChangeChapterSourceUiState,
+    loading: Boolean,
+    chapters: ImmutableList<BookChapter>,
+    currentIndex: Int,
     onIntent: (ChangeChapterSourceIntent) -> Unit,
 ) {
-    if (state.isLoadingToc) {
+    if (loading) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -167,9 +206,9 @@ private fun TocContent(
         }
     } else {
         val listState = rememberLazyListState()
-        LaunchedEffect(state.currentTocIndex, state.tocItems) {
-            if (state.currentTocIndex >= 0) {
-                listState.scrollToItem(state.currentTocIndex)
+        LaunchedEffect(currentIndex, chapters) {
+            if (currentIndex >= 0) {
+                listState.scrollToItem(currentIndex)
             }
         }
         LazyColumn(
@@ -177,12 +216,12 @@ private fun TocContent(
             state = listState,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            itemsIndexed(state.tocItems) { index, chapter ->
+            itemsIndexed(chapters) { index, chapter ->
                 SelectionItemCard(
                     title = chapter.title,
                     containerColor = LegadoTheme.colorScheme.surfaceContainerLow,
                     selectedContainerColor = LegadoTheme.colorScheme.primaryContainer.copy(alpha = 0.32f),
-                    isSelected = index == state.currentTocIndex,
+                    isSelected = index == currentIndex,
                     onToggleSelection = {
                         onIntent(ChangeChapterSourceIntent.SelectChapter(chapter))
                     },
@@ -195,13 +234,12 @@ private fun TocContent(
 @Composable
 private fun SearchContent(
     state: ChangeChapterSourceUiState,
+    listState: LazyListState,
     onIntent: (ChangeChapterSourceIntent) -> Unit,
     bookScoreFlow: (SearchBook) -> kotlinx.coroutines.flow.StateFlow<Int>,
     onBookScoreClick: (SearchBook) -> Unit,
     onEditSource: (String) -> Unit,
 ) {
-    val context = LocalContext.current
-
     AppTextField(
         value = state.searchQuery,
         backgroundColor = LegadoTheme.colorScheme.surface,
@@ -209,112 +247,87 @@ private fun SearchContent(
         label = stringResource(R.string.screen),
         modifier = Modifier.fillMaxWidth()
     )
-    Spacer(modifier = Modifier.height(12.dp))
-    if (state.isSearching) {
-        AppLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        Spacer(modifier = Modifier.height(8.dp))
-        AppText(
-            text = "${state.searchProgress.first} / ${state.totalSourceCount} · ${state.searchResults.size}",
-            style = LegadoTheme.typography.bodySmall
-        )
-        Spacer(modifier = Modifier.height(12.dp))
+    val coroutineScope = rememberCoroutineScope()
+    var selectedJumpOrigin by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var selectedJumpKey by remember { mutableStateOf<String?>(null) }
+    var showingSelected by remember { mutableStateOf(false) }
+    val selectedIndex = state.searchResults.indexOfFirst {
+        isCurrentBookSource(it.book, state.selectedBookKey)
     }
-
-    if (state.searchResults.isEmpty()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 40.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            EmptyMessage(
-                message = stringResource(R.string.search_empty)
-            )
+    LaunchedEffect(state.sortMode) {
+        showingSelected = false
+        selectedJumpOrigin = null
+        selectedJumpKey = null
+    }
+    LaunchedEffect(state.isSearching) {
+        if (state.isSearching) {
+            showingSelected = false
+            selectedJumpOrigin = null
+            selectedJumpKey = null
         }
-    } else {
-        LazyColumn(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(state.searchResults, key = { it.bookUrl + it.origin }) { item ->
-                val bookScore by remember(item.origin, item.name, item.author) {
-                    bookScoreFlow(item)
-                }.collectAsStateWithLifecycle()
-                SelectionItemCard(
-                    title = item.originName,
-                    containerColor = LegadoTheme.colorScheme.surfaceContainerLow,
-                    selectedContainerColor = LegadoTheme.colorScheme.primaryContainer.copy(alpha = 0.32f),
-                    leadingContent = {
-                        MediumPlainButton(
-                            onClick = { onBookScoreClick(item) },
-                            icon = Icons.Default.PushPin,
-                            tint = if (bookScore > 0) LegadoTheme.colorScheme.primary else LegadoTheme.colorScheme.outline,
-                            contentDescription = stringResource(R.string.a11y_pin_source)
-                        )
-                    },
-                    supportingContent = {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            AppText(
-                                text = item.author,
-                                style = LegadoTheme.typography.labelLargeEmphasized
-                            )
-                            AppText(
-                                text = item.getDisplayLastChapterTitle(),
-                                style = LegadoTheme.typography.labelMediumEmphasized
-                            )
-                            item.chapterWordCountText?.takeIf { state.loadWordCount }?.let {
-                                AppText(
-                                    text = it,
-                                    style = LegadoTheme.typography.labelSmallEmphasized,
-                                    color = LegadoTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    },
-                    isSelected = false,
-                    onToggleSelection = {
-                        onIntent(ChangeChapterSourceIntent.SelectSource(item))
-                    },
-                    dropdownContent = { onDismiss: () -> Unit ->
-                        RoundDropdownMenuItem(
-                            text = stringResource(R.string.to_top),
-                            onClick = {
-                                onIntent(ChangeChapterSourceIntent.TopSource(item))
-                                onDismiss()
-                            }
-                        )
-                        RoundDropdownMenuItem(
-                            text = stringResource(R.string.to_bottom),
-                            onClick = {
-                                onIntent(ChangeChapterSourceIntent.BottomSource(item))
-                                onDismiss()
-                            }
-                        )
-                        RoundDropdownMenuItem(
-                            text = stringResource(R.string.edit),
-                            onClick = {
-                                onDismiss()
-                                onEditSource(item.origin)
-                            }
-                        )
-                        RoundDropdownMenuItem(
-                            text = stringResource(R.string.disable_source),
-                            onClick = {
-                                onIntent(ChangeChapterSourceIntent.DisableSource(item))
-                                onDismiss()
-                            }
-                        )
-                        RoundDropdownMenuItem(
-                            text = stringResource(R.string.delete),
-                            color = LegadoTheme.colorScheme.error,
-                            onClick = {
-                                onIntent(ChangeChapterSourceIntent.DeleteSource(item))
-                                onDismiss()
-                            }
-                        )
+    }
+    val toggleSelectedPosition: (() -> Unit)? = if (selectedIndex >= 0 || showingSelected) {
+        {
+            if (!showingSelected) {
+                selectedJumpOrigin = listState.firstVisibleItemIndex to
+                    listState.firstVisibleItemScrollOffset
+                selectedJumpKey = state.searchResults
+                    .getOrNull(listState.firstVisibleItemIndex)
+                    ?.book?.primaryStr()
+                showingSelected = true
+                if (selectedIndex >= 0) {
+                    coroutineScope.launch {
+                        listState.animateScrollToItem(selectedIndex)
                     }
-                )
+                }
+            } else {
+                showingSelected = false
+                val origin = selectedJumpOrigin
+                val anchorKey = selectedJumpKey
+                val rows = state.searchResults
+                coroutineScope.launch {
+                    if (origin != null) {
+                        val anchorIndex = if (anchorKey != null) {
+                            rows.indexOfFirst { it.book.primaryStr() == anchorKey }
+                        } else -1
+                        if (anchorIndex >= 0) {
+                            listState.animateScrollToItem(anchorIndex, origin.second)
+                        } else {
+                            val safeIndex = origin.first.coerceIn(
+                                0, (rows.size - 1).coerceAtLeast(0)
+                            )
+                            listState.animateScrollToItem(safeIndex, origin.second)
+                        }
+                    } else {
+                        listState.animateScrollToItem(0)
+                    }
+                }
             }
         }
-    }
+    } else null
+    ChangeSourceProgress(
+        searching = state.isSearching,
+        paused = state.isPaused,
+        processed = state.searchProgress.first,
+        total = state.totalSourceCount,
+        count = state.searchResults.size,
+        onToggleSelected = toggleSelectedPosition,
+        showingSelected = showingSelected,
+    )
+    ChangeSourceResultList(
+        rows = state.searchResults,
+        listState = listState,
+        loading = state.isSearching || state.isPaused,
+        showWordCount = state.loadWordCount,
+        showChapterMatch = state.loadToc,
+        selectedBookKey = state.selectedBookKey,
+        bookScoreFlow = bookScoreFlow,
+        onBookScoreClick = onBookScoreClick,
+        onSelect = { onIntent(ChangeChapterSourceIntent.SelectSource(it)) },
+        onTop = { onIntent(ChangeChapterSourceIntent.TopSource(it)) },
+        onBottom = { onIntent(ChangeChapterSourceIntent.BottomSource(it)) },
+        onEdit = onEditSource,
+        onDisable = { onIntent(ChangeChapterSourceIntent.DisableSource(it)) },
+        onDelete = { onIntent(ChangeChapterSourceIntent.DeleteSource(it)) },
+    )
 }

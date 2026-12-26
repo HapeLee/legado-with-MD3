@@ -51,6 +51,7 @@ class RefreshTocUseCase(
         }
         bookRepository.deleteChaptersByBook(bookUrl)
         bookRepository.insertChapters(*toc.toTypedArray())
+        BookHelp.pruneChapterSources(book, toc)
         ReadBook.onChapterListUpdated(book, bookUrl)
         onSuccess(source, book)
     }.onFailure {

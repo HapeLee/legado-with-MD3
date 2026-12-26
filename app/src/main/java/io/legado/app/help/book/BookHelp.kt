@@ -15,6 +15,8 @@ import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
 import io.legado.app.domain.gateway.DownloadCacheSettingsGateway
 import io.legado.app.domain.gateway.ReadSettingsGateway
+import io.legado.app.domain.model.ChapterMatchMode
+import io.legado.app.domain.model.ChapterSourceOverride
 import io.legado.app.help.book.BookHelp.saveText
 import io.legado.app.help.book.BookHelp.saveToLocalTxt
 import io.legado.app.help.glide.progress.ProgressManager
@@ -94,6 +96,7 @@ object BookHelp {
     private val downloadDir: File = appCtx.externalFiles
     private const val cacheFolderName = "book_cache"
     private const val beforeThemeCacheFolder = "before-theme-cache"
+    private const val beforeSourcePrefix = "before-source-"
     private const val cacheImageFolderName = "images"
     private const val cacheEpubFolderName = "epub"
     private val imageFiles = BookImageFileStore(validate = ::checkImage)
@@ -177,6 +180,9 @@ object BookHelp {
             if (child.isFile && child.name.endsWith(".nb") &&
                 FileUtils.delete(child.absolutePath)
             ) {
+                ChapterSourceCache.clear(child)
+                userEditStamp(child).delete()
+                themeCacheStamp(child).delete()
                 deleted++
             }
         }
@@ -203,6 +209,7 @@ object BookHelp {
         }
 
     fun updateCacheFolder(oldBook: Book, newBook: Book) {
+        if (oldBook.origin != newBook.origin || oldBook.bookUrl != newBook.bookUrl) clearChapterSources(oldBook)
         val oldFolderName = oldBook.getFolderNameNoCache()
         val newFolderName = newBook.getFolderNameNoCache()
         if (oldFolderName == newFolderName) return
@@ -376,10 +383,14 @@ object BookHelp {
                     writeEditedCache(file, content)
                     stamp.delete()
                 } else if (theme == null) {
-                    file.apply { parentFile?.mkdirs() }.writeText(content)
+                    FileUtils.writeTextAtomic(file.path, content)
                 } else {
                     FileUtils.writeTextAtomic(file.path, content)
                     FileUtils.writeTextAtomic(stamp.path, theme.fingerprint)
+                }
+                if (!userEdit) {
+                    ChapterSourceCache.clear(file)
+                    Files.deleteIfExists(userEditStamp(file).toPath())
                 }
                 true
             }
@@ -393,6 +404,11 @@ object BookHelp {
                 AppLog.put("修改本地TXT失败: ${e.localizedMessage}", e)
             }
         }
+        onTextSaved(book, bookChapter, content, notifyContentChange)
+        return true
+    }
+
+    private fun onTextSaved(book: Book, bookChapter: BookChapter, content: String, notifyContentChange: Boolean = true) {
         if (notifyContentChange) ContentProcessor.invalidateSemanticContent(book.bookUrl, bookChapter.index)
         if ((book.isOnLineTxt || book.isEpub || book.isMobi) && readGateway.currentSettings.tocCountWords) {
             // 正文里携带的 <img src="data:base64">、内联 SVG 等富文本源码会把章节字数虚抬
@@ -403,7 +419,6 @@ object BookHelp {
             bookChapter.wordCount = wordCount
             appDb.bookChapterDao.update(bookChapter)
         }
-        return true
     }
 
     // 文件锁由章名派生。改名与保存还须以 Room 主键串行，且只在写入阶段持锁。
@@ -438,16 +453,167 @@ object BookHelp {
             require(content.isNotEmpty()) { "正文为空" }
             val edited = chapter.copy()
             refreshChapterTitle(edited)
+            val previousFile = cachedChapterContentFile(book, edited)
             val rename = title.isNotEmpty() && title != edited.title
-            if (rename) edited.title = title
+            val source = if (rename) ChapterSourceCache.read(previousFile) else null
+            if (rename) {
+                edited.title = title
+                edited.titleMD5 = null
+            }
             if (!saveText(book, edited, content, saveToSource, fromSource = false, theme = null, userEdit = true)) {
                 throw IOException("无法保存章节正文")
+            }
+            if (source != null) {
+                val destination = getChapterContentFile(book, edited)
+                ChapterSourceCache.write(destination, source)
+                if (previousFile != destination) ChapterSourceCache.clear(previousFile)
             }
             if (rename) appDb.bookChapterDao.update(edited)
             chapter.title = edited.title
             chapter.titleMD5 = edited.titleMD5
             chapter.wordCount = edited.wordCount
             chapter.end = edited.end
+        }
+    }
+
+    fun saveChapterSourceText(book: Book, chapter: BookChapter, content: String, origin: String, originName: String) {
+        synchronized(chapterEditLock(chapter)) {
+            require(content.isNotEmpty()) { "正文为空" }
+            refreshChapterTitle(chapter)
+            val file = getChapterContentFile(book, chapter)
+            withChapterContentFileLock(file) {
+                if (book.isLocal || book.origin.isBlank() || origin.isBlank() || origin == book.origin) {
+                    replaceChapterSource(file, content, null, null)
+                    return@withChapterContentFileLock
+                }
+                // A -> B -> C 始终只保留 A。旧版覆盖记录没有快照，也不能把 B 误记成 A。
+                val cached = cachedChapterContentFile(book, chapter)
+                val previous = ChapterSourceCache.read(cached)?.takeIf {
+                    it.visibleSource(book.bookUrl, chapter.url, book.origin, book.isLocal) != null
+                }
+                val original = if (!cached.isFile || ChapterSourceCache.file(cached).exists()) {
+                    previous?.defaultText
+                } else {
+                    val edited = userEditStamp(cached).isFile
+                    val limit = ChapterSourceCache.MAX_DEFAULT_CHARS
+                    val text = if (cached.length() > 3L * limit) null else {
+                        cached.readText().takeIf { it.length <= limit && it.isNotBlank() }
+                    }
+                    if (edited && text == null) {
+                        throw IOException("手改原稿为空或超过 $limit 字，无法备份，已保留原稿并取消换源")
+                    }
+                    text?.let {
+                        DefaultChapterText(it, MD5Utils.md5Encode(it), themeCacheStamp(cached).takeIf(File::isFile)?.readText(), edited)
+                    }
+                }
+                val metadata = ChapterSourceMetadata(
+                    bookUrl = book.bookUrl,
+                    chapterUrl = chapter.url,
+                    defaultOrigin = book.origin,
+                    defaultChapterTitle = previous?.defaultChapterTitle ?: chapter.title,
+                    origin = origin,
+                    originName = originName.ifBlank { origin },
+                    contentDigest = MD5Utils.md5Encode(content),
+                    defaultText = original,
+                )
+                replaceChapterSource(file, content, metadata, null)
+            }
+            onTextSaved(book, chapter, content)
+        }
+    }
+
+    fun chapterSource(book: Book, chapter: BookChapter): ChapterSourceOverride? {
+        if (book.isLocal || book.origin.isBlank()) return null
+        val file = cachedChapterContentFile(book, chapter)
+        return withChapterContentFileLock(file) {
+            ChapterSourceCache.read(file)?.visibleSource(book.bookUrl, chapter.url, book.origin, book.isLocal)
+        }
+    }
+
+    internal fun chapterSourceSnapshot(book: Book, chapter: BookChapter): ChapterSourceSnapshot? {
+        val file = cachedChapterContentFile(book, chapter)
+        return withChapterContentFileLock(file) {
+            val metadata = ChapterSourceCache.read(file) ?: return@withChapterContentFileLock null
+            metadata.visibleSource(book.bookUrl, chapter.url, book.origin, book.isLocal)
+                ?: return@withChapterContentFileLock null
+            ChapterSourceSnapshot(metadata, file.readText())
+        }
+    }
+
+    internal fun restoreChapterSourceText(
+        book: Book, chapter: BookChapter, expected: ChapterSourceSnapshot, content: String, themeFingerprint: String?,
+        edited: Boolean = false,
+    ): Boolean = synchronized(chapterEditLock(chapter)) {
+        refreshChapterTitle(chapter)
+        val file = getChapterContentFile(book, chapter)
+        val restored = withChapterContentFileLock(file) {
+            if (chapterSourceSnapshot(book, chapter) != expected) return@withChapterContentFileLock false
+            require(content.isNotBlank()) { "正文为空" }
+            replaceChapterSource(file, content, null, themeFingerprint, edited)
+            true
+        }
+        if (restored) onTextSaved(book, chapter, content)
+        restored
+    }
+
+    // 正文最后提交；标记写入或正文替换失败时，保留原正文并撤回已变更的标记。
+    private fun replaceChapterSource(
+        file: File, content: String, source: ChapterSourceMetadata?, theme: String?, edited: Boolean = false,
+    ) {
+        val parent = Files.createDirectories(file.toPath().parent)
+        val editStamp = userEditStamp(file)
+        val themeStamp = themeCacheStamp(file)
+        val markers = listOf(ChapterSourceCache.file(file), editStamp, themeStamp)
+            .associateWith { if (it.exists()) it.readText() else null }
+        val pending = Files.createTempFile(parent, ".chapter-source-", ".tmp")
+        try {
+            pending.toFile().writeText(content)
+            try {
+                if (source != null) ChapterSourceCache.write(file, source) else ChapterSourceCache.clear(file)
+                if (source != null || edited) editStamp.createNewFile() else Files.deleteIfExists(editStamp.toPath())
+                if (theme == null) Files.deleteIfExists(themeStamp.toPath())
+                else FileUtils.writeTextAtomic(themeStamp.path, theme)
+                Files.move(pending, file.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+            } catch (error: IOException) {
+                markers.forEach { (marker, previous) ->
+                    if (previous == null) Files.deleteIfExists(marker.toPath())
+                    else FileUtils.writeTextAtomic(marker.path, previous)
+                }
+                throw error
+            }
+        } finally {
+            Files.deleteIfExists(pending)
+        }
+    }
+
+    fun clearChapterSources(book: Book) = pruneChapterSources(book, emptyList())
+
+    fun pruneChapterSources(book: Book, chapters: List<BookChapter>) {
+        val directory = File(cachePath, book.getFolderNameNoCache())
+        val valid by lazy { chapters.associateBy { it.index } }
+        directory.walkTopDown().maxDepth(2).filter { it.name.endsWith(ChapterSourceCache.SUFFIX) }.forEach { metadataFile ->
+            val file = File(metadataFile.path.removeSuffix(ChapterSourceCache.SUFFIX))
+            withChapterContentFileLock(file) {
+                val metadata = ChapterSourceCache.read(file)
+                val chapter = file.name.substringBefore('-').toIntOrNull()?.let(valid::get)
+                if (metadata == null || chapter == null || chapter.url != metadata.chapterUrl ||
+                    chapter.getFileName() != file.name || metadata.defaultOrigin != book.origin || metadata.bookUrl != book.bookUrl
+                ) {
+                    metadata?.defaultText?.takeIf { it.edited }?.let { original ->
+                        val backup = Files.createTempDirectory(directory.toPath(), beforeSourcePrefix)
+                        FileUtils.writeTextAtomic(backup.resolve(file.name).toString(), original.content)
+                    }
+                    if (file.isFile && (metadata == null || metadata.hasManualChanges(file.readText()))) {
+                        // 与旧主题缓存一样，手改稿保留为可由孤立缓存恢复的原件。
+                        val backup = Files.createTempDirectory(directory.toPath(), beforeSourcePrefix)
+                        Files.move(file.toPath(), backup.resolve(file.name), ATOMIC_MOVE)
+                    } else {
+                        Files.deleteIfExists(file.toPath())
+                    }
+                    Files.deleteIfExists(userEditStamp(file).toPath())
+                    ChapterSourceCache.clear(file)
+                }
+            }
         }
     }
 
@@ -957,14 +1123,14 @@ object BookHelp {
     private fun userEditStamp(file: File) = File(file.path + ".user-edit-v1")
 
     /** 调用者持有章节锁。在恢复正文或提交章名失败时一并撤销本次新建的标记。 */
-    internal fun <T> withRestoredContentStamp(file: File, restore: () -> T): T {
+    internal fun <T> withRestoredContentStamp(file: File, keepSource: Boolean = false, restore: () -> T): T {
         val stamp = userEditStamp(file)
         val created = stamp.createNewFile()
         if (!Files.isRegularFile(stamp.toPath(), NOFOLLOW_LINKS)) {
             throw IOException("无效的章节编辑标记: $stamp")
         }
         try {
-            return restore()
+            return restore().also { if (!keepSource) ChapterSourceCache.clear(file) }
         } catch (error: Throwable) {
             if (created) stamp.delete()
             throw error
@@ -992,7 +1158,7 @@ object BookHelp {
         val pending = Files.createTempFile(parent, ".edit-", ".tmp")
         try {
             pending.toFile().writeText(content)
-            withRestoredContentStamp(file) {
+            withRestoredContentStamp(file, keepSource = true) {
                 Files.move(pending, file.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
             }
         } finally {
@@ -1151,7 +1317,7 @@ object BookHelp {
             subDirs = arrayOf(cacheFolderName, book.getFolderName())
         )
         bookDir.list()?.forEach { name ->
-            if (name == beforeThemeCacheFolder) return@forEach
+            if (name == beforeThemeCacheFolder || name.startsWith(beforeSourcePrefix)) return@forEach
             val entry = File(bookDir, name)
             if (entry.isDirectory) {
                 // 正文按章分子目录存放：子目录名是章节主体，文件在目录里。
@@ -1423,6 +1589,8 @@ object BookHelp {
                 themeCacheStamp(legacyFile).delete()
                 userEditStamp(file).delete()
                 userEditStamp(legacyFile).delete()
+                ChapterSourceCache.clear(file)
+                ChapterSourceCache.clear(legacyFile)
                 file.delete()
                 legacyFile.delete()
                 // 章节目录里可能还有图片，非空时 delete 会失败，不会误删。
@@ -1479,9 +1647,67 @@ object BookHelp {
     }
 
     /**
-     * 根据目录名获取当前章节
+     * 根据目录名获取当前章节。
+     *
+     * [ChapterMatchMode.TITLE] 会先按当前章节标题在整本目录中模糊匹配（支持数字/汉字章节号），
+     * 匹配不到可信章节时回退到原有目录进度规则。
      */
     fun getDurChapter(
+        oldDurChapterIndex: Int,
+        oldDurChapterName: String?,
+        newChapterList: List<BookChapter>,
+        oldChapterListSize: Int = 0,
+        matchMode: ChapterMatchMode = ChapterMatchMode.PROGRESS,
+    ): Int {
+        return getDurChapterMatch(
+            oldDurChapterIndex,
+            oldDurChapterName,
+            newChapterList,
+            oldChapterListSize,
+            matchMode,
+        ).index
+    }
+
+    fun getDurChapterMatch(
+        oldDurChapterIndex: Int,
+        oldDurChapterName: String?,
+        newChapterList: List<BookChapter>,
+        oldChapterListSize: Int = 0,
+        matchMode: ChapterMatchMode = ChapterMatchMode.PROGRESS,
+    ): ChapterMatchResult {
+        if (newChapterList.isEmpty()) {
+            return ChapterMatchResult(
+                index = oldDurChapterIndex.coerceAtLeast(0),
+                score = 0.0,
+                matchedByTitle = false,
+                chapterNumber = ChapterTitleMatcher.parseChapterNumber(oldDurChapterName),
+                matchedTitle = null,
+            )
+        }
+        if (matchMode == ChapterMatchMode.TITLE) {
+            ChapterTitleMatcher.matchByTitle(
+                oldDurChapterIndex,
+                oldDurChapterName,
+                newChapterList,
+                oldChapterListSize,
+            )?.let { return it }
+        }
+        val legacyIndex = getDurChapterByProgress(
+            oldDurChapterIndex,
+            oldDurChapterName,
+            newChapterList,
+            oldChapterListSize,
+        ).coerceIn(0, newChapterList.lastIndex)
+        return ChapterMatchResult(
+            index = legacyIndex,
+            score = 0.0,
+            matchedByTitle = false,
+            chapterNumber = ChapterTitleMatcher.parseChapterNumber(oldDurChapterName),
+            matchedTitle = newChapterList.getOrNull(legacyIndex)?.title,
+        )
+    }
+
+    private fun getDurChapterByProgress(
         oldDurChapterIndex: Int,
         oldDurChapterName: String?,
         newChapterList: List<BookChapter>,
@@ -1492,50 +1718,69 @@ object BookHelp {
         val oldChapterNum = getChapterNum(oldDurChapterName)
         val oldName = getPureChapterName(oldDurChapterName)
         val newChapterSize = newChapterList.size
-        val durIndex =
-            if (oldChapterListSize == 0) oldDurChapterIndex
-            else oldDurChapterIndex * oldChapterListSize / newChapterSize
+        // 与标题匹配的期望位置一致：将旧目录中的进度投影到新目录。
+        val durIndex = if (oldChapterListSize > 0) {
+            (oldDurChapterIndex.toLong() * newChapterSize / oldChapterListSize)
+                .coerceAtMost(newChapterList.lastIndex.toLong()).toInt()
+        } else oldDurChapterIndex.coerceAtMost(newChapterList.lastIndex)
         val min = max(0, min(oldDurChapterIndex, durIndex) - 10)
         val max = min(newChapterSize - 1, max(oldDurChapterIndex, durIndex) + 10)
         var nameSim = 0.0
-        var newIndex = 0
-        var newNum = 0
+        var newIndex = durIndex
         if (oldName.isNotEmpty()) {
             for (i in min..max) {
                 val newName = getPureChapterName(newChapterList[i].title)
                 val temp = jaccardSimilarity.apply(oldName, newName)
-                if (temp > nameSim) {
+                if (temp > nameSim || (temp == nameSim && abs(i - durIndex) < abs(newIndex - durIndex))) {
                     nameSim = temp
                     newIndex = i
                 }
             }
         }
-        if (nameSim < 0.96 && oldChapterNum > 0) {
+        if (nameSim >= 0.96) return newIndex
+        newIndex = durIndex
+        if (oldChapterNum > 0) {
+            var bestDistance = Int.MAX_VALUE
             for (i in min..max) {
-                val temp = getChapterNum(newChapterList[i].title)
-                if (temp == oldChapterNum) {
-                    newNum = temp
+                val distance = abs(i - durIndex)
+                if (distance < bestDistance && getChapterNum(newChapterList[i].title) == oldChapterNum) {
                     newIndex = i
-                    break
-                } else if (abs(temp - oldChapterNum) < abs(newNum - oldChapterNum)) {
-                    newNum = temp
-                    newIndex = i
+                    bestDistance = distance
                 }
             }
         }
-        return if (nameSim > 0.96 || abs(newNum - oldChapterNum) < 1) {
-            newIndex
-        } else {
-            min(max(0, newChapterList.size - 1), oldDurChapterIndex)
-        }
+        return newIndex
     }
 
     fun getDurChapter(
         oldBook: Book,
-        newChapterList: List<BookChapter>
+        newChapterList: List<BookChapter>,
+        matchMode: ChapterMatchMode = ChapterMatchMode.PROGRESS,
     ): Int {
         return oldBook.run {
-            getDurChapter(durChapterIndex, durChapterTitle, newChapterList, totalChapterNum)
+            getDurChapter(
+                durChapterIndex,
+                durChapterTitle,
+                newChapterList,
+                totalChapterNum,
+                matchMode,
+            )
+        }
+    }
+
+    fun getDurChapterMatch(
+        oldBook: Book,
+        newChapterList: List<BookChapter>,
+        matchMode: ChapterMatchMode = ChapterMatchMode.PROGRESS,
+    ): ChapterMatchResult {
+        return oldBook.run {
+            getDurChapterMatch(
+                durChapterIndex,
+                durChapterTitle,
+                newChapterList,
+                totalChapterNum,
+                matchMode,
+            )
         }
     }
 

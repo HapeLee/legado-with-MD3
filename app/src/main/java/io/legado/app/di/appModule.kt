@@ -1,5 +1,6 @@
 package io.legado.app.di
 
+import android.content.Context
 import android.os.Build
 import io.legado.app.data.repository.manga.translation.MangaTranslationRepository
 import io.legado.app.domain.gateway.MangaTranslationGateway
@@ -52,6 +53,7 @@ import io.legado.app.data.repository.BookshelfRepository
 import io.legado.app.data.repository.BookshelfSettingsRepository
 import io.legado.app.data.repository.CacheBookDownloadRepository
 import io.legado.app.data.repository.ChangeSourceSettingsRepository
+import io.legado.app.data.repository.ChapterSourceRepository
 import io.legado.app.data.repository.ChapterSpeechRepository
 import io.legado.app.data.repository.CheckSourceSettingsRepository
 import io.legado.app.data.repository.CloudTtsEngineRepository
@@ -264,6 +266,7 @@ import io.legado.app.ui.book.cache.manage.CacheMaintenanceViewModel
 import io.legado.app.ui.book.changecover.ChangeCoverViewModel
 import io.legado.app.ui.book.changesource.ChangeBookSourceComposeViewModel
 import io.legado.app.ui.book.changesource.ChangeChapterSourceViewModel
+import io.legado.app.ui.book.changesource.ChangeSourceSearchSessionManager
 import io.legado.app.ui.book.explore.ExploreShowViewModel
 import io.legado.app.ui.book.group.GroupViewModel
 import io.legado.app.ui.book.import.local.ImportBookViewModel
@@ -577,7 +580,10 @@ val appModule = module {
     single<BookSearchGateway> { get<SearchRepositoryImpl>() }
     singleOf(::SearchBooksUseCase)
     singleOf(::ChangeSourceSearchUseCase)
+    single { io.legado.app.ui.book.changesource.ChangeSourceValidSourceCache(get<Context>()) }
+    singleOf(::ChangeSourceSearchSessionManager)
     singleOf(::GetChapterContentUseCase)
+    singleOf(::ChapterSourceRepository)
     singleOf(::CheckBookContentQualityUseCase)
     singleOf(::AiToolAwareGenerationUseCase)
     singleOf(::AiTaskManager)
@@ -845,6 +851,7 @@ val appModule = module {
             readAloudSessionStore = get(),
             replaceRuleRepository = get(),
             changeSourceSettingsGateway = get(),
+            changeSourceSessions = get(),
             appShellSettingsGateway = get(),
             appUiConfigurationGateway = get(),
             otherSettingsGateway = get(),
@@ -855,6 +862,7 @@ val appModule = module {
             bookSourceRepository = get(),
             bookmarkRepository = get(),
             bookRepository = get(),
+            chapterSourceRepository = get(),
             readRecordRepository = get(),
             readerSession = get(),
             orphanRecoveryGateway = get(),

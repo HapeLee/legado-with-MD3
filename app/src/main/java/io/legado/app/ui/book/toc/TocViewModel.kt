@@ -839,6 +839,7 @@ class TocViewModel(
                         }
                         bookRepository.deleteChaptersByBook(oldBook.bookUrl)
                         bookRepository.insertChapters(*cList.toTypedArray())
+                        BookHelp.pruneChapterSources(book, cList)
                         ReadBook.onChapterListUpdated(book, oldBook.bookUrl)
                     }.onFailure {
                         AppLog.put("LoadTocError:${it.localizedMessage}", it)

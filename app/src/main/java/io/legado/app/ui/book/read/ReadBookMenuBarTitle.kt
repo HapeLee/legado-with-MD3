@@ -12,29 +12,34 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeightIn
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Login
-import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Payment
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,30 +49,43 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.kyant.backdrop.Backdrop
 import dev.chrisbanes.haze.HazeState
 import io.legado.app.R
 import io.legado.app.constant.ReadMenuBlurMode
 import io.legado.app.data.entities.BookSource
+import io.legado.app.domain.model.ChapterSourceOverride
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.LocalAppUiConfiguration
 import io.legado.app.ui.widget.components.icon.AppIcon
 import io.legado.app.ui.widget.components.menu.AppAction
 import io.legado.app.ui.widget.components.menu.AppActionGroup
 import io.legado.app.ui.widget.components.menu.AppActionMenu
+import io.legado.app.ui.widget.components.menuItem.RoundDropdownMenu
+import io.legado.app.ui.widget.components.menuItem.RoundDropdownMenuItem
 import io.legado.app.ui.widget.components.reader.ReaderMenuEffect
 import io.legado.app.ui.widget.components.reader.ReaderMenuPlacement
 import io.legado.app.ui.widget.components.reader.ReaderMenuTintStyle
@@ -78,7 +96,6 @@ import io.legado.app.ui.widget.components.reader.readerMenuSurfaceBrush
 import io.legado.app.ui.widget.components.settingItem.LocalSliderDragState
 import io.legado.app.ui.widget.components.text.AppText
 import kotlinx.collections.immutable.persistentListOf
-import kotlinx.collections.immutable.toImmutableList
 import kotlin.math.roundToInt
 
 @Composable
@@ -181,9 +198,9 @@ internal fun MenuTitleBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
+                .padding(horizontal = if (useTitleCapsule) 12.dp else 16.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (useTitleCapsule) 8.dp else 16.dp),
         ) {
             // Left group: back + capsule/title — fills remaining space
             Row(
@@ -264,63 +281,215 @@ internal fun MenuTitleBar(
 
         // Chapter name + source action (modes "0" and "1") — hidden when capsule is active
         if ((titleBarMode == "0" || titleBarMode == "1") && !useTitleCapsule) {
-            Row(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
             ) {
-                AppText(
-                    text = state.chapterName,
-                    modifier = Modifier
-                        .weight(1f)
-                        .then(
-                            if (!state.isLocalBook) {
-                                Modifier.combinedClickable(
-                                    onClick = { onIntent(ReadBookIntent.OpenChapterUrl) },
-                                    onLongClick = {
-                                        onIntent(ReadBookIntent.ToggleReadUrlInBrowser)
+                val rowWidth = maxWidth
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AppText(
+                        text = state.chapterName,
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(
+                                if (!state.isLocalBook) {
+                                    Modifier.combinedClickable(
+                                        onClick = { onIntent(ReadBookIntent.OpenChapterUrl) },
+                                        onLongClick = {
+                                            onIntent(ReadBookIntent.ToggleReadUrlInBrowser)
+                                        },
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            ),
+                        style = labelStyle,
+                        color = titleTextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    if (!state.isLocalBook && state.bookSource != null) {
+                        var sourceMenuExpanded by remember(
+                            state.book?.bookUrl, state.durChapterIndex, state.chapterSource,
+                        ) { mutableStateOf(false) }
+                        val content = readMenuSourceContent(
+                            hasChapterSource = state.chapterSource != null,
+                            loginVisible = !state.bookSource.loginUrl.isNullOrBlank(),
+                            payVisible = state.chapterPayable,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Box {
+                            val chapterSource = state.chapterSource
+                            if (chapterSource == null) {
+                                AppText(
+                                    text = state.bookSource.bookSourceName,
+                                    modifier = Modifier.clickable(enabled = content.hasContent) {
+                                        sourceMenuExpanded = true
                                     },
+                                    style = labelStyle,
+                                    color = titleTextColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             } else {
-                                Modifier
+                                ReadMenuChapterSourceLabel(
+                                    defaultSourceName = state.bookSource.bookSourceName,
+                                    chapterSourceName = chapterSource.originName,
+                                    labelStyle = labelStyle,
+                                    rowWidth = rowWidth,
+                                    expanded = sourceMenuExpanded,
+                                    titleTextColor = titleTextColor,
+                                    onClick = { sourceMenuExpanded = true },
+                                )
                             }
-                        ),
-                    style = labelStyle,
-                    color = titleTextColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-
-                if (!state.isLocalBook && state.bookSource != null) {
-                    var sourceMenuExpanded by remember { mutableStateOf(false) }
-                    Box {
-                        AppText(
-                            text = state.bookSource.bookSourceName,
-                            modifier = Modifier
-                                .clickable { sourceMenuExpanded = true }
-                                .padding(start = 8.dp),
-                            style = labelStyle,
-                            color = titleTextColor,
-                            maxLines = 1,
-                        )
-                        ReadMenuSourceDropdown(
-                            expanded = sourceMenuExpanded,
-                            modifier = Modifier.matchParentSize(),
-                            onDismissRequest = { sourceMenuExpanded = false },
-                            bookSource = state.bookSource,
-                            payVisible = state.chapterPayable,
-                            onLogin = { onIntent(ReadBookIntent.ShowLogin) },
-                            onPay = { onIntent(ReadBookIntent.PayAction) },
-                            onEdit = { onIntent(ReadBookIntent.OpenSourceEdit) },
-                            onDisable = { onIntent(ReadBookIntent.DisableSource) },
-                        )
+                            ReadMenuSourceDropdown(
+                                expanded = sourceMenuExpanded,
+                                modifier = Modifier.matchParentSize(),
+                                onDismissRequest = { sourceMenuExpanded = false },
+                                bookSource = state.bookSource,
+                                chapterSource = state.chapterSource,
+                                restoring = state.restoringChapterSource,
+                                payVisible = state.chapterPayable,
+                                onLogin = { onIntent(ReadBookIntent.ShowLogin) },
+                                onPay = { onIntent(ReadBookIntent.PayAction) },
+                                onRestore = { onIntent(ReadBookIntent.RestoreChapterSource) },
+                            )
+                        }
                     }
                 }
             }
         }
 
         Spacer(Modifier.height(4.dp))
+    }
+}
+
+@Composable
+internal fun ReadMenuSingleChapterBadge(compactStyle: TextStyle? = null) {
+    val compact = compactStyle != null
+    Box(
+        modifier = Modifier
+            .background(LegadoTheme.colorScheme.primaryContainer, RoundedCornerShape(if (compact) 4.dp else 6.dp))
+            .then(
+                if (compact) Modifier.padding(horizontal = 4.dp)
+                else Modifier.heightIn(min = 20.dp).widthIn(min = 35.dp)
+                    .padding(horizontal = 5.dp, vertical = 2.dp)
+            )
+            .clearAndSetSemantics { },
+        contentAlignment = Alignment.Center,
+    ) {
+        AppText(
+            text = stringResource(R.string.reader_source_single_chapter),
+            style = compactStyle ?: LegadoTheme.typography.labelSmallEmphasized.copy(
+                fontSize = 11.sp, lineHeight = 14.sp,
+            ),
+            color = LegadoTheme.colorScheme.onPrimaryContainer,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+internal fun readMenuSourceDescription(defaultSourceName: String, chapterSourceName: String): String =
+    stringResource(R.string.reader_source_description, chapterSourceName, defaultSourceName)
+
+@Composable
+private fun ReadMenuChapterSourceLabel(
+    defaultSourceName: String,
+    chapterSourceName: String,
+    labelStyle: TextStyle,
+    rowWidth: Dp,
+    expanded: Boolean,
+    titleTextColor: Color,
+    onClick: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val badgeStyle = labelStyle.copy(
+        fontSize = labelStyle.fontSize * 0.85f,
+        lineHeight = 1.4.em,
+        shadow = null,
+    )
+    val gap = 4.dp
+    val nameSize = measurer.measure(chapterSourceName, labelStyle, maxLines = 1).size
+    val arrowSize = with(density) { nameSize.height.toDp().coerceAtMost(14.dp) }
+    val defaultLabel = stringResource(R.string.reader_source_default_prefix)
+    val badgeLabel = stringResource(R.string.reader_source_single_chapter)
+    val defaultNameWidth = with(density) {
+        measurer.measure(defaultSourceName, labelStyle, maxLines = 1).size.width.toDp().coerceAtMost(160.dp)
+    }
+    val prefixLabelWidth = with(density) { measurer.measure(defaultLabel, labelStyle).size.width.toDp() }
+    val badgeWidth = with(density) {
+        measurer.measure(badgeLabel, badgeStyle).size.width.toDp() + 8.dp
+    }
+    val prefixWidth = prefixLabelWidth + defaultNameWidth + arrowSize + gap * 3
+    val layout = with(density) {
+        readMenuSourceLayout(
+            rowWidth = rowWidth.toPx(),
+            sourceNameWidth = nameSize.width.toFloat(),
+            decorationWidth = (badgeWidth + arrowSize + gap * 2).toPx(),
+            prefixWidth = prefixWidth.toPx(),
+        )
+    }
+    val description = readMenuSourceDescription(defaultSourceName, chapterSourceName)
+    val openMenu = stringResource(R.string.reader_source_open_menu)
+    val expansion = stringResource(if (expanded) R.string.a11y_expanded else R.string.a11y_collapsed)
+    Box(Modifier.width(with(density) { layout.width.toDp() })) {
+        Row(
+            modifier = Modifier.fillMaxWidth().clearAndSetSemantics { },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(gap),
+        ) {
+            if (layout.prefixVisible) {
+                AppText(
+                    defaultLabel,
+                    style = labelStyle,
+                    color = LegadoTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+                AppText(
+                    defaultSourceName,
+                    modifier = Modifier.width(defaultNameWidth),
+                    style = labelStyle,
+                    color = LegadoTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                AppIcon(
+                    Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = null,
+                    modifier = Modifier.size(arrowSize),
+                    tint = LegadoTheme.colorScheme.primary,
+                )
+            }
+            AppText(
+                text = chapterSourceName,
+                modifier = Modifier.weight(1f),
+                style = labelStyle,
+                color = titleTextColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            ReadMenuSingleChapterBadge(compactStyle = badgeStyle)
+            AppIcon(
+                Icons.Default.KeyboardArrowDown,
+                contentDescription = null,
+                modifier = Modifier.size(arrowSize).rotate(if (expanded) 180f else 0f),
+                tint = LegadoTheme.colorScheme.primary,
+            )
+        }
+        // Only the label measures the row and popup anchor. Center the larger hit target over it.
+        Box(
+            Modifier.matchParentSize()
+                .requiredHeightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClickLabel = openMenu, onClick = onClick)
+                .semantics {
+                    contentDescription = description
+                    stateDescription = expansion
+                }
+        )
     }
 }
 
@@ -522,207 +691,233 @@ private fun RowScope.TitleCapsuleGlassLayout(
         else -> null
     }
 
-    Row(
+    Box(
         modifier = Modifier
             .weight(1f)
-            .padding(start = 12.dp)
-            .height(40.dp)
-            .then(
-                if (glassEnabled) {
-                    Modifier.readMenuLiquidGlass(
-                        backdrop = backdrop,
-                        colors = colors,
-                        shape = pillShape,
-                        useTopBarStyle = true,
-                        useLens = false,
-                        blurRadius = 32.dp,
-                        menuConfig = state.menuConfig,
-                    )
-                } else {
-                    val containerColor = when (iconStyle) {
-                        1 -> LegadoTheme.colorScheme.surfaceContainerLow
-                        else -> Color.Transparent
+            .padding(start = 4.dp)
+            .heightIn(min = 48.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .then(
+                    if (glassEnabled) {
+                        Modifier.readMenuLiquidGlass(
+                            backdrop = backdrop,
+                            colors = colors,
+                            shape = pillShape,
+                            useTopBarStyle = true,
+                            useLens = false,
+                            blurRadius = 32.dp,
+                            menuConfig = state.menuConfig,
+                        )
+                    } else {
+                        val containerColor = when (iconStyle) {
+                            1 -> LegadoTheme.colorScheme.surfaceContainerLow
+                            else -> Color.Transparent
+                        }
+                        Modifier
+                            .clip(pillShape)
+                            .background(containerColor, pillShape)
                     }
-                    Modifier
-                        .clip(pillShape)
-                        .background(containerColor, pillShape)
-                }
-            )
-            .then(if (border != null) Modifier.border(border, pillShape) else Modifier)
-            .then(
-                Modifier.combinedClickable(
+                )
+                .then(if (border != null) Modifier.border(border, pillShape) else Modifier),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 12.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f).combinedClickable(
                     indication = if (glassEnabled) null else LocalIndication.current,
                     interactionSource = remember { MutableInteractionSource() },
                     onClick = { onIntent(ReadBookIntent.OpenBookInfo) },
                     onLongClick = { onIntent(ReadBookIntent.OpenBookInfoDirect) },
-                )
-            )
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-        ) {
-            AppText(
-                text = state.bookName,
-                style = LegadoTheme.typography.labelMediumEmphasized,
-                color = titleTextColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (state.chapterName.isNotBlank()) {
+                ),
+            ) {
                 AppText(
-                    text = state.chapterName,
-                    // 章名独占一层点击：与胶囊整体（进书籍详情）区分开，
-                    // 沿用非胶囊顶栏那套「点击开章节网页 / 长按切浏览器」。
-                    // indication 置空，避免与外层胶囊的 ripple 叠加。
-                    modifier = Modifier
-                        .then(
+                    text = state.bookName,
+                    style = LegadoTheme.typography.labelMediumEmphasized,
+                    color = titleTextColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (state.chapterName.isNotBlank()) {
+                    AppText(
+                        text = state.chapterName,
+                        modifier = Modifier.then(
                             if (!state.isLocalBook) {
                                 Modifier.combinedClickable(
                                     indication = null,
                                     interactionSource = remember { MutableInteractionSource() },
                                     onClick = { onIntent(ReadBookIntent.OpenChapterUrl) },
-                                    onLongClick = {
-                                        onIntent(ReadBookIntent.ToggleReadUrlInBrowser)
-                                    },
+                                    onLongClick = { onIntent(ReadBookIntent.ToggleReadUrlInBrowser) },
                                 )
-                            } else {
-                                Modifier
-                            }
+                            } else Modifier
                         ),
-                    style = LegadoTheme.typography.labelSmall,
-                    color = titleTextColor.copy(alpha = 0.7f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        // 书源入口：胶囊把整行标题压成一行后，登录/付费/编辑/禁用书源
-        // 在原「章名 + 书源」行里已经不可达，这里补一个小圆点入口兜底。
-        // 圆点只有 8dp，热区撑到 24dp × 满高才点得中；不给 ripple，免得看起来像按钮。
-        if (!state.isLocalBook && state.bookSource != null) {
-            var sourceMenuExpanded by remember { mutableStateOf(false) }
-            val bookSourceLabel = stringResource(R.string.book_source)
-            Spacer(Modifier.width(4.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .width(24.dp)
-                    .clickable(
-                        indication = null,
-                        interactionSource = remember { MutableInteractionSource() },
-                        onClick = { sourceMenuExpanded = true },
+                        style = LegadoTheme.typography.labelSmall,
+                        color = titleTextColor.copy(alpha = 0.7f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    .semantics { contentDescription = bookSourceLabel },
-                contentAlignment = Alignment.Center,
-            ) {
+                }
+            }
+            if (!state.isLocalBook && state.bookSource != null) {
+                var sourceMenuExpanded by remember(
+                    state.book?.bookUrl, state.durChapterIndex, state.chapterSource,
+                ) { mutableStateOf(false) }
+                val chapterSource = state.chapterSource
+                val content = readMenuSourceContent(
+                    hasChapterSource = chapterSource != null,
+                    loginVisible = !state.bookSource.loginUrl.isNullOrBlank(),
+                    payVisible = state.chapterPayable,
+                )
+                val bookSourceLabel = if (chapterSource != null) {
+                    readMenuSourceDescription(state.bookSource.bookSourceName, chapterSource.originName)
+                } else stringResource(R.string.book_source)
+                val openMenu = stringResource(R.string.reader_source_open_menu)
+                val expansion = stringResource(
+                    if (sourceMenuExpanded) R.string.a11y_expanded else R.string.a11y_collapsed
+                )
+                Spacer(Modifier.width(4.dp))
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
-                        .background(titleTextColor, CircleShape),
-                )
-                ReadMenuSourceDropdown(
-                    expanded = sourceMenuExpanded,
-                    modifier = Modifier.matchParentSize(),
-                    onDismissRequest = { sourceMenuExpanded = false },
-                    bookSource = state.bookSource,
-                    payVisible = state.chapterPayable,
-                    onLogin = { onIntent(ReadBookIntent.ShowLogin) },
-                    onPay = { onIntent(ReadBookIntent.PayAction) },
-                    onEdit = { onIntent(ReadBookIntent.OpenSourceEdit) },
-                    onDisable = { onIntent(ReadBookIntent.DisableSource) },
-                )
+                        .heightIn(min = 48.dp)
+                        .widthIn(min = 48.dp)
+                        .clickable(
+                            enabled = content.hasContent,
+                            role = Role.Button,
+                            onClickLabel = openMenu,
+                            indication = null,
+                            interactionSource = remember { MutableInteractionSource() },
+                            onClick = { sourceMenuExpanded = true },
+                        )
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = bookSourceLabel
+                            if (chapterSource != null) stateDescription = expansion
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (chapterSource != null) {
+                        ReadMenuSingleChapterBadge()
+                    } else Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .background(titleTextColor, CircleShape),
+                    )
+                    ReadMenuSourceDropdown(
+                        expanded = sourceMenuExpanded,
+                        modifier = Modifier.matchParentSize(),
+                        onDismissRequest = { sourceMenuExpanded = false },
+                        bookSource = state.bookSource,
+                        chapterSource = state.chapterSource,
+                        restoring = state.restoringChapterSource,
+                        payVisible = state.chapterPayable,
+                        onLogin = { onIntent(ReadBookIntent.ShowLogin) },
+                        onPay = { onIntent(ReadBookIntent.PayAction) },
+                        onRestore = { onIntent(ReadBookIntent.RestoreChapterSource) },
+                    )
+                }
             }
         }
     }
 }
 
-private const val ReadMenuSourceActionGroup = "read_menu_source_actions"
-private const val ReadMenuSourceLoginAction = "read_menu_source_login"
-private const val ReadMenuSourcePayAction = "read_menu_source_pay"
-private const val ReadMenuSourceEditAction = "read_menu_source_edit"
-private const val ReadMenuSourceDisableAction = "read_menu_source_disable"
-
-/**
- * 书源操作菜单：登录 / 章节付费 / 编辑书源 / 禁用书源。
- *
- * 顶栏胶囊尾部、顶栏「章名 + 书源」行、书籍抽屉三处共用这一份，
- * 保证条目与显隐判定不会各写一遍后分叉。
- *
- * 受控弹层：三处调用点各自用 `Modifier.matchParentSize()` 把所在 `Box` 交给它做锚点；
- * 登录 / 付费这两个条件项在构造 actions 时就过滤掉，不在菜单里留空位。
- */
+/** Three controlled source menus share this content and retain their original Box anchors. */
 @Composable
 internal fun ReadMenuSourceDropdown(
     expanded: Boolean,
     modifier: Modifier = Modifier,
     onDismissRequest: () -> Unit,
     bookSource: BookSource?,
+    chapterSource: ChapterSourceOverride? = null,
+    restoring: Boolean = false,
     payVisible: Boolean,
     onLogin: () -> Unit,
     onPay: () -> Unit,
-    onEdit: () -> Unit,
-    onDisable: () -> Unit,
+    onRestore: () -> Unit,
 ) {
-    val loginLabel = stringResource(R.string.login)
-    val payLabel = stringResource(R.string.chapter_pay)
-    val editLabel = stringResource(R.string.edit_source)
-    val disableLabel = stringResource(R.string.disable_source)
-    val actions = buildList {
-        if (!bookSource?.loginUrl.isNullOrBlank()) {
-            add(
-                AppAction(
-                    id = ReadMenuSourceLoginAction,
-                    label = loginLabel,
-                    icon = Icons.AutoMirrored.Filled.Login,
+    val loginVisible = !bookSource?.loginUrl.isNullOrBlank()
+    val content = readMenuSourceContent(chapterSource != null, loginVisible, payVisible)
+    if (!content.hasContent) return
+    val density = LocalDensity.current
+    val windowWidth = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
+    val popupWidth = (windowWidth - 32.dp).coerceAtMost(280.dp)
+    Box(modifier = modifier) {
+        RoundDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = onDismissRequest,
+            modifier = Modifier.width(popupWidth),
+            verticalSpacing = 0.dp,
+        ) { dismiss ->
+            if (content.summaryVisible && chapterSource != null) {
+                ReadMenuSourceSummary(
+                    label = stringResource(R.string.reader_source_whole_book_default),
+                    name = bookSource?.bookSourceName.orEmpty(),
+                    current = false,
                 )
-            )
-        }
-        if (payVisible) {
-            add(
-                AppAction(
-                    id = ReadMenuSourcePayAction,
-                    label = payLabel,
-                    icon = Icons.Default.Payment,
+                ReadMenuSourceSummary(
+                    label = stringResource(R.string.reader_source_this_chapter),
+                    name = chapterSource.originName,
+                    current = true,
                 )
-            )
-        }
-        add(
-            AppAction(
-                id = ReadMenuSourceEditAction,
-                label = editLabel,
-                icon = Icons.Default.Edit,
-            )
-        )
-        add(
-            AppAction(
-                id = ReadMenuSourceDisableAction,
-                label = disableLabel,
-                icon = Icons.Default.Block,
-            )
-        )
-    }
-    AppActionMenu(
-        groups = persistentListOf(
-            AppActionGroup(
-                id = ReadMenuSourceActionGroup,
-                actions = actions.toImmutableList(),
-            ),
-        ),
-        onAction = { id ->
-            when (id) {
-                ReadMenuSourceLoginAction -> onLogin()
-                ReadMenuSourcePayAction -> onPay()
-                ReadMenuSourceEditAction -> onEdit()
-                ReadMenuSourceDisableAction -> onDisable()
+                RoundDropdownMenuItem(
+                    text = stringResource(if (restoring) R.string.reader_source_restoring else R.string.reader_source_restore),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    color = LegadoTheme.colorScheme.primary,
+                    enabled = !restoring,
+                    leadingIcon = { AppIcon(Icons.Default.Restore, null, Modifier.size(20.dp)) },
+                    onClick = { dismiss(); onRestore() },
+                )
             }
-        },
-        modifier = modifier,
-        embeddedExpanded = expanded,
-        onDismissRequest = onDismissRequest,
-        trigger = {},
-    )
+            if (!bookSource?.loginUrl.isNullOrBlank()) {
+                RoundDropdownMenuItem(
+                    text = stringResource(R.string.login),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    leadingIcon = { AppIcon(Icons.AutoMirrored.Filled.Login, null, Modifier.size(20.dp)) },
+                    onClick = { dismiss(); onLogin() },
+                )
+            }
+            if (payVisible) {
+                RoundDropdownMenuItem(
+                    text = stringResource(R.string.chapter_pay),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    leadingIcon = { AppIcon(Icons.Default.Payment, null, Modifier.size(20.dp)) },
+                    onClick = { dismiss(); onPay() },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReadMenuSourceSummary(label: String, name: String, current: Boolean) {
+    val color = if (current) LegadoTheme.colorScheme.primary else LegadoTheme.colorScheme.onSurface
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 10.dp)
+            .semantics(mergeDescendants = true) { selected = current },
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        AppText(
+            text = label,
+            modifier = Modifier.widthIn(min = 56.dp, max = 88.dp),
+            style = LegadoTheme.typography.labelMedium,
+            color = if (current) color else LegadoTheme.colorScheme.onSurfaceVariant,
+        )
+        AppText(
+            text = name,
+            modifier = Modifier.weight(1f),
+            style = LegadoTheme.typography.labelLargeEmphasized,
+            color = color,
+        )
+        if (current) AppIcon(Icons.Default.Check, null, Modifier.size(18.dp), tint = color)
+        else Spacer(Modifier.width(18.dp))
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1010,7 +1205,9 @@ private fun RowScope.TitleBarActionButtons(
         )
     } else {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(
+                if (state.menuConfig.readMenuTopBarTitleCapsule) 2.dp else 6.dp
+            ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             actions.forEach { def -> itemContent(def) }

@@ -6,6 +6,7 @@ import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
 import io.legado.app.exception.NoStackTraceException
+import io.legado.app.model.webBook.ChangeSourceChapterRequests
 import io.legado.app.model.webBook.WebBook
 
 class GetChapterContentUseCase(
@@ -36,7 +37,9 @@ class GetChapterContentUseCase(
     ): String {
         val bookSource = bookSourceDao.getBookSource(book.origin)
             ?: throw NoStackTraceException("书源不存在")
-        return WebBook.getContentAwait(bookSource, book, chapter, nextChapterUrl, false)
+        val result = ChangeSourceChapterRequests.get(bookSource, book, chapter, nextChapterUrl)
+        result.requireCurrentTheme(bookSource)
+        return result.content
     }
 
     /**
@@ -47,12 +50,15 @@ class GetChapterContentUseCase(
         chapterTitle: String,
         toc: List<BookChapter>,
         totalChapterNum: Int = 0,
+        matchMode: io.legado.app.domain.model.ChapterMatchMode =
+            io.legado.app.domain.model.ChapterMatchMode.PROGRESS,
     ): Int {
         return io.legado.app.help.book.BookHelp.getDurChapter(
             chapterIndex,
             chapterTitle,
             toc,
             totalChapterNum,
+            matchMode,
         )
     }
 }

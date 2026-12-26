@@ -2,25 +2,29 @@ package io.legado.app.ui.book.changesource
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.legado.app.constant.AppPattern
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.data.repository.SearchRepository
 import io.legado.app.domain.gateway.ChangeSourceSettingsGateway
-import io.legado.app.domain.model.settings.ChangeSourceSettings
-import io.legado.app.domain.usecase.ChangeSourceSearchEvent
+import io.legado.app.domain.model.ChapterMatchMode
+import io.legado.app.domain.model.ChangeSourceSortMode
 import io.legado.app.domain.usecase.ChangeSourceSearchUseCase
 import io.legado.app.domain.usecase.GetChapterContentUseCase
+import io.legado.app.help.book.primaryStr
 import io.legado.app.ui.book.search.SearchScope
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -29,6 +33,7 @@ class ChangeChapterSourceViewModel(
     private val getChapterContentUseCase: GetChapterContentUseCase,
     private val searchRepository: SearchRepository,
     private val changeSourceSettingsGateway: ChangeSourceSettingsGateway,
+    private val sessionManager: ChangeSourceSearchSessionManager,
 ) : ViewModel() {
 
     private val initialSettings = changeSourceSettingsGateway.currentSettings
@@ -38,6 +43,8 @@ class ChangeChapterSourceViewModel(
             loadInfo = initialSettings.loadInfo,
             loadToc = initialSettings.loadToc,
             loadWordCount = initialSettings.loadWordCount,
+            chapterMatchMode = initialSettings.chapterMatchMode,
+            sortMode = initialSettings.sortMode,
         )
     )
     val uiState = _uiState.asStateFlow()
@@ -46,112 +53,136 @@ class ChangeChapterSourceViewModel(
     val effects = _effects.asSharedFlow()
 
     // Internal state
-    private val chapterNumRegex = "^\\[(\\d+)]".toRegex()
-    private var searchJob: Job? = null
     private var oldBook: Book? = null
     private var chapterIndex: Int = 0
     private var chapterTitle: String = ""
-    private var screenKey: String = ""
-    private val searchResults = mutableListOf<SearchBook>()
-    private val bookMap = mutableMapOf<String, SearchBook>()
+    private val screenKey = MutableStateFlow("")
+    private val scoreVersion = MutableStateFlow(0)
+    private var sessionKey: String = ""
+    private var stateCollectJob: Job? = null
+    private var tocJob: Job? = null
+    private var contentJob: Job? = null
+    private var requestVersion: Long = 0L
+    private var lastErrorVersion: Long = 0
+    private var selectedBook: Book? = null
+    private var activeOrigin = ""
+    private var defaultChapterUrl = ""
 
     // Scope state
     private val searchScope = SearchScope(initialSettings.searchScope)
 
-    init {
-        // Load initial scope state
-        _uiState.update {
-            it.copy(
-                scopeState = ScopeUiState(
-                    isAll = searchScope.isAll(),
-                    isSource = searchScope.isSource(),
-                    displayNames = searchScope.displayNames,
-                    sourceUrls = searchScope.sourceUrls
-                )
-            )
-        }
-        // Collect enabled groups and sources
-        viewModelScope.launch {
-            changeSourceSettingsGateway.settings.collect { settings ->
-                _uiState.update {
-                    it.copy(
-                        checkAuthor = settings.checkAuthor,
-                        loadInfo = settings.loadInfo,
-                        loadToc = settings.loadToc,
-                        loadWordCount = settings.loadWordCount,
-                    )
-                }
-            }
-        }
-        viewModelScope.launch {
-            searchRepository.enabledGroups.collect { groups ->
-                _uiState.update { it.copy(enabledGroups = groups.toImmutableList()) }
-            }
-        }
-        viewModelScope.launch {
-            searchRepository.enabledSources.collect { sources ->
-                _uiState.update { it.copy(enabledSources = sources.toImmutableList()) }
-            }
-        }
-    }
-
-    fun initData(book: Book, chapterIndex: Int, chapterTitle: String) {
+    fun initData(book: Book, chapterIndex: Int, chapterTitle: String, chapterUrl: String, activeOrigin: String) {
+        // 换源后 bookUrl 会变化，用书名+作者+章节定位会话，切换书源后仍接回同一轮扫描。
+        val key = changeSourceChapterSessionKey(book.name, book.author, chapterIndex, chapterTitle)
+        stateCollectJob?.cancel()
         this.oldBook = book
         this.chapterIndex = chapterIndex
         this.chapterTitle = chapterTitle
-        _uiState.update {
-            it.copy(
-                showToc = false,
-                tocItems = persistentListOf(),
-                isLoadingToc = false,
-                currentTocIndex = -1,
-                selectedSourceName = "",
-            )
+        this.defaultChapterUrl = chapterUrl
+        if (sessionKey != key || this.activeOrigin != activeOrigin || !sessionManager.hasSession(key)) {
+            requestVersion++
+            tocJob?.cancel()
+            contentJob?.cancel()
+            selectedBook = null
+            _uiState.update {
+                it.copy(
+                    showToc = false,
+                    tocItems = persistentListOf(),
+                    isLoadingToc = false,
+                    currentTocIndex = -1,
+                    selectedSourceName = "",
+                    selectedBookKey = if (activeOrigin == book.origin) book.primaryStr() else "",
+                    searchResults = persistentListOf(),
+                )
+            }
         }
-        if (searchJob?.isActive != true) {
-            viewModelScope.launch {
-                val dbBooks = withContext(Dispatchers.IO) {
-                    getDbSearchBooks()
-                }
-                if (dbBooks.isNotEmpty()) {
-                    searchResults.clear()
-                    searchResults.addAll(dbBooks)
-                    searchResults.forEach { bookMap[it.primaryStr()] = it }
-                    filterResults()
-                } else {
-                    startSearch()
+        this.activeOrigin = activeOrigin
+        sessionKey = key
+        sessionManager.getOrCreateSession(
+            key = key,
+            book = book,
+            bookName = book.name,
+            bookAuthor = book.author.replace(AppPattern.authorRegex, ""),
+            fromReadBookActivity = true,
+            chapterIndex = chapterIndex,
+            chapterTitle = chapterTitle,
+            activeOrigin = activeOrigin,
+        )
+        val session = sessionManager.stateFlow(key)
+        stateCollectJob = viewModelScope.launch {
+            launch {
+                changeSourceSettingsGateway.settings.collect { settings ->
+                    searchScope.update(settings.searchScope, postValue = false)
+                    updateScopeState()
+                    _uiState.update {
+                        it.copy(
+                            checkAuthor = settings.checkAuthor,
+                            loadInfo = settings.loadInfo,
+                            loadToc = settings.loadToc,
+                            loadWordCount = settings.loadWordCount,
+                            chapterMatchMode = settings.chapterMatchMode,
+                            sortMode = settings.sortMode,
+                        )
+                    }
                 }
             }
+            launch {
+                searchRepository.enabledGroups.collect { groups ->
+                    _uiState.update { it.copy(enabledGroups = groups.toImmutableList()) }
+                }
+            }
+            launch {
+                searchRepository.enabledSources.collect { sources ->
+                    _uiState.update { it.copy(enabledSources = sources.toImmutableList()) }
+                }
+            }
+            launch {
+                session.visibleResults(
+                    screenKey,
+                    uiState.map { it.loadWordCount },
+                    uiState.map { it.sortMode },
+                    scoreVersion,
+                    chapter = true,
+                ).collect { rows ->
+                    val selected = if (activeOrigin == book.origin) book.primaryStr()
+                    else rows.singleOrNull { it.book.origin == activeOrigin }?.key.orEmpty()
+                    _uiState.update { it.copy(searchResults = rows, selectedBookKey = selected) }
+                }
+            }
+            session.collect(::applySessionState)
         }
     }
 
-    private suspend fun getDbSearchBooks(): List<SearchBook> {
-        val name = oldBook?.name ?: return emptyList()
-        val author = oldBook?.author ?: return emptyList()
-        val settings = changeSourceSettingsGateway.currentSettings
-        val searchScope = SearchScope(settings.searchScope)
-        val group = when {
-            searchScope.isAll() || searchScope.isSource() -> ""
-            else -> {
-                val names = searchScope.displayNames
-                if (names.size == 1) names.first() else ""
-            }
+    private fun applySessionState(state: ChangeSourceSearchSessionState) {
+        if (state.errorVersion > lastErrorVersion) {
+            lastErrorVersion = state.errorVersion
+            _effects.tryEmit(
+                ChangeChapterSourceEffect.ShowToast(
+                    state.errorMessage?.takeIf { it.isNotBlank() } ?: "换源搜索出错"
+                )
+            )
         }
-        val bookAuthor = if (settings.checkAuthor) author else ""
-        return searchRepository.findChangeSourceBooks(name, bookAuthor, screenKey, group)
+        _uiState.update {
+            it.copy(
+                isSearching = state.isSearching,
+                isPaused = state.isPaused,
+                isCancelled = state.isCancelled,
+                searchProgress = state.processedSources to state.currentSourceName,
+                totalSourceCount = state.totalSources,
+            )
+        }
     }
 
     fun onIntent(intent: ChangeChapterSourceIntent) {
         when (intent) {
             is ChangeChapterSourceIntent.UpdateQuery -> {
-                screenKey = intent.query.trim()
+                screenKey.value = intent.query.trim()
                 _uiState.update { it.copy(searchQuery = intent.query) }
-                filterResults()
             }
 
             is ChangeChapterSourceIntent.StartStopSearch -> {
-                if (searchJob?.isActive == true) {
-                    stopSearch()
+                if (_uiState.value.isSearching || _uiState.value.isPaused) {
+                    cancelSearch()
                 } else {
                     startSearch()
                 }
@@ -161,11 +192,27 @@ class ChangeChapterSourceViewModel(
                 startSearch()
             }
 
+            is ChangeChapterSourceIntent.PauseSearch -> {
+                if (sessionKey.isNotEmpty()) sessionManager.pause(sessionKey)
+            }
+
+            is ChangeChapterSourceIntent.ResumeSearch -> {
+                if (sessionKey.isNotEmpty()) sessionManager.resume(sessionKey)
+            }
+
+            is ChangeChapterSourceIntent.CancelSearch -> {
+                cancelSearch()
+            }
+
             is ChangeChapterSourceIntent.SelectSource -> {
                 selectSource(intent.searchBook)
             }
 
             is ChangeChapterSourceIntent.BackFromToc -> {
+                requestVersion++
+                tocJob?.cancel()
+                contentJob?.cancel()
+                selectedBook = null
                 _uiState.update {
                     it.copy(
                         showToc = false,
@@ -181,51 +228,85 @@ class ChangeChapterSourceViewModel(
             }
             // Options
             is ChangeChapterSourceIntent.SetCheckAuthor -> {
-                updateSetting { it.copy(checkAuthor = intent.enabled) }
+                if (_uiState.value.checkAuthor == intent.enabled) return
                 _uiState.update { it.copy(checkAuthor = intent.enabled) }
-                refreshResults()
+                viewModelScope.launch {
+                    changeSourceSettingsGateway.update { it.copy(checkAuthor = intent.enabled) }
+                    if (sessionKey.isNotEmpty()) sessionManager.refreshAndSearch(sessionKey)
+                }
             }
 
             is ChangeChapterSourceIntent.SetLoadInfo -> {
-                updateSetting { it.copy(loadInfo = intent.enabled) }
                 _uiState.update { it.copy(loadInfo = intent.enabled) }
+                val key = sessionKey
+                viewModelScope.launch {
+                    changeSourceSettingsGateway.update { it.copy(loadInfo = intent.enabled) }
+                    if (intent.enabled && key.isNotEmpty()) {
+                        sessionManager.enrichReturnedResults(key)
+                    }
+                }
             }
 
             is ChangeChapterSourceIntent.SetLoadToc -> {
-                updateSetting { it.copy(loadToc = intent.enabled) }
                 _uiState.update { it.copy(loadToc = intent.enabled) }
+                val key = sessionKey
+                viewModelScope.launch {
+                    changeSourceSettingsGateway.update { it.copy(loadToc = intent.enabled) }
+                    if (intent.enabled && key.isNotEmpty()) {
+                        sessionManager.enrichReturnedResults(key)
+                    }
+                }
             }
 
             is ChangeChapterSourceIntent.SetLoadWordCount -> {
-                updateSetting { it.copy(loadWordCount = intent.enabled) }
                 _uiState.update { it.copy(loadWordCount = intent.enabled) }
-                if (intent.enabled) {
-                    startSearch()
-                } else {
-                    refreshResults()
+                val key = sessionKey
+                viewModelScope.launch {
+                    changeSourceSettingsGateway.update { it.copy(loadWordCount = intent.enabled) }
+                    if (intent.enabled && key.isNotEmpty()) {
+                        sessionManager.enrichReturnedResults(key)
+                    }
+                }
+            }
+
+            is ChangeChapterSourceIntent.SetSortMode -> {
+                if (_uiState.value.sortMode == intent.mode) return
+                _uiState.update { it.copy(sortMode = intent.mode) }
+                viewModelScope.launch {
+                    changeSourceSettingsGateway.update { it.copy(sortMode = intent.mode) }
+                }
+            }
+            is ChangeChapterSourceIntent.SetChapterMatchMode -> {
+                if (_uiState.value.chapterMatchMode == intent.mode) return
+                _uiState.update { it.copy(chapterMatchMode = intent.mode) }
+                viewModelScope.launch {
+                    changeSourceSettingsGateway.update { it.copy(chapterMatchMode = intent.mode) }
+                    if (sessionKey.isNotEmpty()) sessionManager.enrichReturnedResults(sessionKey)
                 }
             }
             // Source actions
             is ChangeChapterSourceIntent.TopSource -> {
                 changeSourceSearchUseCase.topSource(intent.searchBook)
-                refreshResults()
+                scoreVersion.value++
             }
 
             is ChangeChapterSourceIntent.BottomSource -> {
                 changeSourceSearchUseCase.bottomSource(intent.searchBook)
-                refreshResults()
+                scoreVersion.value++
             }
 
             is ChangeChapterSourceIntent.DisableSource -> {
-                changeSourceSearchUseCase.disableSource(intent.searchBook)
-                searchResults.remove(intent.searchBook)
-                filterResults()
+                sessionManager.removeResult(sessionKey, intent.searchBook)
+                viewModelScope.launch(Dispatchers.IO) {
+                    changeSourceSearchUseCase.disableSource(intent.searchBook)
+                }
             }
 
             is ChangeChapterSourceIntent.DeleteSource -> {
-                changeSourceSearchUseCase.deleteSource(intent.searchBook)
-                searchResults.remove(intent.searchBook)
-                filterResults()
+                sessionManager.removeResult(sessionKey, intent.searchBook)
+                viewModelScope.launch(Dispatchers.IO) {
+                    changeSourceSearchUseCase.deleteSource(intent.searchBook)
+                }
             }
             // Scope
             is ChangeChapterSourceIntent.ShowFilterSheet -> {
@@ -278,157 +359,87 @@ class ChangeChapterSourceViewModel(
             }
 
             is ChangeChapterSourceIntent.ApplyScope -> {
+                val selection = intent.selection
+                when {
+                    selection.isSourceScope && selection.sources.isNotEmpty() ->
+                        searchScope.updateSources(selection.sources)
+                    selection.groupNames.isNotEmpty() -> searchScope.update(selection.groupNames)
+                    else -> searchScope.update("")
+                }
                 val value = searchScope.toString()
-                updateSetting { it.copy(searchScope = value) }
-                refreshResults()
-            }
-        }
-    }
-
-    private fun startSearch() {
-        val book = oldBook ?: return
-        stopSearch()
-        val removedResults = searchResults.toList()
-        searchResults.clear()
-        bookMap.clear()
-        val scope = SearchScope(changeSourceSettingsGateway.currentSettings.searchScope)
-        _uiState.update {
-            it.copy(
-                totalSourceCount = scope.getBookSourceParts().size,
-                searchProgress = 0 to "",
-            )
-        }
-        filterResults()
-
-        searchJob = viewModelScope.launch {
-            if (removedResults.isNotEmpty()) {
-                searchRepository.deleteSearchBooks(removedResults)
-            }
-            changeSourceSearchUseCase.search(
-                name = book.name,
-                author = book.author,
-                scope = scope,
-                oldBook = book,
-                fromReadBookActivity = true,
-            ).collect { event ->
-                when (event) {
-                    is ChangeSourceSearchEvent.Started -> {
-                        _uiState.update { it.copy(isSearching = true) }
-                    }
-
-                    is ChangeSourceSearchEvent.Progress -> {
-                        _uiState.update {
-                            it.copy(
-                                searchProgress = event.processedSources to event.sourceName,
-                                totalSourceCount = event.totalSources,
-                            )
-                        }
-                    }
-
-                    is ChangeSourceSearchEvent.Result -> {
-                        searchResults.add(event.searchBook)
-                        bookMap[event.searchBook.primaryStr()] = event.searchBook
-                        searchRepository.saveSearchBook(event.searchBook)
-                        filterResults()
-                    }
-
-                    is ChangeSourceSearchEvent.Finished -> {
-                        _uiState.update { it.copy(isSearching = false) }
-                    }
+                if (value == changeSourceSettingsGateway.currentSettings.searchScope) return
+                val key = sessionKey
+                viewModelScope.launch {
+                    changeSourceSettingsGateway.update { it.copy(searchScope = value) }
+                    sessionManager.refreshAndSearch(key)
                 }
             }
         }
     }
 
-    private fun stopSearch() {
-        searchJob?.cancel()
-        searchJob = null
-        _uiState.update { it.copy(isSearching = false) }
+    private fun startSearch() {
+        if (sessionKey.isEmpty()) return
+        sessionManager.startSearch(sessionKey)
     }
 
+    private fun cancelSearch() {
+        if (sessionKey.isEmpty()) return
+        sessionManager.cancel(sessionKey, markCancelled = true)
+    }
+
+    /** 页面销毁只解除观察，搜索会话由应用级管理器继续托管。 */
     fun dispose() {
-        stopSearch()
-    }
-
-    private fun refreshResults() {
-        viewModelScope.launch {
-            val dbBooks = withContext(Dispatchers.IO) {
-                getDbSearchBooks()
-            }
-            searchResults.clear()
-            bookMap.clear()
-            if (dbBooks.isNotEmpty()) {
-                searchResults.addAll(dbBooks)
-                searchResults.forEach { bookMap[it.primaryStr()] = it }
-                filterResults()
-            } else {
-                startSearch()
-            }
-        }
-    }
-
-    private fun filterResults() {
-        val filtered = if (screenKey.isEmpty()) {
-            searchResults.toList()
-        } else {
-            searchResults.filter {
-                it.name.contains(screenKey) || it.originName.contains(screenKey)
-            }
-        }
-        val comparator = if (_uiState.value.loadWordCount) {
-            compareByDescending<SearchBook> { ObservableSourceConfig.getBookScore(it) }
-                .thenByDescending { io.legado.app.help.config.SourceConfig.getSourceScore(it.origin) }
-                .thenByDescending { it.chapterWordCount > 1000 }
-                .thenByDescending { getChapterNum(it.chapterWordCountText) }
-                .thenByDescending { it.chapterWordCount }
-                .thenBy { it.originOrder }
-        } else {
-            compareByDescending<SearchBook> { ObservableSourceConfig.getBookScore(it) }
-                .thenByDescending { io.legado.app.help.config.SourceConfig.getSourceScore(it.origin) }
-                .thenBy { it.originOrder }
-        }
-        _uiState.update {
-            it.copy(
-                searchResults = filtered.sortedWith(comparator).toImmutableList(),
-                bookMap = bookMap.toMap()
-            )
-        }
-    }
-
-    private fun getChapterNum(text: String?): Int {
-        if (text.isNullOrBlank()) return 0
-        return chapterNumRegex.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        stateCollectJob?.cancel()
     }
 
     private fun selectSource(searchBook: SearchBook) {
-        val book = searchBook.toBook()
+        selectedBook = null
+        val book = sessionManager.getBookFromMap(sessionKey, searchBook.primaryStr()) ?: searchBook.toBook()
+        val requestSessionKey = sessionKey
+        val targetIndex = chapterIndex
+        val targetTitle = chapterTitle
+        val totalChapters = oldBook?.totalChapterNum ?: 0
+        val version = ++requestVersion
+        tocJob?.cancel()
+        contentJob?.cancel()
         _uiState.update {
             it.copy(
                 showToc = true,
                 selectedSourceName = searchBook.originName,
                 isLoadingToc = true,
                 currentTocIndex = -1,
+                tocItems = persistentListOf(),
             )
         }
-        viewModelScope.launch {
+        tocJob = viewModelScope.launch {
             try {
-                val (toc, _) = withContext(Dispatchers.IO) {
-                    getChapterContentUseCase.getToc(book)
+                val toc = withContext(Dispatchers.IO) {
+                    sessionManager.getToc(requestSessionKey, book).first
                 }
-                val currentTocIndex = getChapterContentUseCase.getDurChapterIndex(
-                    chapterIndex = chapterIndex,
-                    chapterTitle = chapterTitle,
-                    toc = toc,
-                    totalChapterNum = oldBook?.totalChapterNum ?: 0,
-                ).takeIf { it in toc.indices } ?: -1
+                val mode = changeSourceSettingsGateway.currentSettings.chapterMatchMode
+                val (items, currentTocIndex) = withContext(Dispatchers.Default) {
+                    val index = getChapterContentUseCase.getDurChapterIndex(
+                        chapterIndex = targetIndex,
+                        chapterTitle = targetTitle,
+                        toc = toc,
+                        totalChapterNum = totalChapters,
+                        matchMode = mode,
+                    ).takeIf { it in toc.indices } ?: -1
+                    toc.toImmutableList() to index
+                }
+                if (version != requestVersion || requestSessionKey != sessionKey) return@launch
+                selectedBook = book
                 _uiState.update {
                     it.copy(
-                        tocItems = toc.toImmutableList(),
+                        tocItems = items,
                         isLoadingToc = false,
                         currentTocIndex = currentTocIndex,
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
+                if (version != requestVersion || requestSessionKey != sessionKey) return@launch
                 _uiState.update {
                     it.copy(
                         showToc = false,
@@ -442,24 +453,45 @@ class ChangeChapterSourceViewModel(
     }
 
     private fun selectChapter(chapter: BookChapter) {
-        val book = oldBook ?: return
-        val selectedSearchBook = _uiState.value.searchResults.find {
-            it.originName == _uiState.value.selectedSourceName
-        } ?: return
+        val bookUrl = oldBook?.bookUrl ?: return
+        val targetChapterIndex = chapterIndex
+        val targetChapterTitle = chapterTitle
+        val targetBook = selectedBook ?: return
 
+        val version = ++requestVersion
+        contentJob?.cancel()
         _uiState.update { it.copy(isLoadingToc = true) }
-        viewModelScope.launch {
+        contentJob = viewModelScope.launch {
             try {
-                val searchBook = selectedSearchBook.toBook()
+                if (activeOrigin != oldBook?.origin && targetBook.primaryStr() == oldBook?.primaryStr() &&
+                    chapter.url == defaultChapterUrl
+                ) {
+                    _uiState.update { it.copy(isLoadingToc = false) }
+                    _effects.emit(ChangeChapterSourceEffect.RestoreDefault(bookUrl, targetChapterIndex, targetChapterTitle))
+                    return@launch
+                }
                 val toc = _uiState.value.tocItems
                 val nextChapterUrl = toc.getOrNull(chapter.index + 1)?.url
                 val content = withContext(Dispatchers.IO) {
-                    getChapterContentUseCase.getContent(searchBook, chapter, nextChapterUrl)
+                    getChapterContentUseCase.getContent(targetBook, chapter, nextChapterUrl)
                 }
+                if (version != requestVersion) return@launch
                 _uiState.update { it.copy(isLoadingToc = false) }
-                _effects.tryEmit(ChangeChapterSourceEffect.ReplaceContent(content))
+                _effects.emit(
+                    ChangeChapterSourceEffect.ReplaceContent(
+                        content = content,
+                        bookUrl = bookUrl,
+                        chapterIndex = targetChapterIndex,
+                        chapterTitle = targetChapterTitle,
+                        origin = targetBook.origin,
+                        originName = targetBook.originName,
+                    )
+                )
                 _effects.tryEmit(ChangeChapterSourceEffect.Dismiss)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                if (version != requestVersion) return@launch
                 _uiState.update { it.copy(isLoadingToc = false) }
                 _effects.tryEmit(
                     ChangeChapterSourceEffect.ShowToast(
@@ -483,16 +515,11 @@ class ChangeChapterSourceViewModel(
         }
     }
 
-    private fun updateSetting(transform: (ChangeSourceSettings) -> ChangeSourceSettings) {
-        viewModelScope.launch {
-            changeSourceSettingsGateway.update(transform)
-        }
-    }
-
     fun bookScoreFlow(searchBook: SearchBook) = ObservableSourceConfig.bookScoreFlow(searchBook)
 
     fun onBookScoreClick(searchBook: SearchBook) {
         val currentScore = ObservableSourceConfig.getBookScore(searchBook)
         ObservableSourceConfig.setBookScore(searchBook, if (currentScore > 0) 0 else 1)
+        scoreVersion.value++
     }
 }
