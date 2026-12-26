@@ -44,6 +44,16 @@ object ThemeImportExport {
             "navIconExploreSelected" to data.navIconExploreSelected,
             "navIconRssSelected" to data.navIconRssSelected,
             "navIconMySelected" to data.navIconMySelected,
+            "navIconHomeNight" to data.navIconHomeNight,
+            "navIconBookshelfNight" to data.navIconBookshelfNight,
+            "navIconExploreNight" to data.navIconExploreNight,
+            "navIconRssNight" to data.navIconRssNight,
+            "navIconMyNight" to data.navIconMyNight,
+            "navIconHomeNightSelected" to data.navIconHomeNightSelected,
+            "navIconBookshelfNightSelected" to data.navIconBookshelfNightSelected,
+            "navIconExploreNightSelected" to data.navIconExploreNightSelected,
+            "navIconRssNightSelected" to data.navIconRssNightSelected,
+            "navIconMyNightSelected" to data.navIconMyNightSelected,
             "appFontPath" to data.appFontPath,
         )
 
@@ -144,6 +154,28 @@ object ThemeImportExport {
                     ?: data.navIconRssSelected,
                 navIconMySelected = embeddedAssets.paths["navIconMySelected"]
                     ?: data.navIconMySelected,
+                navIconHomeNight = embeddedAssets.paths["navIconHomeNight"]
+                    ?: data.navIconHomeNight,
+                navIconBookshelfNight = embeddedAssets.paths["navIconBookshelfNight"]
+                    ?: data.navIconBookshelfNight,
+                navIconExploreNight = embeddedAssets.paths["navIconExploreNight"]
+                    ?: data.navIconExploreNight,
+                navIconRssNight = embeddedAssets.paths["navIconRssNight"]
+                    ?: data.navIconRssNight,
+                navIconMyNight = embeddedAssets.paths["navIconMyNight"]
+                    ?: data.navIconMyNight,
+                navIconHomeNightSelected = embeddedAssets.paths["navIconHomeNightSelected"]
+                    ?: data.navIconHomeNightSelected,
+                navIconBookshelfNightSelected =
+                    embeddedAssets.paths["navIconBookshelfNightSelected"]
+                        ?: data.navIconBookshelfNightSelected,
+                navIconExploreNightSelected =
+                    embeddedAssets.paths["navIconExploreNightSelected"]
+                        ?: data.navIconExploreNightSelected,
+                navIconRssNightSelected = embeddedAssets.paths["navIconRssNightSelected"]
+                    ?: data.navIconRssNightSelected,
+                navIconMyNightSelected = embeddedAssets.paths["navIconMyNightSelected"]
+                    ?: data.navIconMyNightSelected,
                 appFontPath = embeddedAssets.paths["appFontPath"] ?: data.appFontPath,
                 coverDefaultImage = appliedAssets.lightCoverPaths.joinToString(","),
                 coverDefaultImageDark = appliedAssets.darkCoverPaths.joinToString(","),

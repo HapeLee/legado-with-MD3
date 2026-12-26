@@ -254,7 +254,8 @@ fun MainScreen(
         }
     }
 
-    val customSecondaryColor = if (LegadoTheme.isDark) {
+    val isDark = LegadoTheme.isDark
+    val customSecondaryColor = if (isDark) {
         mainUiState.secondaryThemeColorNight.takeIf { it != 0 }
             ?: mainUiState.secondaryThemeColor
     } else {
@@ -392,8 +393,8 @@ fun MainScreen(
     } else null
     val mochiTabs = destinations.map { destination ->
         val label = stringResource(destination.labelId)
-        val iconPath = mainUiState.customIconPath(destination)
-        val selectedPath = mainUiState.selectedCustomIconPath(destination).ifEmpty { iconPath }
+        val iconPath = mainUiState.resolvedIconPath(destination, selected = false, dark = isDark)
+        val selectedPath = mainUiState.resolvedIconPath(destination, selected = true, dark = isDark)
         MochiTabItem(
             label = label,
             selectedIcon = { tint -> ProvideAppContentColor(tint) {
@@ -651,7 +652,11 @@ fun MainScreen(
                                 NavigationIcon(
                                     destination = destination,
                                     selected = selected,
-                                    customIconPath = mainUiState.customIconPath(destination),
+                                    customIconPath = mainUiState.resolvedIconPath(
+                                        destination,
+                                        selected = false,
+                                        dark = isDark,
+                                    ),
                                     modifier = if (destination == MainDestination.Bookshelf) {
                                         Modifier.combinedClickable(
                                             interactionSource = remember { MutableInteractionSource() },
@@ -719,9 +724,16 @@ fun MainScreen(
                         ) {
                             destinations.forEachIndexed { index, destination ->
                                 val selected = pagerState.targetPage == index
-                                val customIconPath = mainUiState.customIconPath(destination)
-                                val selectedCustomIconPath =
-                                    mainUiState.selectedCustomIconPath(destination)
+                                val customIconPath = mainUiState.resolvedIconPath(
+                                    destination,
+                                    selected = selected,
+                                    dark = isDark,
+                                )
+                                val hasCustomIcon = mainUiState.resolvedIconPath(
+                                    destination,
+                                    selected = true,
+                                    dark = isDark,
+                                ).isNotEmpty()
                                 val destinationLabel = stringResource(destination.labelId)
                                 // 标签可见时交给合并的文本节点朗读；只有标签被隐藏
                                 // （unlabeled / 未选中不带标签）时才用 contentDescription 兜底，
@@ -744,9 +756,7 @@ fun MainScreen(
                                         NavigationIcon(
                                             destination = destination,
                                             selected = selected,
-                                            customIconPath = if (selected) {
-                                                selectedCustomIconPath.ifEmpty { customIconPath }
-                                            } else customIconPath,
+                                            customIconPath = customIconPath,
                                         )
                                     },
                                     m3IndicatorColor = GlassDefaults.glassColor(
@@ -755,8 +765,7 @@ fun MainScreen(
                                     ),
                                     m3ShowLabel = showLabel,
                                     m3AlwaysShowLabel = alwaysShowLabel,
-                                    useCustomIcon =
-                                        customIconPath.isNotEmpty() || selectedCustomIconPath.isNotEmpty(),
+                                    useCustomIcon = hasCustomIcon,
                                 )
                             }
                         }
@@ -977,8 +986,11 @@ fun MainScreen(
                             val navigationWidth = normalNavigationWidth +
                                     (ReadAloudBarCapsuleSize.coerceAtMost(maxWidth) - normalNavigationWidth) * expansion
                             val hasCustomIcons = destinations.any { destination ->
-                                mainUiState.customIconPath(destination).isNotEmpty() ||
-                                    mainUiState.selectedCustomIconPath(destination).isNotEmpty()
+                                mainUiState.resolvedIconPath(
+                                    destination,
+                                    selected = true,
+                                    dark = isDark,
+                                ).isNotEmpty()
                             }
                             if (isMochi && !playbackControlsExpanded && expansion <= 0f) {
                                 AppMochiNavigationBar(
@@ -1050,9 +1062,11 @@ fun MainScreen(
                             ) {
                                 destinations.forEachIndexed { index, destination ->
                                     val selected = pagerState.targetPage == index
-                                    val customIconPath = mainUiState.customIconPath(destination)
-                                    val selectedCustomIconPath =
-                                        mainUiState.selectedCustomIconPath(destination)
+                                    val customIconPath = mainUiState.resolvedIconPath(
+                                        destination,
+                                        selected = selected,
+                                        dark = isDark,
+                                    )
                                     val destinationLabel = stringResource(destination.labelId)
                                     val tint = if (isCoui) {
                                         (if (LegadoTheme.isDark) Color.White else Color.Black)
@@ -1074,9 +1088,7 @@ fun MainScreen(
                                     ) {
                                         NavigationIcon(
                                             destination = destination,
-                                            customIconPath = if (selected) {
-                                                selectedCustomIconPath.ifEmpty { customIconPath }
-                                            } else customIconPath,
+                                            customIconPath = customIconPath,
                                             selected = selected,
                                             tint = tint,
                                             useCouiIcons = isCoui,
