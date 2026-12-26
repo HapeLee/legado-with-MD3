@@ -154,6 +154,8 @@ object PreferKey {
     const val expandTextMenu = "expandTextMenu"
     const val showSelectMenuIcon = "showSelectMenuIcon"
     const val textSelectMenuConfig = "textSelectMenuConfig"
+    const val externalDictDirectLaunch = "externalDictDirectLaunch"
+    const val externalDictApp = "externalDictApp"
     const val lastMarkingStyle = "lastMarkingStyle"
     const val doublePageHorizontal = "doubleHorizontalPage"
     const val readUrlOpenInBrowser = "readUrlInBrowser"
