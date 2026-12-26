@@ -1506,6 +1506,9 @@
     <string name="set_local_password_summary">本地密码用来对备份的敏感信息加密和解密,如需在不同设备之间同步,本地密码需一致.</string>
     <string name="only_latest_backup_t">僅保留最新備份</string>
     <string name="only_latest_backup_s">本機備份僅保留最新備份檔案</string>
+    <string name="webdav_backup_limit">WebDAV 備份保留數量</string>
+    <string name="webdav_backup_limit_summary">上傳新備份後僅保留最近 N 個備份；留空表示不限制，不自動清理</string>
+    <string name="webdav_backup_limit_unlimited">不限制</string>
     <string name="webdav_application_authorization_error">webDav应用验证失败</string>
     <string name="webdav_failure_invalid_url">WebDAV 位址為空或格式不正確</string>
     <string name="webdav_failure_credentials_empty">WebDAV 帳號與密碼均為空</string>

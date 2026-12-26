@@ -738,7 +738,11 @@ object Backup {
                             if (it.contains(File.separator)) File(it) else appCtx.externalFiles.getFile("bg", it)
                         }.filter { it.isFile }.distinctBy { it.name }
                     }
-                    AppWebDav.backUpWebDav(zipFileName, backgrounds)
+                    AppWebDav.backUpWebDav(
+                        zipFileName,
+                        backgrounds,
+                        backupSettingsGateway.currentSettings.webDavBackupLimit,
+                    )
                     webDavUploadSucceeded = true
                 } catch (e: CancellationException) {
                     throw e
