@@ -28,6 +28,7 @@ import io.legado.app.R
 import io.legado.app.domain.model.settings.AppShellSettings
 import io.legado.app.ui.main.MainDestination
 import io.legado.app.ui.theme.LegadoTheme
+import io.legado.app.ui.widget.components.button.ToggleChip
 import io.legado.app.ui.widget.components.card.NormalCard
 import io.legado.app.ui.widget.components.icon.AppIcon
 import io.legado.app.ui.widget.components.icon.AppIcons
@@ -57,27 +58,64 @@ fun NavIconManageSheet(
     onSelectIcon: (String) -> Unit,
     onClearIcon: (String) -> Unit,
 ) {
+    // 只决定「正在配哪一套」；实际显示由渲染层按当前深浅模式选择，面板默认停在当前模式那一套。
+    val isDark = LegadoTheme.isDark
+    var nightIcons by remember { mutableStateOf(isDark) }
     val destinations = listOf(
         NavIconDestination(
             "home",
             R.string.home,
-            settings.navIconHome,
-            settings.navIconHomeSelected,
+            navIconSlotPath(nightIcons, settings.navIconHome, settings.navIconHomeNight),
+            navIconSlotPath(
+                nightIcons,
+                settings.navIconHomeSelected,
+                settings.navIconHomeNightSelected,
+            ),
         ),
         NavIconDestination(
             "bookshelf",
             R.string.bookshelf,
-            settings.navIconBookshelf,
-            settings.navIconBookshelfSelected,
+            navIconSlotPath(
+                nightIcons,
+                settings.navIconBookshelf,
+                settings.navIconBookshelfNight,
+            ),
+            navIconSlotPath(
+                nightIcons,
+                settings.navIconBookshelfSelected,
+                settings.navIconBookshelfNightSelected,
+            ),
         ),
         NavIconDestination(
             "explore",
             R.string.discovery,
-            settings.navIconExplore,
-            settings.navIconExploreSelected,
+            navIconSlotPath(nightIcons, settings.navIconExplore, settings.navIconExploreNight),
+            navIconSlotPath(
+                nightIcons,
+                settings.navIconExploreSelected,
+                settings.navIconExploreNightSelected,
+            ),
         ),
-        NavIconDestination("rss", R.string.rss, settings.navIconRss, settings.navIconRssSelected),
-        NavIconDestination("my", R.string.my, settings.navIconMy, settings.navIconMySelected),
+        NavIconDestination(
+            "rss",
+            R.string.rss,
+            navIconSlotPath(nightIcons, settings.navIconRss, settings.navIconRssNight),
+            navIconSlotPath(
+                nightIcons,
+                settings.navIconRssSelected,
+                settings.navIconRssNightSelected,
+            ),
+        ),
+        NavIconDestination(
+            "my",
+            R.string.my,
+            navIconSlotPath(nightIcons, settings.navIconMy, settings.navIconMyNight),
+            navIconSlotPath(
+                nightIcons,
+                settings.navIconMySelected,
+                settings.navIconMyNightSelected,
+            ),
+        ),
     )
 
     AppModalBottomSheet(
@@ -91,6 +129,24 @@ fun NavIconManageSheet(
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ToggleChip(
+                    label = stringResource(R.string.day),
+                    selected = !nightIcons,
+                    onToggle = { nightIcons = false },
+                )
+                ToggleChip(
+                    label = stringResource(R.string.night),
+                    selected = nightIcons,
+                    onToggle = { nightIcons = true },
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -132,14 +188,46 @@ fun NavIconManageSheet(
                         NavigationIconSlot(
                             label = stringResource(R.string.theme_config_nav_icon_unselected),
                             path = destination.unselectedPath,
-                            onSelect = { onSelectIcon(destination.key) },
-                            onClear = { onClearIcon(destination.key) },
+                            onSelect = {
+                                onSelectIcon(
+                                    navIconSlotKey(
+                                        destination.key,
+                                        selected = false,
+                                        night = nightIcons,
+                                    )
+                                )
+                            },
+                            onClear = {
+                                onClearIcon(
+                                    navIconSlotKey(
+                                        destination.key,
+                                        selected = false,
+                                        night = nightIcons,
+                                    )
+                                )
+                            },
                         )
                         NavigationIconSlot(
                             label = stringResource(R.string.theme_config_nav_icon_selected),
                             path = destination.selectedPath,
-                            onSelect = { onSelectIcon("${destination.key}:selected") },
-                            onClear = { onClearIcon("${destination.key}:selected") },
+                            onSelect = {
+                                onSelectIcon(
+                                    navIconSlotKey(
+                                        destination.key,
+                                        selected = true,
+                                        night = nightIcons,
+                                    )
+                                )
+                            },
+                            onClear = {
+                                onClearIcon(
+                                    navIconSlotKey(
+                                        destination.key,
+                                        selected = true,
+                                        night = nightIcons,
+                                    )
+                                )
+                            },
                         )
                     }
                 }
@@ -147,6 +235,10 @@ fun NavIconManageSheet(
         }
     }
 }
+
+/** 只影响面板展示的槽位取值：日间面板看日间字段，夜间面板看夜间字段。 */
+private fun navIconSlotPath(night: Boolean, dayPath: String, nightPath: String): String =
+    if (night) nightPath else dayPath
 
 /** 导航图标卡菜单的稳定 ID：声明与分派共用，避免字面量漂移。 */
 private enum class NavIconMenuAction(val id: String, @param:StringRes val labelRes: Int) {

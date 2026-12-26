@@ -503,6 +503,16 @@ object PreferKey {
     const val navIconExploreSelected = "navIconExploreSelected"
     const val navIconRssSelected = "navIconRssSelected"
     const val navIconMySelected = "navIconMySelected"
+    const val navIconHomeNight = "navIconHomeNight"
+    const val navIconBookshelfNight = "navIconBookshelfNight"
+    const val navIconExploreNight = "navIconExploreNight"
+    const val navIconRssNight = "navIconRssNight"
+    const val navIconMyNight = "navIconMyNight"
+    const val navIconHomeNightSelected = "navIconHomeNightSelected"
+    const val navIconBookshelfNightSelected = "navIconBookshelfNightSelected"
+    const val navIconExploreNightSelected = "navIconExploreNightSelected"
+    const val navIconRssNightSelected = "navIconRssNightSelected"
+    const val navIconMyNightSelected = "navIconMyNightSelected"
 
     // Translation
     const val llmTranslateEnabled = "llmTranslateEnabled"

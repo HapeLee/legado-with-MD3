@@ -230,6 +230,16 @@ object BackupConfig {
         PreferKey.navIconExploreSelected,
         PreferKey.navIconRssSelected,
         PreferKey.navIconMySelected,
+        PreferKey.navIconHomeNight,
+        PreferKey.navIconBookshelfNight,
+        PreferKey.navIconExploreNight,
+        PreferKey.navIconRssNight,
+        PreferKey.navIconMyNight,
+        PreferKey.navIconHomeNightSelected,
+        PreferKey.navIconBookshelfNightSelected,
+        PreferKey.navIconExploreNightSelected,
+        PreferKey.navIconRssNightSelected,
+        PreferKey.navIconMyNightSelected,
     )
     //阅读配置
     private val readPrefKeys = arrayOf(
@@ -466,7 +476,6 @@ object BackupConfig {
         PreferKey.enableCustomTagColors,
         PreferKey.customTagColors,
         LocalPreferencesKeys.SHOW_THEME_REFACTOR_TIP.name,
-
     )
 
     private val bookshelfPrefKeys = arrayOf(

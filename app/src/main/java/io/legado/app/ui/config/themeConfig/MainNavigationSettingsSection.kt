@@ -72,6 +72,16 @@ fun MainNavigationSettingsSection(
         settings.navIconExploreSelected,
         settings.navIconRssSelected,
         settings.navIconMySelected,
+        settings.navIconHomeNight,
+        settings.navIconBookshelfNight,
+        settings.navIconExploreNight,
+        settings.navIconRssNight,
+        settings.navIconMyNight,
+        settings.navIconHomeNightSelected,
+        settings.navIconBookshelfNightSelected,
+        settings.navIconExploreNightSelected,
+        settings.navIconRssNightSelected,
+        settings.navIconMyNightSelected,
     ).count { it.isNotEmpty() }
 
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
