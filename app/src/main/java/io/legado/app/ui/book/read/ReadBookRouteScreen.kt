@@ -986,6 +986,8 @@ fun ReadBookRouteScreen(
                                         items = configItems,
                                         expandTextMenu = readPreferences.expandTextMenu,
                                         showSelectMenuIcon = readPreferences.showSelectMenuIcon,
+                                        externalDictDirectLaunch = readPreferences.externalDictDirectLaunch,
+                                        externalDictApp = readPreferences.externalDictApp,
                                         onExpandTextMenuChange = {
                                             viewModel.onIntent(
                                                 ReadBookIntent.UpdateConfig(
@@ -1000,6 +1002,20 @@ fun ReadBookRouteScreen(
                                                 )
                                             )
                                             controller.refreshActionMenuItems()
+                                        },
+                                        onExternalDictDirectLaunchChange = {
+                                            viewModel.onIntent(
+                                                ReadBookIntent.UpdateConfig(
+                                                    ConfigUpdate.ExternalDictDirectLaunch(it)
+                                                )
+                                            )
+                                        },
+                                        onExternalDictAppChange = {
+                                            viewModel.onIntent(
+                                                ReadBookIntent.UpdateConfig(
+                                                    ConfigUpdate.ExternalDictApp(it)
+                                                )
+                                            )
                                         },
                                         onDismissRequest = dismissSheet,
                                         onSaved = { items -> controller.saveMenuConfig(items) }
