@@ -1582,6 +1582,19 @@ class ReadBookViewModel(
                 _uiState.update { it.withSheet(ReadBookSheet.Dict(intent.text)) }
             }
 
+            is ReadBookIntent.TextActionExternalDict -> {
+                _uiState.update {
+                    it.withSheet(
+                        ReadBookSheet.ExternalDict(
+                            word = intent.text,
+                            gravity = intent.gravity,
+                            height = intent.height,
+                            width = intent.width,
+                        )
+                    )
+                }
+            }
+
             is ReadBookIntent.OpenAiTextClean -> {
                 aiDelegate.openAiTextClean(
                     text = intent.text,

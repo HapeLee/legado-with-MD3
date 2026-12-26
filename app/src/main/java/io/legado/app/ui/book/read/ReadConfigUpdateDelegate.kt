@@ -777,6 +777,16 @@ class ReadConfigUpdateDelegate(
                     readSettingsRepository.setShowSelectMenuIcon(update.value)
                 }
             }
+            is ConfigUpdate.ExternalDictDirectLaunch -> {
+                scope.launch {
+                    readSettingsRepository.setExternalDictDirectLaunch(update.value)
+                }
+            }
+            is ConfigUpdate.ExternalDictApp -> {
+                scope.launch {
+                    readSettingsRepository.setExternalDictApp(update.value)
+                }
+            }
             is ConfigUpdate.ShowReadTitleAddition -> {
                 scope.launch {
                     readSettingsRepository.setShowReadTitleAddition(update.value)
