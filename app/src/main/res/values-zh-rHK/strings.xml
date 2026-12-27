@@ -1,6 +1,6 @@
 <resources>
     <!--App-->
-    <string name="app_name">閲讀</string>
+    <string name="app_name">閲讀 Mind</string>
     <string name="app_name_a">閲讀·A</string>
     <string name="receiving_shared_label">閲讀·搜尋</string>
     <string name="tip_perm_request_storage">閲讀需要訪問存儲卡權限，請前往「設定」—「應用程式權限」—開啟所需要的權限</string>
@@ -96,11 +96,9 @@
     <string name="offline_cache_t">離線緩存</string>
     <string name="offline_cache_s">緩存已選擇的章節到本地</string>
     <string name="change_origin">換源</string>
-    <string name="about_description">
-        \u3000\u3000這是一款使用 Kotlin 全新開發的開源的閲讀應用程式，歡迎你的加入。
-    </string>
+    <string name="about_description">基於 Legado with MD3 的 AI 增強閲讀器</string>
     <string name="app_share_description">
-        閲讀3.0下載地址：\nhttps://github.com/gedoor/legado/releases
+        閲讀 Mind 下載地址：\nhttps://github.com/PingLabX/legado-mind/releases
     </string>
     <string name="version_name">Version %s</string>
     <string name="pt_background_verification">後臺校驗書源</string>

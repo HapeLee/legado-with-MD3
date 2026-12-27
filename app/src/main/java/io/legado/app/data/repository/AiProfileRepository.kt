@@ -229,6 +229,9 @@ class AiProfileRepository(
                 name = existingPreset?.name ?: when (taskType) {
                     AiTaskType.TRANSLATE_CHAPTER -> "Default Translation"
                     AiTaskType.SUMMARIZE_CHAPTER -> "Default Chapter Summary"
+                    AiTaskType.RECAP_PREVIOUS_CHAPTERS -> "Default Previous Recap"
+                    AiTaskType.CHAPTER_CHARACTERS -> "Default Chapter Characters"
+                    AiTaskType.CHAPTER_FORESHADOWING -> "Default Foreshadowing Analysis"
                     AiTaskType.CHAT -> "Default Chat"
                     else -> "Default Preset"
                 },
@@ -238,6 +241,9 @@ class AiProfileRepository(
                     promptTemplate.isNotBlank() -> promptTemplate
                     taskType == AiTaskType.TRANSLATE_CHAPTER -> TranslationConstants.DEFAULT_PROMPT
                     taskType == AiTaskType.SUMMARIZE_CHAPTER -> AiPromptTemplate.DEFAULT_CHAPTER_SUMMARY
+                    taskType == AiTaskType.RECAP_PREVIOUS_CHAPTERS -> AiPromptTemplate.DEFAULT_RECAP_PREVIOUS_CHAPTERS
+                    taskType == AiTaskType.CHAPTER_CHARACTERS -> AiPromptTemplate.DEFAULT_CHAPTER_CHARACTERS
+                    taskType == AiTaskType.CHAPTER_FORESHADOWING -> AiPromptTemplate.DEFAULT_CHAPTER_FORESHADOWING
                     else -> "You are a helpful AI assistant."
                 },
                 paramsJson = GSON.toJson(updatedParams),

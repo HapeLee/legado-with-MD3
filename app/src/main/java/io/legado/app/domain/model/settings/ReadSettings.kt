@@ -131,6 +131,12 @@ data class ReadSettings(
     val moreActionsConfig: String = "",
     /** 0 表示使用书源提供的弹窗高度。 */
     val paragraphCommentHeightPercent: Int = 0,
+    /** 阅读页是否显示半透明可拖动 AI 快捷悬浮按钮。 */
+    val readAiFabEnabled: Boolean = true,
+    /** 阅读页 AI 悬浮按钮是否吸附在屏幕右侧（false 为左侧）。 */
+    val readAiFabDockRight: Boolean = true,
+    /** 阅读页 AI 悬浮按钮垂直位置比例（0f..1f）。 */
+    val readAiFabYFraction: Float = 0.72f,
 ) {
     companion object {
         internal val paragraphCommentHeightOptions = listOf(0, 30, 50, 70, 90, 100)

@@ -26,6 +26,7 @@ import io.legado.app.ui.book.read.sheet.AiTextRewriteSheet
 import io.legado.app.ui.book.read.sheet.BgTextConfigSheet
 import io.legado.app.ui.book.read.sheet.ChangeChapterSourceSheet
 import io.legado.app.ui.book.read.sheet.ChapterSummarySheet
+import io.legado.app.ui.book.read.sheet.ReaderAiInsightSheet
 import io.legado.app.ui.book.read.sheet.CharsetConfigSheet
 import io.legado.app.ui.book.read.sheet.ClickActionConfigSheet
 import io.legado.app.ui.book.read.sheet.ContentEditSheet
@@ -81,6 +82,7 @@ fun ReadBookOverlayRoute(
 ) {
     val aiActive = rememberFeatureActivated(
         state.findSheet<ReadBookSheet.ChapterSummary>() != null ||
+                state.findSheet<ReadBookSheet.ReaderAiInsight>() != null ||
                 state.findSheet<ReadBookSheet.AiTextClean>() != null ||
                 state.findSheet<ReadBookSheet.AiTextRewrite>() != null ||
                 state.findSheet<ReadBookSheet.AiRewritePresetConfig>() != null
@@ -648,6 +650,14 @@ private fun ReadBookSheetContent(
             state = aiState.chapterSummary,
             onIntent = onIntent,
             onDismissRequest = dismissSheet(visibleState.findSheet<ReadBookSheet.ChapterSummary>()),
+        )
+    }
+    if (state.activeSheet is ReadBookSheet.ReaderAiInsight) {
+        ReaderAiInsightSheet(
+            show = visibleState.findSheet<ReadBookSheet.ReaderAiInsight>() != null,
+            state = aiState.readerAiInsight,
+            onIntent = onIntent,
+            onDismissRequest = dismissSheet(visibleState.findSheet<ReadBookSheet.ReaderAiInsight>()),
         )
     }
     if (state.activeSheet is ReadBookSheet.AiTextClean) {

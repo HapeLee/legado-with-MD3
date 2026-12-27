@@ -236,6 +236,7 @@ fun ReadBookRouteScreen(
     val canHandleBack = isTopRoute
 
     var isDismissed by remember { mutableStateOf(false) }
+    var aiFabMenuExpanded by remember { mutableStateOf(false) }
 
     val performExit: () -> Boolean = {
         if (isDismissed) {
@@ -256,6 +257,7 @@ fun ReadBookRouteScreen(
     BackHandler(enabled = canHandleBack) {
         when {
             state.activeSheet != null -> viewModel.onIntent(ReadBookIntent.DismissSheet)
+            aiFabMenuExpanded -> aiFabMenuExpanded = false
             state.isShowingSearchResult -> viewModel.onIntent(ReadBookIntent.ExitSearch)
             state.isAutoPage -> viewModel.onIntent(ReadBookIntent.StopAutoPage)
             state.menuState.canNavigateBack -> viewModel.onIntent(ReadBookIntent.ReadMenuBack)
@@ -868,6 +870,32 @@ fun ReadBookRouteScreen(
                 state = state,
                 onIntent = viewModel::onIntent,
                 seekState = viewModel.seekState,
+            )
+            val showReadAiFab = readPreferences.readAiFabEnabled &&
+                state.book != null &&
+                !state.menuVisible &&
+                !state.searchMenuVisible &&
+                !state.isShowingSearchResult &&
+                state.activeSheet == null &&
+                selectionMenuState.value == null
+            ReadAiFloatingButton(
+                visible = showReadAiFab,
+                dockRight = readPreferences.readAiFabDockRight,
+                yFraction = readPreferences.readAiFabYFraction,
+                isEInkMode = isEInkMode,
+                expanded = aiFabMenuExpanded,
+                onExpandedChange = { aiFabMenuExpanded = it },
+                onPositionChanged = { dockRight, yFraction ->
+                    viewModel.onIntent(
+                        ReadBookIntent.UpdateConfig(
+                            ConfigUpdate.ReadAiFabPosition(
+                                dockRight = dockRight,
+                                yFraction = yFraction,
+                            ),
+                        ),
+                    )
+                },
+                onIntent = viewModel::onIntent,
             )
             AnimatedVisibility(
                 visible = state.translationStatus == TranslationChapterStatus.Thinking,

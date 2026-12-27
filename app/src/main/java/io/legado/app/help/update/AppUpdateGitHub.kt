@@ -24,7 +24,7 @@ object AppUpdateGitHub : AppUpdate.AppUpdateInterface {
 
     private val otherSettingsGateway get() = org.koin.core.context.GlobalContext.get().get<io.legado.app.domain.gateway.OtherSettingsGateway>()
 
-    private const val repoPath = "HapeLee/legado-with-MD3"
+    private const val repoPath = "PingLabX/legado-mind"
     private const val githubApiBaseUrl = "https://api.github.com/repos/$repoPath/releases"
     private const val manifestTimeoutMillis = 2500L
     private const val checkTimeoutMillis = 15000L
@@ -144,17 +144,25 @@ object AppUpdateGitHub : AppUpdate.AppUpdateInterface {
             return (listOfNotNull(latestOfficial) + releases).distinctBy { it.tagName }
         }
 
-        val url = if (variant == AppVariant.OFFICIAL) {
-            "$githubApiBaseUrl/latest"
-        } else {
-            githubApiBaseUrl
+        if (variant == AppVariant.OFFICIAL) {
+            val response = okHttpClient.newCallResponse {
+                url("$githubApiBaseUrl/latest")
+                addGithubApiHeaders()
+            }
+            response.use {
+                if (it.code == 404) return emptyList()
+                val body = it.body.text()
+                if (!it.isSuccessful) throw githubApiException(it.code, it.headers, body)
+                if (body.isBlank()) throw NoStackTraceException("获取新版本出错")
+                return listOf(
+                    GSON.fromJsonObject<GithubRelease>(body)
+                        .getOrElse { err -> throw NoStackTraceException("解析失败 ${err.localizedMessage}") }
+                )
+            }
         }
-        val body = getGithubApiBody(url)
+
+        val body = getGithubApiBody(githubApiBaseUrl)
         return when (variant) {
-            AppVariant.OFFICIAL -> listOf(
-                GSON.fromJsonObject<GithubRelease>(body)
-                    .getOrElse { throw NoStackTraceException("解析失败 ${it.localizedMessage}") }
-            )
             AppVariant.BETA_RELEASE -> parseReleaseList(body)
                 .filter { it.isPreRelease }
             else -> emptyList()

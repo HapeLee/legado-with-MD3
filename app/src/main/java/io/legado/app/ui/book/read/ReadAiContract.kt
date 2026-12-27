@@ -2,6 +2,7 @@ package io.legado.app.ui.book.read
 
 import androidx.compose.runtime.Stable
 import io.legado.app.domain.model.AiReasoningLevel
+import io.legado.app.domain.usecase.ReaderAiInsightKind
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 
@@ -15,9 +16,24 @@ import kotlinx.collections.immutable.persistentListOf
 @Stable
 data class ReadAiUiState(
     val chapterSummary: ChapterSummaryUiState = ChapterSummaryUiState(),
+    val readerAiInsight: ReaderAiInsightUiState = ReaderAiInsightUiState(),
     val aiTextClean: AiTextCleanUiState = AiTextCleanUiState(),
     val aiTextRewrite: AiTextRewriteUiState = AiTextRewriteUiState(),
     val aiRewritePresetConfig: AiRewritePresetConfigUiState = AiRewritePresetConfigUiState(),
+)
+
+@Stable
+data class ReaderAiInsightUiState(
+    val kind: ReaderAiInsightKind = ReaderAiInsightKind.RecapPreviousChapters,
+    val bookUrl: String = "",
+    val chapterIndex: Int = -1,
+    val chapterTitle: String = "",
+    val reasoningLevel: AiReasoningLevel = AiReasoningLevel.AUTO,
+    val isLoading: Boolean = false,
+    val content: String = "",
+    val reasoningText: String = "",
+    val thinkingDuration: Int = 0,
+    val errorMessage: String? = null,
 )
 
 @Stable

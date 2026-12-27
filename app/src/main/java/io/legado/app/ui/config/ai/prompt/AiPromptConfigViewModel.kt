@@ -53,6 +53,24 @@ class AiPromptConfigViewModel(
             defaultPromptResId = R.string.ai_prompt_default_summary
         ),
         TaskPromptMeta(
+            taskType = AiTaskType.RECAP_PREVIOUS_CHAPTERS,
+            nameResId = R.string.ai_prompt_task_recap,
+            descResId = R.string.ai_prompt_task_recap_desc,
+            defaultPromptResId = R.string.ai_prompt_default_recap
+        ),
+        TaskPromptMeta(
+            taskType = AiTaskType.CHAPTER_CHARACTERS,
+            nameResId = R.string.ai_prompt_task_chapter_characters,
+            descResId = R.string.ai_prompt_task_chapter_characters_desc,
+            defaultPromptResId = R.string.ai_prompt_default_chapter_characters
+        ),
+        TaskPromptMeta(
+            taskType = AiTaskType.CHAPTER_FORESHADOWING,
+            nameResId = R.string.ai_prompt_task_foreshadowing,
+            descResId = R.string.ai_prompt_task_foreshadowing_desc,
+            defaultPromptResId = R.string.ai_prompt_default_foreshadowing
+        ),
+        TaskPromptMeta(
             taskType = AiTaskType.CLEAN_SELECTION,
             nameResId = R.string.ai_prompt_task_clean,
             descResId = R.string.ai_prompt_task_clean_desc,

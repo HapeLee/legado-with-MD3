@@ -78,11 +78,17 @@ class ReadBookDomainSplitBoundaryTest {
     }
 
     @Test
-    fun `ReadAiUiState 完整覆盖 AI 的四个子状态`() {
+    fun `ReadAiUiState 完整覆盖 AI 的五个子状态`() {
         // AI 域是唯一有包装类型的域；这条保证下面 stateFields 的名单不会因改名而失真。
         assertEquals(
             "ReadAiUiState 的字段变了，请同步 DOMAINS 里 AI 域的 stateFields",
-            setOf("chapterSummary", "aiTextClean", "aiTextRewrite", "aiRewritePresetConfig"),
+            setOf(
+                "chapterSummary",
+                "readerAiInsight",
+                "aiTextClean",
+                "aiTextRewrite",
+                "aiRewritePresetConfig",
+            ),
             constructorParameterNames(ReadAiUiState::class),
         )
     }
@@ -117,7 +123,10 @@ class ReadBookDomainSplitBoundaryTest {
      * 行数只作粗棘轮：散落在 VM 的域内状态比总行数更能说明边界是否干净，各域另受
      * `域状态不回流进 ReadBookViewModel` 守卫约束。
      *
-     * 当前上限 2770：高亮规则支持白天/夜间两套颜色，`buildSheetConfig()` 投影表新增
+     * 当前上限 2776：阅读页 AI 悬浮球新增快捷洞察任务（前情回顾 / 本章人物 / 伏笔解析），
+     * 状态与上下文组装全部留在 `ReadAiDelegate` 与 `GenerateReaderAiInsightUseCase`，VM 只增
+     * 6 行合法接线（import + 构造参数 + `aiDelegate` 装配 + 3 条意图转发分支）。
+     * 回溯（上一档 2770）：高亮规则支持白天/夜间两套颜色，`buildSheetConfig()` 投影表新增
      * 规则弹层预览用的日/夜阅读底色两行（+2，派生值在
      * `ReadBookConfig.previewBackgroundColor`，一个字段一行没有逻辑可摘）与一行说明（+1）。
      * 回溯（上一档 2768）：朗读进度初值的快照捕获与身份组装已归还 `ReadAloudDelegate`，
@@ -181,14 +190,14 @@ class ReadBookDomainSplitBoundaryTest {
      * （TocViewModel 自持 flow）。
      */
     @Test
-    fun `ReadBookViewModel 不超过 2770 行`() {
+    fun `ReadBookViewModel 不超过 2776 行`() {
         val lineCount = mainSourceFile("io/legado/app/ui/book/read/ReadBookViewModel.kt")
             .readLines().size
         assertTrue(
-            "ReadBookViewModel 涨到了 $lineCount 行，超过上限 2770。\n" +
+            "ReadBookViewModel 涨到了 $lineCount 行，超过上限 2776。\n" +
                 "新功能请摘成 io/legado/app/ui/book/read/ 下的 XxxDelegate，" +
                 "并在本测试的 DOMAINS 里加一条边界。",
-            lineCount <= 2770,
+            lineCount <= 2776,
         )
     }
 
@@ -347,12 +356,14 @@ class ReadBookDomainSplitBoundaryTest {
                 delegateFile = "io/legado/app/ui/book/read/ReadAiDelegate.kt",
                 stateFields = setOf(
                     "chapterSummary",
+                    "readerAiInsight",
                     "aiTextClean",
                     "aiTextRewrite",
                     "aiRewritePresetConfig",
                 ),
                 stateTypes = listOf(
                     "ChapterSummaryUiState",
+                    "ReaderAiInsightUiState",
                     "AiTextCleanUiState",
                     "AiTextRewriteUiState",
                     "AiRewritePresetConfigUiState",

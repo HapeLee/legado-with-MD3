@@ -34,11 +34,11 @@ class ReadSettingsMappingTest {
     }
 
     @Test
-    fun `gateway 持久化映射覆盖 ReadSettings 全部 120 个字段`() {
+    fun `gateway 持久化映射覆盖 ReadSettings 全部 123 个字段`() {
         val actualKeys = ReadSettings().toGatewayPrefMap().keys
         val expectedKeys = ReadSettings().expectedGatewayPrefMap().keys
 
-        assertEquals(120, actualKeys.size)
+        assertEquals(123, actualKeys.size)
         assertEquals(expectedKeys, actualKeys)
     }
 
@@ -126,6 +126,9 @@ class ReadSettingsMappingTest {
         assertEquals(0, settings.preDownloadNumPrev)
         assertEquals(4, settings.themeGridColumns)
         assertEquals(0, settings.paragraphCommentHeightPercent)
+        assertTrue(settings.readAiFabEnabled)
+        assertTrue(settings.readAiFabDockRight)
+        assertEquals(0.72f, settings.readAiFabYFraction)
     }
 }
 
@@ -255,6 +258,9 @@ private fun readSettingsMappingSamples(): List<ReadSettings> {
         base.copy(showMenuIcon = true),
         base.copy(titleBarCompact = true),
         base.copy(moreActionsConfig = "change_source,refresh"),
+        base.copy(readAiFabEnabled = false),
+        base.copy(readAiFabDockRight = false),
+        base.copy(readAiFabYFraction = 0.35f),
     )
 }
 
@@ -379,4 +385,7 @@ private fun ReadSettings.expectedGatewayPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.showMenuIcon to showMenuIcon,
     PreferKey.titleBarCompact to titleBarCompact,
     PreferKey.moreActionsConfig to moreActionsConfig,
+    PreferKey.readAiFabEnabled to readAiFabEnabled,
+    PreferKey.readAiFabDockRight to readAiFabDockRight,
+    PreferKey.readAiFabYFraction to readAiFabYFraction,
 )

@@ -513,6 +513,9 @@ object PreferKey {
     const val llmTemperature = "llmTemperature"
     const val llmPrompt = "llmPrompt"
     const val aiRewritePresets = "aiRewritePresets"
+    const val readAiFabEnabled = "readAiFabEnabled"
+    const val readAiFabDockRight = "readAiFabDockRight"
+    const val readAiFabYFraction = "readAiFabYFraction"
 
     const val navIconHome = "navIconHome"
 

@@ -22,6 +22,7 @@ import io.legado.app.domain.model.settings.ReadAloudContentSplitMode
 import io.legado.app.domain.model.settings.ReadAloudTimerMode
 import io.legado.app.domain.model.settings.ReadStyleItem
 import io.legado.app.domain.usecase.BookmarkTargetVerdict
+import io.legado.app.domain.usecase.ReaderAiInsightKind
 import io.legado.app.model.translation.TranslationChapterStatus
 import io.legado.app.ui.book.read.sheet.ReaderBookSheetTab
 import io.legado.app.ui.book.searchContent.SearchResult
@@ -671,9 +672,12 @@ sealed interface ReadBookIntent {
     data object ToggleTranslation : ReadBookIntent
     data object OpenAiChat : ReadBookIntent
     data object OpenChapterSummary : ReadBookIntent
+    data class OpenReaderAiInsight(val kind: ReaderAiInsightKind) : ReadBookIntent
     data object OpenAiCurrentChapterRewrite : ReadBookIntent
     data object RetryChapterSummary : ReadBookIntent
     data class SetChapterSummaryReasoningLevel(val level: AiReasoningLevel) : ReadBookIntent
+    data class RetryReaderAiInsight(val forceRegenerate: Boolean = true) : ReadBookIntent
+    data class SetReaderAiInsightReasoningLevel(val level: AiReasoningLevel) : ReadBookIntent
     data object LoadContentProcesses : ReadBookIntent
     data class ToggleContentProcess(val id: String, val enabled: Boolean) : ReadBookIntent
     data class RequestDeleteContentProcess(val item: ContentProcessItemUi) : ReadBookIntent
@@ -1348,6 +1352,7 @@ sealed interface ReadBookSheet {
     data object TextProcessing : ReadBookSheet
     data object ContentEdit : ReadBookSheet
     data object ChapterSummary : ReadBookSheet
+    data class ReaderAiInsight(val kind: ReaderAiInsightKind) : ReadBookSheet
     data object AiTextClean : ReadBookSheet
     data object AiTextRewrite : ReadBookSheet
     data object AiRewritePresetConfig : ReadBookSheet
@@ -2097,6 +2102,15 @@ sealed interface ConfigUpdate {
         override val actions = emptySet<ConfigUpdateAction>()
     }
     data class ReadAloudDetachReminderEnabled(val value: Boolean) : ConfigUpdate {
+        override val actions = emptySet<ConfigUpdateAction>()
+    }
+    data class ReadAiFabEnabled(val value: Boolean) : ConfigUpdate {
+        override val actions = emptySet<ConfigUpdateAction>()
+    }
+    data class ReadAiFabPosition(
+        val dockRight: Boolean,
+        val yFraction: Float,
+    ) : ConfigUpdate {
         override val actions = emptySet<ConfigUpdateAction>()
     }
     data class SelectText(val value: Boolean) : ConfigUpdate {

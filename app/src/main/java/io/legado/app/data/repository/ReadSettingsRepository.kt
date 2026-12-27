@@ -501,6 +501,9 @@ class ReadSettingsRepository(
             showMenuIcon = compatDsValue(Keys.ShowMenuIcon, false),
             titleBarCompact = compatDsValue(Keys.TitleBarCompact, false),
             moreActionsConfig = compatDsValue(Keys.MoreActionsConfig, ""),
+            readAiFabEnabled = compatDsValue(Keys.ReadAiFabEnabled, true),
+            readAiFabDockRight = compatDsValue(Keys.ReadAiFabDockRight, true),
+            readAiFabYFraction = compatDsValue(Keys.ReadAiFabYFraction, 0.72f),
         )
     }
 
@@ -630,6 +633,9 @@ class ReadSettingsRepository(
         val ShowMenuIcon = booleanPreferencesKey(PreferKey.showMenuIcon)
         val TitleBarCompact = booleanPreferencesKey(PreferKey.titleBarCompact)
         val MoreActionsConfig = stringPreferencesKey(PreferKey.moreActionsConfig)
+        val ReadAiFabEnabled = booleanPreferencesKey(PreferKey.readAiFabEnabled)
+        val ReadAiFabDockRight = booleanPreferencesKey(PreferKey.readAiFabDockRight)
+        val ReadAiFabYFraction = floatPreferencesKey(PreferKey.readAiFabYFraction)
     }
 }
 
@@ -765,4 +771,7 @@ internal fun ReadSettings.toGatewayPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.showMenuIcon to showMenuIcon,
     PreferKey.titleBarCompact to titleBarCompact,
     PreferKey.moreActionsConfig to moreActionsConfig,
+    PreferKey.readAiFabEnabled to readAiFabEnabled,
+    PreferKey.readAiFabDockRight to readAiFabDockRight,
+    PreferKey.readAiFabYFraction to readAiFabYFraction,
 )

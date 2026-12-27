@@ -45,6 +45,7 @@ import io.legado.app.domain.usecase.AiTextFactoryUseCase
 import io.legado.app.domain.usecase.ChangeBookSourceUseCase
 import io.legado.app.domain.usecase.CleanSelectedTextUseCase
 import io.legado.app.domain.usecase.GenerateChapterSummaryUseCase
+import io.legado.app.domain.usecase.GenerateReaderAiInsightUseCase
 import io.legado.app.domain.usecase.GetReadingProgressUseCase
 import io.legado.app.domain.usecase.RelocateMarkingTargetUseCase
 import io.legado.app.domain.usecase.SaveBookContentProcessUseCase
@@ -128,6 +129,7 @@ class ReadBookViewModel(
     private val uploadRepository: UploadRepository,
     private val changeBookSourceUseCase: ChangeBookSourceUseCase,
     private val generateChapterSummaryUseCase: GenerateChapterSummaryUseCase,
+    private val generateReaderAiInsightUseCase: GenerateReaderAiInsightUseCase,
     private val cleanSelectedTextUseCase: CleanSelectedTextUseCase,
     private val aiTextFactoryUseCase: AiTextFactoryUseCase,
     private val saveBookContentProcessUseCase: SaveBookContentProcessUseCase,
@@ -322,6 +324,7 @@ class ReadBookViewModel(
         scope = viewModelScope,
         host = aiHost,
         generateChapterSummaryUseCase = generateChapterSummaryUseCase,
+        generateReaderAiInsightUseCase = generateReaderAiInsightUseCase,
         cleanSelectedTextUseCase = cleanSelectedTextUseCase,
         aiTextFactoryUseCase = aiTextFactoryUseCase,
         saveBookContentProcessUseCase = saveBookContentProcessUseCase,
@@ -927,10 +930,13 @@ class ReadBookViewModel(
             is ReadBookIntent.ToggleTranslation -> toggleTranslation()
             ReadBookIntent.OpenAiChat -> aiDelegate.openAiChat(_effects::tryEmit)
             is ReadBookIntent.OpenChapterSummary -> aiDelegate.openChapterSummary()
+            is ReadBookIntent.OpenReaderAiInsight -> aiDelegate.openReaderAiInsight(intent.kind)
             is ReadBookIntent.OpenAiCurrentChapterRewrite -> aiDelegate.openAiCurrentChapterRewrite()
             is ReadBookIntent.RetryChapterSummary -> aiDelegate.retryChapterSummary()
             is ReadBookIntent.SetChapterSummaryReasoningLevel ->
                 aiDelegate.setChapterSummaryReasoningLevel(intent.level)
+            is ReadBookIntent.RetryReaderAiInsight -> aiDelegate.retryReaderAiInsight(intent.forceRegenerate)
+            is ReadBookIntent.SetReaderAiInsightReasoningLevel -> aiDelegate.setReaderAiInsightReasoningLevel(intent.level)
             is ReadBookIntent.LoadContentProcesses -> contentProcessDelegate.load()
             is ReadBookIntent.ToggleContentProcess ->
                 contentProcessDelegate.toggle(intent.id, intent.enabled)

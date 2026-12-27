@@ -14,6 +14,8 @@ import io.legado.app.domain.model.AiTaskType
 import io.legado.app.domain.usecase.AiTextFactoryUseCase
 import io.legado.app.domain.usecase.CleanSelectedTextUseCase
 import io.legado.app.domain.usecase.GenerateChapterSummaryUseCase
+import io.legado.app.domain.usecase.GenerateReaderAiInsightUseCase
+import io.legado.app.domain.usecase.ReaderAiInsightKind
 import io.legado.app.domain.usecase.SaveBookContentProcessUseCase
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.ContentProcessor
@@ -31,6 +33,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -53,6 +56,7 @@ class ReadAiDelegate(
     private val scope: CoroutineScope,
     private val host: Host,
     private val generateChapterSummaryUseCase: GenerateChapterSummaryUseCase,
+    private val generateReaderAiInsightUseCase: GenerateReaderAiInsightUseCase,
     private val cleanSelectedTextUseCase: CleanSelectedTextUseCase,
     private val aiTextFactoryUseCase: AiTextFactoryUseCase,
     private val saveBookContentProcessUseCase: SaveBookContentProcessUseCase,
@@ -90,6 +94,7 @@ class ReadAiDelegate(
     val uiState = _uiState.asStateFlow()
 
     private var chapterSummaryJob: Job? = null
+    private var readerAiInsightJob: Job? = null
     private var aiTextCleanJob: Job? = null
     private var aiTextRewriteJob: Job? = null
     private var pendingAiTextCleanRequest: PendingAiTextCleanRequest? = null
@@ -142,6 +147,11 @@ class ReadAiDelegate(
             is ReadBookSheet.ChapterSummary -> {
                 chapterSummaryJob?.cancel()
                 _uiState.update { it.copy(chapterSummary = ChapterSummaryUiState()) }
+            }
+
+            is ReadBookSheet.ReaderAiInsight -> {
+                readerAiInsightJob?.cancel()
+                _uiState.update { it.copy(readerAiInsight = ReaderAiInsightUiState()) }
             }
 
             is ReadBookSheet.AiTextClean -> {
@@ -341,6 +351,298 @@ class ReadAiDelegate(
 
     fun setChapterSummaryReasoningLevel(level: AiReasoningLevel) {
         _uiState.update { it.copy(chapterSummary = it.chapterSummary.copy(reasoningLevel = level)) }
+    }
+
+    // --- 快捷 AI 洞察（前情回顾 / 本章人物 / 伏笔与细节解析） ---
+
+    fun openReaderAiInsight(kind: ReaderAiInsightKind) {
+        val book = ReadBook.book ?: return
+        val chapterIndex = ReadBook.durChapterIndex
+        val chapterTitle = host.chapterName
+        host.closeReadMenu()
+        _uiState.update {
+            it.copy(
+                readerAiInsight = ReaderAiInsightUiState(
+                    kind = kind,
+                    bookUrl = book.bookUrl,
+                    chapterIndex = chapterIndex,
+                    chapterTitle = chapterTitle,
+                    isLoading = true,
+                ),
+            )
+        }
+        host.setActiveSheet(ReadBookSheet.ReaderAiInsight(kind))
+        generateReaderAiInsight(
+            bookUrl = book.bookUrl,
+            chapterIndex = chapterIndex,
+            kind = kind,
+            forceRegenerate = false,
+        )
+    }
+
+    fun retryReaderAiInsight(forceRegenerate: Boolean = true) {
+        val insight = _uiState.value.readerAiInsight
+        if (insight.bookUrl.isBlank() || insight.chapterIndex < 0) return
+        _uiState.update {
+            it.copy(
+                readerAiInsight = insight.copy(
+                    isLoading = true,
+                    content = "",
+                    reasoningText = "",
+                    thinkingDuration = 0,
+                    errorMessage = null,
+                ),
+            )
+        }
+        generateReaderAiInsight(
+            bookUrl = insight.bookUrl,
+            chapterIndex = insight.chapterIndex,
+            kind = insight.kind,
+            forceRegenerate = forceRegenerate,
+        )
+    }
+
+    fun setReaderAiInsightReasoningLevel(level: AiReasoningLevel) {
+        _uiState.update {
+            it.copy(readerAiInsight = it.readerAiInsight.copy(reasoningLevel = level))
+        }
+    }
+
+    private fun generateReaderAiInsight(
+        bookUrl: String,
+        chapterIndex: Int,
+        kind: ReaderAiInsightKind,
+        forceRegenerate: Boolean,
+    ) {
+        readerAiInsightJob?.cancel()
+        readerAiInsightJob = scope.launch {
+            val book = ReadBook.book
+            if (book == null || book.bookUrl != bookUrl) {
+                updateReaderAiInsightError(
+                    bookUrl,
+                    chapterIndex,
+                    kind,
+                    context.getString(R.string.ai_chapter_changed),
+                )
+                return@launch
+            }
+            val chapter = withContext(IO) {
+                host.findChapter(bookUrl, chapterIndex)
+            }
+            if (chapter == null) {
+                updateReaderAiInsightError(
+                    bookUrl,
+                    chapterIndex,
+                    kind,
+                    context.getString(R.string.no_chapter),
+                )
+                return@launch
+            }
+            val preparedInput = withContext(IO) {
+                buildReaderInsightUserContent(book, chapter, kind)
+            }
+            if (preparedInput.errorMessage != null) {
+                updateReaderAiInsightError(
+                    bookUrl,
+                    chapterIndex,
+                    kind,
+                    preparedInput.errorMessage,
+                )
+                return@launch
+            }
+            val defaultPrompt = context.getString(
+                when (kind) {
+                    ReaderAiInsightKind.RecapPreviousChapters -> R.string.ai_prompt_default_recap
+                    ReaderAiInsightKind.ChapterCharacters -> R.string.ai_prompt_default_chapter_characters
+                    ReaderAiInsightKind.ChapterForeshadowing -> R.string.ai_prompt_default_foreshadowing
+                },
+            )
+            try {
+                withContext(IO) {
+                    generateReaderAiInsightUseCase.start(
+                        book = book,
+                        bookChapter = chapter,
+                        kind = kind,
+                        userContent = preparedInput.userContent,
+                        defaultPrompt = defaultPrompt,
+                        reasoningLevel = _uiState.value.readerAiInsight.reasoningLevel,
+                        forceRegenerate = forceRegenerate,
+                    )
+                }
+                generateReaderAiInsightUseCase.observeTask(bookUrl, kind, chapterIndex).collect { task ->
+                    if (!isCurrentReaderAiInsight(bookUrl, chapterIndex, kind) || task == null) {
+                        return@collect
+                    }
+                    _uiState.update { state ->
+                        val insight = state.readerAiInsight
+                        when (task.status) {
+                            AiArtifact.STATUS_RUNNING -> state.copy(
+                                readerAiInsight = insight.copy(
+                                    isLoading = true,
+                                    content = task.output.orEmpty(),
+                                    reasoningText = task.reasoning,
+                                    errorMessage = null,
+                                ),
+                            )
+
+                            AiArtifact.STATUS_SUCCESS -> state.copy(
+                                readerAiInsight = insight.copy(
+                                    isLoading = false,
+                                    content = task.output.orEmpty(),
+                                    reasoningText = task.reasoning,
+                                    errorMessage = null,
+                                ),
+                            )
+
+                            AiArtifact.STATUS_FAILED -> state.copy(
+                                readerAiInsight = insight.copy(
+                                    isLoading = false,
+                                    errorMessage = task.errorMessage
+                                        ?: context.getString(R.string.load_failed),
+                                ),
+                            )
+
+                            else -> state
+                        }
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                updateReaderAiInsightError(
+                    bookUrl,
+                    chapterIndex,
+                    kind,
+                    aiErrorMessage(error),
+                )
+            }
+        }
+    }
+
+    private suspend fun buildReaderInsightUserContent(
+        book: Book,
+        currentChapter: BookChapter,
+        kind: ReaderAiInsightKind,
+    ): ReaderInsightInput {
+        val summaryByChapter = runCatching {
+            aiArtifactGateway.observeBookArtifacts(book.bookUrl, AiTaskType.SUMMARIZE_CHAPTER)
+                .first()
+                .filter { it.status == AiArtifact.STATUS_SUCCESS && !it.output.isNullOrBlank() }
+                .sortedByDescending { it.updatedAt }
+                .mapNotNull { artifact ->
+                    val idx = artifact.chapterIndex ?: return@mapNotNull null
+                    idx to artifact.output.orEmpty().trim()
+                }
+                .toMap()
+        }.getOrDefault(emptyMap())
+
+        return when (kind) {
+            ReaderAiInsightKind.RecapPreviousChapters -> {
+                if (currentChapter.index <= 0) {
+                    return ReaderInsightInput(
+                        errorMessage = context.getString(R.string.ai_recap_no_previous_chapters),
+                    )
+                }
+                val startIndex = (currentChapter.index - AI_RECAP_CHAPTER_WINDOW).coerceAtLeast(0)
+                val chapters = host.listChapters(book.bookUrl)
+                    .filter { it.index in startIndex until currentChapter.index }
+                    .sortedBy { it.index }
+                val sections = mutableListOf<String>()
+                var remainingChars = AI_INSIGHT_MAX_TOTAL_CHARS
+                for (prev in chapters) {
+                    if (remainingChars <= 0) break
+                    val cachedSummary = summaryByChapter[prev.index]
+                    val excerpt = if (!cachedSummary.isNullOrBlank()) {
+                        "[已缓存章节梗概]\n" + cachedSummary.take(remainingChars)
+                    } else {
+                        val raw = getEffectiveChapterContent(book, prev).trim()
+                        if (raw.isBlank()) continue
+                        raw.take(minOf(AI_RECAP_PER_CHAPTER_CHARS, remainingChars))
+                    }
+                    remainingChars -= excerpt.length
+                    sections += "### 第 ${prev.index + 1} 章：${prev.title}\n$excerpt"
+                }
+                if (sections.isEmpty()) {
+                    return ReaderInsightInput(
+                        errorMessage = context.getString(R.string.ai_recap_previous_content_unavailable),
+                    )
+                }
+                ReaderInsightInput(
+                    userContent = buildString {
+                        append("书名：").append(book.name).append('\n')
+                        append("读者即将继续阅读的当前章节：第 ").append(currentChapter.index + 1)
+                            .append(" 章 ").append(currentChapter.title).append("\n\n")
+                        append("以下是前几章的剧情资料（按阅读先后排序）：\n\n")
+                        append(sections.joinToString("\n\n"))
+                    },
+                )
+            }
+
+            ReaderAiInsightKind.ChapterCharacters,
+            ReaderAiInsightKind.ChapterForeshadowing -> {
+                val currentContent = getEffectiveChapterContent(book, currentChapter).trim()
+                if (currentContent.isBlank()) {
+                    return ReaderInsightInput(
+                        errorMessage = context.getString(R.string.ai_chapter_content_unavailable),
+                    )
+                }
+                val prevContext = if (currentChapter.index > 0) {
+                    val prevChapter = host.findChapter(book.bookUrl, currentChapter.index - 1)
+                    if (prevChapter != null) {
+                        val cachedSummary = summaryByChapter[prevChapter.index]
+                        val snippet = if (!cachedSummary.isNullOrBlank()) {
+                            cachedSummary.take(AI_INSIGHT_PREV_CONTEXT_CHARS)
+                        } else {
+                            getEffectiveChapterContent(book, prevChapter)
+                                .trim()
+                                .takeLast(AI_INSIGHT_PREV_CONTEXT_CHARS)
+                        }
+                        snippet.takeIf { it.isNotBlank() }?.let {
+                            "上一章参考（${prevChapter.title}）：\n$it"
+                        }
+                    } else null
+                } else null
+                ReaderInsightInput(
+                    userContent = buildString {
+                        append("书名：").append(book.name).append('\n')
+                        if (!prevContext.isNullOrBlank()) {
+                            append(prevContext).append("\n\n")
+                        }
+                        append("当前章节：").append(currentChapter.title).append("\n\n")
+                        append("正文：\n").append(currentContent.take(AI_INSIGHT_MAX_TOTAL_CHARS))
+                    },
+                )
+            }
+        }
+    }
+
+    private fun isCurrentReaderAiInsight(
+        bookUrl: String,
+        chapterIndex: Int,
+        kind: ReaderAiInsightKind,
+    ): Boolean {
+        val insight = _uiState.value.readerAiInsight
+        return (host.activeSheet as? ReadBookSheet.ReaderAiInsight)?.kind == kind &&
+                insight.bookUrl == bookUrl &&
+                insight.chapterIndex == chapterIndex &&
+                insight.kind == kind
+    }
+
+    private fun updateReaderAiInsightError(
+        bookUrl: String,
+        chapterIndex: Int,
+        kind: ReaderAiInsightKind,
+        message: String,
+    ) {
+        if (!isCurrentReaderAiInsight(bookUrl, chapterIndex, kind)) return
+        _uiState.update {
+            it.copy(
+                readerAiInsight = it.readerAiInsight.copy(
+                    isLoading = false,
+                    errorMessage = message,
+                ),
+            )
+        }
     }
 
     // --- 划词净化 ---
@@ -1400,6 +1702,15 @@ class ReadAiDelegate(
 }
 
 private const val AI_TEXT_CONTEXT_CHARS = 1000
+private const val AI_RECAP_CHAPTER_WINDOW = 5
+private const val AI_RECAP_PER_CHAPTER_CHARS = 2200
+private const val AI_INSIGHT_MAX_TOTAL_CHARS = 10000
+private const val AI_INSIGHT_PREV_CONTEXT_CHARS = 1200
+
+private data class ReaderInsightInput(
+    val userContent: String = "",
+    val errorMessage: String? = null,
+)
 private const val AI_REWRITE_REFERENCE_SCAN_CHAPTERS = 80
 private const val AI_REWRITE_REFERENCE_MAX_EXCERPTS = 6
 private const val AI_REWRITE_REFERENCE_EXCERPT_CHARS = 600

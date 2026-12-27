@@ -1,112 +1,45 @@
-# Legado with MD3
+# Legado Mind
 
 <p align="left">
-  <a href="https://github.com/HapeLee/legado-with-MD3">简体中文</a> ｜ 
-  <a href="https://github.com/HapeLee/legado-with-MD3/blob/main/English.md">English</a>
+  <a href="https://github.com/PingLabX/legado-mind">简体中文</a> ｜
+  <a href="https://github.com/PingLabX/legado-mind/blob/dev/3.26.34/English.md">English</a>
 </p>
 
 ---
 
 ## 📖 Introduction
 
-**Legado with MD3** is a Material Design 3–styled refactor based on the open-source project
-👉 [Legado (阅读)](https://github.com/gedoor/legado).
-
-In addition to a visual redesign of the UI, this project introduces multiple branch-specific
-features.
-It is also gradually migrating from the traditional **View system** to **Jetpack Compose**, aiming
-to deliver a more modern, smooth, and consistent reading experience.
-
-> [!CAUTION]
-> **Important Notes**
->
-> Due to the theme system being rebuilt on top of the **Monet engine**, themes from the official
-> version are **not compatible** with this fork.
->
-> **Devices below Android 12:**
-> Custom themes and dynamic color features are currently unavailable.
-> This limitation will be addressed after the Jetpack Compose migration is completed.
-> (Due to limited developer resources, this process may take a considerable amount of time.)
+**Legado Mind** is an AI-enhanced fork based on [HapeLee/legado-with-MD3](https://github.com/HapeLee/legado-with-MD3) (Release `3.26.34`).
+It focuses on effortless in-reader AI assistance and uses an independent package ID (`io.legato.kazusa.mind`) so it can coexist side-by-side with the upstream app without overwriting your existing installation or data.
 
 ---
 
-## ✨ Branch Features
+## ✨ Fork Highlights
 
-Compared to the official version, this project provides the following exclusive features:
-
-* **New Theme System:**
-  A fully redesigned Material Design 3 UI, with support for **predictive back gestures** and *
-  *shared element transitions**.
-* **Reading Interface:**
-  More personalized reading layouts and menu configurations.
-* **Reading Records:**
-  Detailed reading statistics with **timeline** and **chapter-based** views.
-* **Enhanced Experience:**
-  Improved experiences for **comic reading**, **audiobooks**, and **discovery** pages.
-* **Bookshelf Layouts:**
-  More bookshelf layout options, with dedicated UI optimizations for **tablet devices**.
-* **Practical Features:**
-  Added book notes and **smart companion groups** (automatically categorizing read / unread books).
+* **Translucent Draggable AI Floating Button:** A subtle floating AI shortcut in the reader that stays translucent while reading, snaps cleanly to the left or right edge with persisted position, and auto-hides whenever reader menus, search bars, text selection menus, or bottom sheets are active.
+* **5 One-Tap In-Reader AI Actions:**
+  * **Chapter Summary:** Streaming summary of the current chapter with local caching.
+  * **Previous Recap:** Recaps up to 5 preceding chapters (reusing cached summaries when available) to refresh your memory without spoiling upcoming events.
+  * **Chapter Characters:** Lists characters appearing or mentioned in the current chapter, along with roles, relationships, and chapter actions.
+  * **Foreshadowing & Details:** Highlights subtle clues, callbacks, subtext, and potential upcoming developments while separating facts from speculation.
+  * **Ask AI:** Opens AI Chat pre-loaded with the current book and chapter context.
+* **Built-in & Customizable Prompts:** Works out of the box with curated default prompts, and every task prompt can be customized or reset in **Me → AI Config → Prompt Settings**.
+* **Enhanced Result Sheets:** Supports reasoning-level selection, one-tap copy, cache-bypassing regeneration, and continuing the discussion in AI Chat.
+* **Independent Updates & Clean Privacy:** In-app update checks point to `PingLabX/legado-mind`, and upstream third-party analytics configuration has been removed.
 
 ---
 
-## 🛠️ Core Features
+## 📦 Releases & Source
 
-1. **Custom Book Sources**
-   A powerful crawling engine with simple and flexible rules for fetching web content.
-2. **Multiple Format Support**
-   Supports local TXT and EPUB files, with automatic local file scanning.
-3. **Highly Customizable Reading Experience**
-   Font, background, line spacing, paragraph spacing, bold text, simplified/traditional Chinese
-   conversion, and more.
-4. **Content Subscription**
-   Not limited to books — subscribe to any content you want to read.
-5. **Content Filtering & Replacement**
-   Powerful ad removal and content replacement rules.
-6. **Page Turning Modes**
-   Multiple page turning modes including cover, simulation, sliding, and scrolling.
-7. **Fully Open Source**
-   Ad-free and continuously improved.
-
----
-
-## 🤝 Community & Support
-
-The following communities belong to the **original project**.
-Due to limited developer availability, this fork currently does **not** have an independent
-community.
-
-* **Official Wiki:**
-  [Book Source Rule Tutorial](https://mgz0227.github.io/The-tutorial-of-Legado/)
-* **Community Channels:**
-  [Telegram](https://t.me/legado_channels) ｜ [Discord](https://discord.gg/VtUfRyzRXn) ｜ [Yuque Wiki](https://www.yuque.com/legado/wiki/community)
-* **Related Documents:**
-  [Disclaimer](https://gedoor.github.io/Disclaimer) 
+* **Repository:** [PingLabX/legado-mind](https://github.com/PingLabX/legado-mind)
+* **Releases:** [GitHub Releases](https://github.com/PingLabX/legado-mind/releases)
 
 ---
 
 ## ❤️ Acknowledgements
 
-Special thanks to the following excellent open-source projects for inspiration and technical
-support:
+Built upon and grateful to:
 
-* [gedoor/legado](https://github.com/gedoor/legado) *(the legendary original project)*
-* [Luoyacheng/legado](https://github.com/Luoyacheng/legado) *(providing extended features)*
-* [komikku-app/komikku](https://github.com/komikku-app/komikku) *(UI inspiration and Compose
-  components)*
-* [FoedusProgramme/Gramophone](https://github.com/FoedusProgramme/Gramophone) *(UI inspiration and
-  View-based cover color extraction)*
-* [jordond/MaterialKolor](https://github.com/jordond/MaterialKolor) *(excellent dynamic color
-  implementation for Jetpack Compose)*
-* [Calvin-LL/Reorderable](https://github.com/Calvin-LL/Reorderable) *(drag-and-drop reordering for
-  Jetpack Compose)*
-* And many more open-source projects...
-
----
-
-
-## ⚠️ Disclaimer
-
-This project is a **non-official fork** of Legado and is intended for learning,
-personal use, and experimentation only.
-
+* [HapeLee/legado-with-MD3](https://github.com/HapeLee/legado-with-MD3) *(direct upstream)*
+* [gedoor/legado](https://github.com/gedoor/legado) *(original Legado project)*
+* [Luoyacheng/legado](https://github.com/Luoyacheng/legado), [rimvoid/legado](https://github.com/rimvoid/legado), [ItosEO/COUI-Kit](https://github.com/ItosEO/COUI-Kit), [compose-miuix-ui/miuix](https://github.com/compose-miuix-ui/miuix), [feice11/mochi-compose](https://github.com/feice11/mochi-compose), [komikku-app/komikku](https://github.com/komikku-app/komikku), and [jordond/MaterialKolor](https://github.com/jordond/MaterialKolor).

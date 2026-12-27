@@ -740,6 +740,26 @@ class ReadConfigUpdateDelegate(
                     readSettingsRepository.setReadAloudDetachReminderEnabled(update.value)
                 }
             }
+            is ConfigUpdate.ReadAiFabEnabled -> {
+                scope.launch {
+                    readSettingsRepository.update { current ->
+                        current.copy(readAiFabEnabled = update.value)
+                    }
+                }
+                return
+            }
+            is ConfigUpdate.ReadAiFabPosition -> {
+                val clampedY = update.yFraction.coerceIn(0.06f, 0.90f)
+                scope.launch {
+                    readSettingsRepository.update { current ->
+                        current.copy(
+                            readAiFabDockRight = update.dockRight,
+                            readAiFabYFraction = clampedY,
+                        )
+                    }
+                }
+                return
+            }
             is ConfigUpdate.SelectText -> {
                 scope.launch {
                     readSettingsRepository.setSelectText(update.value)

@@ -23,19 +23,18 @@ object FirebaseManager {
     }
 
     private fun applyState(context: Context, enabled: Boolean) {
-        if (enabled) {
-            if (FirebaseApp.getApps(context).isEmpty()) {
-                FirebaseApp.initializeApp(context)
-            }
-            FirebaseAnalytics.getInstance(context).setAnalyticsCollectionEnabled(true)
-        } else {
-            try {
+        runCatching {
+            if (enabled) {
+                val app = FirebaseApp.getApps(context).firstOrNull()
+                    ?: FirebaseApp.initializeApp(context)
+                    ?: return
+                FirebaseAnalytics.getInstance(context).setAnalyticsCollectionEnabled(true)
+                app
+            } else {
                 if (FirebaseApp.getApps(context).isNotEmpty()) {
                     FirebaseAnalytics.getInstance(context).setAnalyticsCollectionEnabled(false)
                     FirebaseApp.getInstance().delete()
                 }
-            } catch (_: Exception) {
-                // 忽略异常
             }
         }
     }

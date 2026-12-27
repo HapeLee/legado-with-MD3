@@ -62,10 +62,11 @@ object AppConst {
         appCtx.packageManager.getPackageInfo(appCtx.packageName, PackageManager.GET_ACTIVITIES)
             ?.let {
                 appInfo.versionName = it.versionName!!
+                val isBetaVersion = BuildConfig.DEBUG ||
+                    appInfo.versionName.contains("beta", ignoreCase = true)
                 appInfo.appVariant = when {
-                    isBeta -> AppVariant.BETA_RELEASE
-                    isOfficial -> AppVariant.OFFICIAL
-                    else -> AppVariant.UNKNOWN
+                    isBeta || isBetaVersion -> AppVariant.BETA_RELEASE
+                    else -> AppVariant.OFFICIAL
                 }
 
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {

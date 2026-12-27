@@ -185,6 +185,9 @@ fun MoreConfigSheet(
                 onShowMenuIconChange = {
                     onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.ShowMenuIcon(it)))
                 },
+                onReadAiFabEnabledChange = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.ReadAiFabEnabled(it)))
+                },
             )
         }
     }
@@ -407,6 +410,7 @@ private fun OtherSettings(
     onOpenTextSelectMenuConfig: () -> Unit,
     onShowReadTitleAdditionChange: (Boolean) -> Unit,
     onShowMenuIconChange: (Boolean) -> Unit,
+    onReadAiFabEnabledChange: (Boolean) -> Unit,
 ) {
     val clickImageWayEntries = stringArrayResource(R.array.click_image_way_title)
     val clickImageWayValues = stringArrayResource(R.array.click_image_way_value)
@@ -532,5 +536,11 @@ private fun OtherSettings(
         title = stringResource(R.string.show_menu_icon),
         checked = preferences.showMenuIcon,
         onCheckedChange = onShowMenuIconChange,
+    )
+    TinySwitchSettingItem(
+        title = stringResource(R.string.ai_fab_setting_title),
+        description = stringResource(R.string.ai_fab_setting_desc),
+        checked = preferences.readAiFabEnabled,
+        onCheckedChange = onReadAiFabEnabledChange,
     )
 }
