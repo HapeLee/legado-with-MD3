@@ -2248,13 +2248,17 @@ class ReadBookController(
             R.id.menu_external_dict -> {
                 val word = selectedText
                 val geometry = externalDictGeometry()
-                if (readSettingsGateway.currentSettings.externalDictDirectLaunch) {
+                val settings = readSettingsGateway.currentSettings
+                if (settings.externalDictDirectLaunch) {
                     val apps = ColorDictProtocol.queryApps(activity, loadIcons = false)
-                    val defaultApp = readSettingsGateway.currentSettings.externalDictApp
-                    val app = apps.firstOrNull { it.componentKey == defaultApp }
-                        ?: apps.firstOrNull()
-                    if (app != null) {
-                        launchExternalDict(app, word, geometry)
+                    val defaultApp = settings.externalDictApp
+                    // 仅「自动」时取第一个可用应用；指定了具体组件但已失效时回退到列表重新选择
+                    val app = if (defaultApp.isNullOrBlank()) {
+                        apps.firstOrNull()
+                    } else {
+                        apps.firstOrNull { it.componentKey == defaultApp }
+                    }
+                    if (app != null && launchExternalDict(app, word, geometry)) {
                         return true
                     }
                 }
@@ -2345,16 +2349,18 @@ class ReadBookController(
         app: ColorDictApp,
         word: String,
         geometry: ColorDictGeometry?,
-    ) {
+    ): Boolean {
         val intent = ColorDictProtocol.buildSearchIntent(app, word, geometry)
-        runCatching {
+        return runCatching {
             activity.startActivity(intent)
+            true
         }.onFailure { error ->
             AppLog.put("启动外部辞典失败\n${error.localizedMessage}", error, true)
             activity.toastOnUi(
                 error.localizedMessage ?: activity.getString(R.string.external_dict_empty)
             )
-        }
+            false
+        }.getOrDefault(false)
     }
 
     private fun displayUsableBounds(): Rect {
