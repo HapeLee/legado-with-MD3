@@ -637,9 +637,13 @@ class ReadBookViewModel(
 
     /** 云端进度同步域；投影目标 isReadingProgressSyncConfigured 仍留在 UiState 供菜单读。 */
     private val readingProgressSyncDelegate by lazy {
-        ReadingProgressSyncDelegate(viewModelScope, getReadingProgressUseCase) { configured ->
-            _uiState.update { it.copy(isReadingProgressSyncConfigured = configured) }
-        }
+        ReadingProgressSyncDelegate(
+            context, viewModelScope, getReadingProgressUseCase,
+            onSyncConfigured = { c -> _uiState.update { it.copy(isReadingProgressSyncConfigured = c) } },
+            onConfirmSync = { p -> _uiState.update { it.copy(activeDialog = ReadBookDialog.SureSyncProgress(p)) } },
+            onApplyProgress = ReadBook::setProgress,
+            onToast = { _effects.tryEmit(ReadBookEffect.ShowToast(it)) },
+        )
     }
 
     /** 离线缓存域；范围预览是弹窗瞬态，仍留在 UiState（同 pendingBookmarkTarget）。 */
@@ -1152,11 +1156,7 @@ class ReadBookViewModel(
                 ReadBook.loadContent(false)
             }
 
-            is ReadBookIntent.MenuGetProgress -> {
-                ReadBook.book?.let { book ->
-                    _effects.tryEmit(ReadBookEffect.SyncBookProgress(book))
-                }
-            }
+            is ReadBookIntent.MenuGetProgress -> ReadBook.book?.let(readingProgressSyncDelegate::pullCloudProgress)
 
             is ReadBookIntent.MenuChangeSource -> handleChangeSource()
             is ReadBookIntent.MenuBookChangeSource -> {

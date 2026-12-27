@@ -13,7 +13,6 @@ import io.legado.app.data.entities.RssStar
 import io.legado.app.data.repository.RssArticleRepository
 import io.legado.app.data.repository.RssFavoriteRepository
 import io.legado.app.data.repository.RssRepository
-import io.legado.app.domain.gateway.AppShellSettingsGateway
 import io.legado.app.domain.gateway.DownloadCacheSettingsGateway
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.TTS
@@ -29,7 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import splitties.init.appCtx
 import kotlin.coroutines.coroutineContext
@@ -64,27 +63,19 @@ internal fun isRssVideoSource(sourceType: Int?): Boolean =
 internal const val RSS_SOURCE_TYPE_VIDEO = 2
 
 data class ReadRssSettings(
-    val showStatusBar: Boolean = true,
     val userAgent: String = "",
 )
 
 class ReadRssViewModel(
     application: Application,
-    appShellSettingsGateway: AppShellSettingsGateway,
     private val downloadCacheSettingsGateway: DownloadCacheSettingsGateway,
     private val rssRepository: RssRepository,
     private val articleRepository: RssArticleRepository,
     private val favoriteRepository: RssFavoriteRepository,
 ) : BaseViewModel(application) {
-    val settings = combine(
-        appShellSettingsGateway.settings,
-        downloadCacheSettingsGateway.settings,
-    ) { appShell, download ->
-        ReadRssSettings(
-            showStatusBar = appShell.showStatusBar,
-            userAgent = download.userAgent,
-        )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ReadRssSettings())
+    val settings = downloadCacheSettingsGateway.settings
+        .map { ReadRssSettings(userAgent = it.userAgent) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ReadRssSettings())
     var rssSource: RssSource? = null
     var rssArticle: RssArticle? = null
     var tts: TTS? = null

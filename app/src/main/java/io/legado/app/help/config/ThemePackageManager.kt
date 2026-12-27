@@ -68,6 +68,16 @@ class ThemePackageManager(
         private const val ASSET_NAV_EXPLORE_SELECTED = "navigation.explore.selected"
         private const val ASSET_NAV_RSS_SELECTED = "navigation.rss.selected"
         private const val ASSET_NAV_MY_SELECTED = "navigation.my.selected"
+        private const val ASSET_NAV_HOME_NIGHT = "navigation.home.night"
+        private const val ASSET_NAV_BOOKSHELF_NIGHT = "navigation.bookshelf.night"
+        private const val ASSET_NAV_EXPLORE_NIGHT = "navigation.explore.night"
+        private const val ASSET_NAV_RSS_NIGHT = "navigation.rss.night"
+        private const val ASSET_NAV_MY_NIGHT = "navigation.my.night"
+        private const val ASSET_NAV_HOME_NIGHT_SELECTED = "navigation.home.night.selected"
+        private const val ASSET_NAV_BOOKSHELF_NIGHT_SELECTED = "navigation.bookshelf.night.selected"
+        private const val ASSET_NAV_EXPLORE_NIGHT_SELECTED = "navigation.explore.night.selected"
+        private const val ASSET_NAV_RSS_NIGHT_SELECTED = "navigation.rss.night.selected"
+        private const val ASSET_NAV_MY_NIGHT_SELECTED = "navigation.my.night.selected"
         private const val ASSET_FONT = "font.app"
     }
 
@@ -165,6 +175,22 @@ class ThemePackageManager(
                             navIconRssSelected =
                                 localAssets[ASSET_NAV_RSS_SELECTED].orEmpty(),
                             navIconMySelected = localAssets[ASSET_NAV_MY_SELECTED].orEmpty(),
+                            navIconHomeNight = localAssets[ASSET_NAV_HOME_NIGHT].orEmpty(),
+                            navIconBookshelfNight =
+                                localAssets[ASSET_NAV_BOOKSHELF_NIGHT].orEmpty(),
+                            navIconExploreNight = localAssets[ASSET_NAV_EXPLORE_NIGHT].orEmpty(),
+                            navIconRssNight = localAssets[ASSET_NAV_RSS_NIGHT].orEmpty(),
+                            navIconMyNight = localAssets[ASSET_NAV_MY_NIGHT].orEmpty(),
+                            navIconHomeNightSelected =
+                                localAssets[ASSET_NAV_HOME_NIGHT_SELECTED].orEmpty(),
+                            navIconBookshelfNightSelected =
+                                localAssets[ASSET_NAV_BOOKSHELF_NIGHT_SELECTED].orEmpty(),
+                            navIconExploreNightSelected =
+                                localAssets[ASSET_NAV_EXPLORE_NIGHT_SELECTED].orEmpty(),
+                            navIconRssNightSelected =
+                                localAssets[ASSET_NAV_RSS_NIGHT_SELECTED].orEmpty(),
+                            navIconMyNightSelected =
+                                localAssets[ASSET_NAV_MY_NIGHT_SELECTED].orEmpty(),
                             appFontPath = localAssets[ASSET_FONT],
                             coverDefaultImage = "",
                             coverDefaultImageDark = "",
@@ -337,6 +363,18 @@ class ThemePackageManager(
                 navIconExploreSelected = localAssets[ASSET_NAV_EXPLORE_SELECTED].orEmpty(),
                 navIconRssSelected = localAssets[ASSET_NAV_RSS_SELECTED].orEmpty(),
                 navIconMySelected = localAssets[ASSET_NAV_MY_SELECTED].orEmpty(),
+                navIconHomeNight = localAssets[ASSET_NAV_HOME_NIGHT].orEmpty(),
+                navIconBookshelfNight = localAssets[ASSET_NAV_BOOKSHELF_NIGHT].orEmpty(),
+                navIconExploreNight = localAssets[ASSET_NAV_EXPLORE_NIGHT].orEmpty(),
+                navIconRssNight = localAssets[ASSET_NAV_RSS_NIGHT].orEmpty(),
+                navIconMyNight = localAssets[ASSET_NAV_MY_NIGHT].orEmpty(),
+                navIconHomeNightSelected = localAssets[ASSET_NAV_HOME_NIGHT_SELECTED].orEmpty(),
+                navIconBookshelfNightSelected =
+                    localAssets[ASSET_NAV_BOOKSHELF_NIGHT_SELECTED].orEmpty(),
+                navIconExploreNightSelected =
+                    localAssets[ASSET_NAV_EXPLORE_NIGHT_SELECTED].orEmpty(),
+                navIconRssNightSelected = localAssets[ASSET_NAV_RSS_NIGHT_SELECTED].orEmpty(),
+                navIconMyNightSelected = localAssets[ASSET_NAV_MY_NIGHT_SELECTED].orEmpty(),
                 appFontPath = localAssets[ASSET_FONT],
                 assets = null,
             )
@@ -452,6 +490,18 @@ class ThemePackageManager(
                     navIconExploreSelected = localAssets[ASSET_NAV_EXPLORE_SELECTED].orEmpty(),
                     navIconRssSelected = localAssets[ASSET_NAV_RSS_SELECTED].orEmpty(),
                     navIconMySelected = localAssets[ASSET_NAV_MY_SELECTED].orEmpty(),
+                    navIconHomeNight = localAssets[ASSET_NAV_HOME_NIGHT].orEmpty(),
+                    navIconBookshelfNight = localAssets[ASSET_NAV_BOOKSHELF_NIGHT].orEmpty(),
+                    navIconExploreNight = localAssets[ASSET_NAV_EXPLORE_NIGHT].orEmpty(),
+                    navIconRssNight = localAssets[ASSET_NAV_RSS_NIGHT].orEmpty(),
+                    navIconMyNight = localAssets[ASSET_NAV_MY_NIGHT].orEmpty(),
+                    navIconHomeNightSelected = localAssets[ASSET_NAV_HOME_NIGHT_SELECTED].orEmpty(),
+                    navIconBookshelfNightSelected =
+                        localAssets[ASSET_NAV_BOOKSHELF_NIGHT_SELECTED].orEmpty(),
+                    navIconExploreNightSelected =
+                        localAssets[ASSET_NAV_EXPLORE_NIGHT_SELECTED].orEmpty(),
+                    navIconRssNightSelected = localAssets[ASSET_NAV_RSS_NIGHT_SELECTED].orEmpty(),
+                    navIconMyNightSelected = localAssets[ASSET_NAV_MY_NIGHT_SELECTED].orEmpty(),
                     appFontPath = localAssets[ASSET_FONT],
                     coverDefaultImage = "",
                     coverDefaultImageDark = "",
@@ -593,6 +643,56 @@ class ThemePackageManager(
                 ASSET_NAV_MY_SELECTED,
                 null,
                 "assets/navigation/my-selected",
+            ),
+            "navIconHomeNight" to AssetSource(
+                ASSET_NAV_HOME_NIGHT,
+                null,
+                "assets/navigation/home-night",
+            ),
+            "navIconBookshelfNight" to AssetSource(
+                ASSET_NAV_BOOKSHELF_NIGHT,
+                null,
+                "assets/navigation/bookshelf-night",
+            ),
+            "navIconExploreNight" to AssetSource(
+                ASSET_NAV_EXPLORE_NIGHT,
+                null,
+                "assets/navigation/explore-night",
+            ),
+            "navIconRssNight" to AssetSource(
+                ASSET_NAV_RSS_NIGHT,
+                null,
+                "assets/navigation/rss-night",
+            ),
+            "navIconMyNight" to AssetSource(
+                ASSET_NAV_MY_NIGHT,
+                null,
+                "assets/navigation/my-night",
+            ),
+            "navIconHomeNightSelected" to AssetSource(
+                ASSET_NAV_HOME_NIGHT_SELECTED,
+                null,
+                "assets/navigation/home-night-selected",
+            ),
+            "navIconBookshelfNightSelected" to AssetSource(
+                ASSET_NAV_BOOKSHELF_NIGHT_SELECTED,
+                null,
+                "assets/navigation/bookshelf-night-selected",
+            ),
+            "navIconExploreNightSelected" to AssetSource(
+                ASSET_NAV_EXPLORE_NIGHT_SELECTED,
+                null,
+                "assets/navigation/explore-night-selected",
+            ),
+            "navIconRssNightSelected" to AssetSource(
+                ASSET_NAV_RSS_NIGHT_SELECTED,
+                null,
+                "assets/navigation/rss-night-selected",
+            ),
+            "navIconMyNightSelected" to AssetSource(
+                ASSET_NAV_MY_NIGHT_SELECTED,
+                null,
+                "assets/navigation/my-night-selected",
             ),
             "appFontPath" to AssetSource(ASSET_FONT, null, "assets/fonts/app"),
         )
@@ -760,7 +860,12 @@ class ThemePackageManager(
                 ASSET_NAV_RSS, ASSET_NAV_MY,
                 ASSET_NAV_HOME_SELECTED, ASSET_NAV_BOOKSHELF_SELECTED,
                 ASSET_NAV_EXPLORE_SELECTED, ASSET_NAV_RSS_SELECTED,
-                ASSET_NAV_MY_SELECTED -> File(context.filesDir, "nav_icons")
+                ASSET_NAV_MY_SELECTED,
+                ASSET_NAV_HOME_NIGHT, ASSET_NAV_BOOKSHELF_NIGHT, ASSET_NAV_EXPLORE_NIGHT,
+                ASSET_NAV_RSS_NIGHT, ASSET_NAV_MY_NIGHT,
+                ASSET_NAV_HOME_NIGHT_SELECTED, ASSET_NAV_BOOKSHELF_NIGHT_SELECTED,
+                ASSET_NAV_EXPLORE_NIGHT_SELECTED, ASSET_NAV_RSS_NIGHT_SELECTED,
+                ASSET_NAV_MY_NIGHT_SELECTED -> File(context.filesDir, "nav_icons")
 
                 ASSET_FONT -> File(context.filesDir, "fonts")
                 else -> return@mapNotNull null
@@ -996,6 +1101,16 @@ class ThemePackageManager(
         navIconExploreSelected = "",
         navIconRssSelected = "",
         navIconMySelected = "",
+        navIconHomeNight = "",
+        navIconBookshelfNight = "",
+        navIconExploreNight = "",
+        navIconRssNight = "",
+        navIconMyNight = "",
+        navIconHomeNightSelected = "",
+        navIconBookshelfNightSelected = "",
+        navIconExploreNightSelected = "",
+        navIconRssNightSelected = "",
+        navIconMyNightSelected = "",
         appFontPath = null,
         coverDefaultImage = "",
         coverDefaultImageDark = "",
@@ -1063,6 +1178,56 @@ class ThemePackageManager(
             ASSET_NAV_MY_SELECTED,
             config.navIconMySelected,
             "assets/navigation/my-selected",
+        ),
+        AssetSource(
+            ASSET_NAV_HOME_NIGHT,
+            config.navIconHomeNight,
+            "assets/navigation/home-night",
+        ),
+        AssetSource(
+            ASSET_NAV_BOOKSHELF_NIGHT,
+            config.navIconBookshelfNight,
+            "assets/navigation/bookshelf-night",
+        ),
+        AssetSource(
+            ASSET_NAV_EXPLORE_NIGHT,
+            config.navIconExploreNight,
+            "assets/navigation/explore-night",
+        ),
+        AssetSource(
+            ASSET_NAV_RSS_NIGHT,
+            config.navIconRssNight,
+            "assets/navigation/rss-night",
+        ),
+        AssetSource(
+            ASSET_NAV_MY_NIGHT,
+            config.navIconMyNight,
+            "assets/navigation/my-night",
+        ),
+        AssetSource(
+            ASSET_NAV_HOME_NIGHT_SELECTED,
+            config.navIconHomeNightSelected,
+            "assets/navigation/home-night-selected",
+        ),
+        AssetSource(
+            ASSET_NAV_BOOKSHELF_NIGHT_SELECTED,
+            config.navIconBookshelfNightSelected,
+            "assets/navigation/bookshelf-night-selected",
+        ),
+        AssetSource(
+            ASSET_NAV_EXPLORE_NIGHT_SELECTED,
+            config.navIconExploreNightSelected,
+            "assets/navigation/explore-night-selected",
+        ),
+        AssetSource(
+            ASSET_NAV_RSS_NIGHT_SELECTED,
+            config.navIconRssNightSelected,
+            "assets/navigation/rss-night-selected",
+        ),
+        AssetSource(
+            ASSET_NAV_MY_NIGHT_SELECTED,
+            config.navIconMyNightSelected,
+            "assets/navigation/my-night-selected",
         ),
         AssetSource(ASSET_FONT, config.appFontPath, "assets/fonts/app"),
     )
@@ -1167,6 +1332,16 @@ class ThemePackageManager(
                 ASSET_NAV_EXPLORE_SELECTED -> "navIconExploreSelected"
                 ASSET_NAV_RSS_SELECTED -> "navIconRssSelected"
                 ASSET_NAV_MY_SELECTED -> "navIconMySelected"
+                ASSET_NAV_HOME_NIGHT -> "navIconHomeNight"
+                ASSET_NAV_BOOKSHELF_NIGHT -> "navIconBookshelfNight"
+                ASSET_NAV_EXPLORE_NIGHT -> "navIconExploreNight"
+                ASSET_NAV_RSS_NIGHT -> "navIconRssNight"
+                ASSET_NAV_MY_NIGHT -> "navIconMyNight"
+                ASSET_NAV_HOME_NIGHT_SELECTED -> "navIconHomeNightSelected"
+                ASSET_NAV_BOOKSHELF_NIGHT_SELECTED -> "navIconBookshelfNightSelected"
+                ASSET_NAV_EXPLORE_NIGHT_SELECTED -> "navIconExploreNightSelected"
+                ASSET_NAV_RSS_NIGHT_SELECTED -> "navIconRssNightSelected"
+                ASSET_NAV_MY_NIGHT_SELECTED -> "navIconMyNightSelected"
                 ASSET_FONT -> "appFontPath"
                 else -> key
             }

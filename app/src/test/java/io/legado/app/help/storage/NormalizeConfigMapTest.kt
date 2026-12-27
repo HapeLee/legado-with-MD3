@@ -1,6 +1,9 @@
 package io.legado.app.help.storage
 
 import io.legado.app.constant.PreferKey
+import io.legado.app.domain.model.settings.ReadSettings
+import io.legado.app.utils.GSON
+import io.legado.app.utils.fromJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
@@ -35,8 +38,7 @@ class NormalizeConfigMapTest {
         map: Map<String, Any?>,
         keyIsNotIgnore: (String) -> Boolean = { true },
         decryptWebDavPassword: (String) -> String? = { null },
-        hasLocalWebDavPassword: Boolean = false,
-    ) = normalizeConfigMap(map, keyIsNotIgnore, decryptWebDavPassword, hasLocalWebDavPassword)
+    ) = normalizeConfigMap(map, keyIsNotIgnore, decryptWebDavPassword)
 
     @Test
     fun `基础类型原样保留且跳过 null`() {
@@ -76,19 +78,25 @@ class NormalizeConfigMapTest {
         val result = normalize(
             mapOf(PreferKey.webDavPassword to "encrypted"),
             decryptWebDavPassword = { if (it == "encrypted") "plain" else null },
-            hasLocalWebDavPassword = true,
         )
         assertEquals("plain", result[PreferKey.webDavPassword])
     }
 
     @Test
-    fun `webDavPassword 解密失败且本地无密码时保留原文`() {
+    fun `webDavPassword 解密失败且本地无密码时也不写入密文`() {
         val result = normalize(
-            mapOf(PreferKey.webDavPassword to "rawPassword"),
+            mapOf(PreferKey.webDavPassword to "U2FsdGVkX1+ciphertext=="),
             decryptWebDavPassword = { null },
-            hasLocalWebDavPassword = false,
         )
-        assertEquals("rawPassword", result[PreferKey.webDavPassword])
+        assertFalse(result.containsKey(PreferKey.webDavPassword))
+    }
+
+    @Test
+    fun `字符串集合配置项原样保留`() {
+        val result = normalize(
+            mapOf("readAloudContentSplitSymbols" to setOf("。", "！")),
+        )
+        assertEquals(setOf("。", "！"), result["readAloudContentSplitSymbols"])
     }
 
     @Test
@@ -96,7 +104,6 @@ class NormalizeConfigMapTest {
         val result = normalize(
             mapOf(PreferKey.webDavPassword to "rawPassword"),
             decryptWebDavPassword = { null },
-            hasLocalWebDavPassword = true,
         )
         assertFalse(result.containsKey(PreferKey.webDavPassword))
     }
@@ -139,5 +146,29 @@ class NormalizeConfigMapTest {
         )
         assertFalse(result.containsKey(PreferKey.bookInfoNetworkCoverBackground))
         assertFalse(result.containsKey(PreferKey.bookInfoDefaultCoverBackground))
+    }
+
+    @Test
+    fun `部分阅读设置保留基础字段并覆盖备份字段`() {
+        val merged = mergeReadSettingsJson(
+            base = ReadSettings(menuAlpha = 80, readBrightness = 77),
+            overlayJson = """{"menuAlpha":55}""",
+        )
+        val settings = GSON.fromJsonObject<ReadSettings>(merged).getOrThrow()
+
+        assertEquals(55, settings.menuAlpha)
+        assertEquals(77, settings.readBrightness)
+    }
+
+    @Test
+    fun `清空基础值时缺失阅读设置字段回到默认值`() {
+        val merged = mergeReadSettingsJson(
+            base = ReadSettings(),
+            overlayJson = """{"menuAlpha":55}""",
+        )
+        val settings = GSON.fromJsonObject<ReadSettings>(merged).getOrThrow()
+
+        assertEquals(55, settings.menuAlpha)
+        assertEquals(ReadSettings().readBrightness, settings.readBrightness)
     }
 }

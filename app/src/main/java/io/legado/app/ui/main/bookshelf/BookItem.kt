@@ -32,7 +32,9 @@ import androidx.compose.material.icons.filled.Update
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -738,18 +740,30 @@ fun BookItem(
 ) {
     val lockedHiddenLabel = stringResource(R.string.private_hidden_label)
     // 锁定 ⇄ 解锁：封面走模糊深度、其余文字直接隐藏。
-    // 之所以不整体模糊卡片，是因为整体 blur 会把封面的圆角与阴影一起糊掉。
-    // 低版本运行时模糊不可用，这条动画自然退化成瞬间切换（此时脱敏走 Coil 静态模糊）。
-    val coverBlur by animateDpAsState(
-        targetValue = if (locked && RuntimeBlurSupported) PrivateLockedCoverBlurRadius else 0.dp,
-        animationSpec = tween(320),
-        label = "private-cover-blur",
-    )
-    val lockOverlayAlpha by animateFloatAsState(
-        targetValue = if (locked) 1f else 0f,
-        animationSpec = tween(260),
-        label = "private-lock-overlay",
-    )
+    // 非私密书籍从未进入锁定态，跳过两个 Animatable/协程分配，降低书架快速滚动时的组合开销；
+    // 一旦曾处于锁定态，保留动画状态以便解锁时完整播放淡出与去模糊动画。
+    var hasPrivateTransition by remember { mutableStateOf(locked) }
+    if (locked && !hasPrivateTransition) {
+        hasPrivateTransition = true
+    }
+    val coverBlur = if (hasPrivateTransition) {
+        animateDpAsState(
+            targetValue = if (locked && RuntimeBlurSupported) PrivateLockedCoverBlurRadius else 0.dp,
+            animationSpec = tween(320),
+            label = "private-cover-blur",
+        ).value
+    } else {
+        0.dp
+    }
+    val lockOverlayAlpha = if (hasPrivateTransition) {
+        animateFloatAsState(
+            targetValue = if (locked) 1f else 0f,
+            animationSpec = tween(260),
+            label = "private-lock-overlay",
+        ).value
+    } else {
+        0f
+    }
     // 低版本 Modifier.blur 是 no-op，脱敏只能靠 Coil 变换出的模糊封面兜底；
     // 这条路径没有模糊动画，但同样不糊整卡，圆角完好。
     if (locked && !RuntimeBlurSupported) {

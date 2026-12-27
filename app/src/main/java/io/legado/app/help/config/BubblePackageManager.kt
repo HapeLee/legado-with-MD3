@@ -226,9 +226,16 @@ object BubblePackageManager {
      *
      * @return 实际安装的包数量
      */
-    suspend fun replacePackageTree(stagingRoot: File): Int = replacePackageTree(stagingRoot, rootDir)
+    suspend fun replacePackageTree(
+        stagingRoot: File,
+        allowEmpty: Boolean = false,
+    ): Int = replacePackageTree(stagingRoot, rootDir, allowEmpty)
 
-    internal suspend fun replacePackageTree(stagingRoot: File, targetRoot: File): Int = withContext(IO) {
+    internal suspend fun replacePackageTree(
+        stagingRoot: File,
+        targetRoot: File,
+        allowEmpty: Boolean = false,
+    ): Int = withContext(IO) {
         importMutex.withLock {
             val parentDir = (targetRoot.parentFile ?: error("no parent for bubble package root"))
                 .apply { mkdirs() }
@@ -236,7 +243,7 @@ object BubblePackageManager {
             val stagedDirs = stagingRoot.listFiles()
                 ?.filter { it.isDirectory && isPackageDirName(it.name) }
                 .orEmpty()
-            require(stagedDirs.isNotEmpty()) { "no bubble package in backup" }
+            require(stagedDirs.isNotEmpty() || allowEmpty) { "no bubble package in backup" }
             stagedDirs.forEach { dir ->
                 readImportedConfig(File(dir, packageFileName), dir)
             }

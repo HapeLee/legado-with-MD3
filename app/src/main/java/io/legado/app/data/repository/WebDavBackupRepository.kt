@@ -1,6 +1,10 @@
 package io.legado.app.data.repository
 
 import io.legado.app.domain.gateway.WebDavBackupGateway
+import io.legado.app.domain.model.BackupOperationResult
+import io.legado.app.domain.model.RestoreMode
+import io.legado.app.domain.model.RestoreOperationResult
+import io.legado.app.domain.model.RestorePreview
 import io.legado.app.domain.model.WebDavBackup
 import io.legado.app.help.AppWebDav
 import io.legado.app.help.storage.Backup
@@ -25,10 +29,8 @@ class WebDavBackupRepository : WebDavBackupGateway {
         }
     }
 
-    override suspend fun backup() {
-        withContext(IO) {
-            Backup.backupLocked(appCtx, path = null, mode = "webdav")
-        }
+    override suspend fun backup(operationId: String?): BackupOperationResult = withContext(IO) {
+        Backup.backupLocked(appCtx, path = null, mode = "webdav", operationId = operationId)
     }
 
     override suspend fun getBackupNames(): List<String> {
@@ -48,9 +50,21 @@ class WebDavBackupRepository : WebDavBackupGateway {
         }
     }
 
-    override suspend fun restore(name: String) {
-        withContext(IO) {
-            AppWebDav.restoreWebDav(name)
-        }
+    override suspend fun restore(name: String): RestoreOperationResult = withContext(IO) {
+        AppWebDav.restoreWebDav(name)
+    }
+
+    override suspend fun restore(
+        name: String,
+        mode: RestoreMode,
+        selectedCategories: Set<String>,
+        categoryModes: Map<String, RestoreMode>,
+        operationId: String?,
+    ): RestoreOperationResult = withContext(IO) {
+        AppWebDav.restoreWebDav(name, mode, selectedCategories, categoryModes, operationId)
+    }
+
+    override suspend fun preview(name: String, operationId: String?): RestorePreview = withContext(IO) {
+        AppWebDav.previewWebDav(name, operationId = operationId)
     }
 }

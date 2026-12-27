@@ -23,7 +23,6 @@ import io.legado.app.utils.fromJsonObject
 import io.legado.app.utils.getCompatColor
 import io.legado.app.utils.getFile
 import io.legado.app.utils.getPrefInt
-import io.legado.app.utils.getPrefString
 import io.legado.app.utils.hexString
 import io.legado.app.utils.isNightMode
 import io.legado.app.utils.printOnDebug
@@ -51,10 +50,19 @@ object ThemeConfigStore {
             else -> sysConfiguration.isNightMode
         }
 
-    val configList: ArrayList<Config> by lazy {
+    private val lock = Any()
+
+    private val _configList: ArrayList<Config> by lazy {
         val cList = getConfigs() ?: DefaultData.themeConfigs
         ArrayList(cList)
     }
+
+    /** 线程安全的不可变快照，供备份/恢复统计与 IO 线程读取。 */
+    fun snapshotConfigs(): List<Config> = synchronized(lock) { _configList.toList() }
+
+    /** 兼容既有调用方；每次返回独立副本避免主线程读取与 IO 线程恢复写入并发冲突。 */
+    val configList: ArrayList<Config>
+        get() = synchronized(lock) { ArrayList(_configList) }
 
     fun getTheme() = when {
         isNightTheme -> Theme.Dark
@@ -113,13 +121,71 @@ object ThemeConfigStore {
     }
 
     fun upConfig() {
-        getConfigs()?.forEach { config ->
-            addConfig(config)
+        val configs = getConfigs() ?: return
+        synchronized(lock) {
+            configs.forEach { config ->
+                addConfigLocked(config)
+            }
+        }
+    }
+
+    /** 校验并整表替换主题配置（用于清空后恢复与回滚），JSON 或颜色格式无效时直接抛错。 */
+    fun replaceConfigs(json: String) {
+        val parsed = GSON.fromJsonArray<Config>(json).getOrThrow()
+        require(parsed.all { !it.themeName.isNullOrBlank() && validateConfig(it) }) {
+            "主题配置格式无效"
+        }
+        synchronized(lock) {
+            _configList.clear()
+            _configList.addAll(parsed)
+            saveLocked()
+        }
+    }
+
+    /** 校验并按主题名覆盖合并主题配置（用于备份优先合并恢复），JSON 或颜色格式无效时直接抛错。 */
+    fun mergeConfigs(json: String) {
+        val parsed = GSON.fromJsonArray<Config>(json).getOrThrow()
+        require(parsed.all { !it.themeName.isNullOrBlank() && validateConfig(it) }) {
+            "主题配置格式无效"
+        }
+        synchronized(lock) {
+            parsed.forEach { newConfig ->
+                val existingIndex = _configList.indexOfFirst { it.themeName == newConfig.themeName }
+                if (existingIndex >= 0) {
+                    _configList[existingIndex] = newConfig
+                } else {
+                    _configList.add(newConfig)
+                }
+            }
+            saveLocked()
+        }
+    }
+
+    /** 清空磁盘与内存中的主题配置列表。 */
+    fun clearConfigs() {
+        synchronized(lock) {
+            FileUtils.delete(File(configFilePath))
+            _configList.clear()
+        }
+    }
+
+    /** 从磁盘或默认配置重新同步内存主题列表（用于回滚到恢复前默认状态）。 */
+    fun reloadConfigs() {
+        val configs = getConfigs() ?: DefaultData.themeConfigs
+        synchronized(lock) {
+            _configList.clear()
+            _configList.addAll(configs)
         }
     }
 
     fun save() {
-        val json = GSON.toJson(configList)
+        synchronized(lock) {
+            saveLocked()
+        }
+    }
+
+    private fun saveLocked() {
+        val json = GSON.toJson(_configList)
         FileUtils.writeTextAtomic(configFilePath, json)
     }
 
@@ -138,14 +204,24 @@ object ThemeConfigStore {
         if (!validateConfig(newConfig)) {
             return
         }
-        configList.forEachIndexed { index, config ->
+        synchronized(lock) {
+            addConfigLocked(newConfig)
+        }
+    }
+
+    private fun addConfigLocked(newConfig: Config) {
+        if (!validateConfig(newConfig)) {
+            return
+        }
+        _configList.forEachIndexed { index, config ->
             if (newConfig.themeName == config.themeName) {
-                configList[index] = newConfig
+                _configList[index] = newConfig
+                saveLocked()
                 return
             }
         }
-        configList.add(newConfig)
-        save()
+        _configList.add(newConfig)
+        saveLocked()
     }
 
     internal fun validateConfig(config: Config): Boolean {

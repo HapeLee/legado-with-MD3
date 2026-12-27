@@ -2,17 +2,18 @@ package io.legado.app.feature.onboarding
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.core.net.toUri
 import io.legado.app.R
 import io.legado.app.constant.AppLog
 import io.legado.app.domain.gateway.AppShellSettingsGateway
 import io.legado.app.domain.gateway.BackupSettingsGateway
 import io.legado.app.domain.gateway.OtherSettingsGateway
 import io.legado.app.domain.gateway.ThemeSettingsGateway
+import io.legado.app.domain.usecase.BackupRestoreUseCase
 import io.legado.app.domain.usecase.WebDavBackupUseCase
-import io.legado.app.exception.NoStackTraceException
+import io.legado.app.help.classifyWebDavFailure
 import io.legado.app.help.config.LocalConfig
-import io.legado.app.help.storage.Restore
+import io.legado.app.help.messageRes
+import io.legado.app.help.storage.formatQuickRestoreToast
 import io.legado.app.utils.toastOnUi
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CancellationException
@@ -34,6 +35,7 @@ class OnboardingViewModel(
     private val otherSettingsGateway: OtherSettingsGateway,
     private val backupSettingsGateway: BackupSettingsGateway,
     private val webDavBackupUseCase: WebDavBackupUseCase,
+    private val backupRestoreUseCase: BackupRestoreUseCase,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -54,6 +56,8 @@ class OnboardingViewModel(
     val effects = _effects.asSharedFlow()
 
     private var busyJob: Job? = null
+    @Volatile
+    private var busyToken: Long = 0L
 
     init {
         viewModelScope.launch {
@@ -98,15 +102,7 @@ class OnboardingViewModel(
                 LocalConfig.password = intent.value
                 _uiState.update { it.copy(appAccessPassword = intent.value) }
             }
-            OnboardingIntent.SaveAndTestWebDav -> viewModelScope.launch {
-                saveWebDavConfig()
-                val success = webDavBackupUseCase.test()
-                _effects.emit(
-                    OnboardingEffect.ShowToast(
-                        if (success) R.string.test_sync_status_success else R.string.test_sync_status_fail
-                    )
-                )
-            }
+            OnboardingIntent.SaveAndTestWebDav -> saveAndTestWebDav()
             OnboardingIntent.FetchBackups -> fetchBackups()
             is OnboardingIntent.RestoreBackup -> restoreWebDav(intent.name)
             OnboardingIntent.DismissBackupSelector ->
@@ -136,9 +132,11 @@ class OnboardingViewModel(
             OnboardingIntent.DismissRestoreError ->
                 _uiState.update { it.copy(restoreErrorMessage = null) }
             OnboardingIntent.CancelBusy -> {
+                if (!_uiState.value.busyCancellable) return
+                busyToken++
                 busyJob?.cancel()
                 busyJob = null
-                _uiState.update { it.copy(busyText = null) }
+                _uiState.update { it.copy(busyText = null, busyCancellable = true) }
             }
         }
     }
@@ -147,6 +145,14 @@ class OnboardingViewModel(
         val state = _uiState.value
         if (state.page == 0) {
             LocalConfig.privacyPolicyOk = true
+        } else if (state.page == 1) {
+            val saved = backupSettingsGateway.currentSettings
+            if (state.webDavUrl != saved.webDavUrl ||
+                state.webDavAccount != saved.webDavAccount ||
+                state.webDavPassword != saved.webDavPassword
+            ) {
+                viewModelScope.launch { saveWebDavConfig() }
+            }
         }
         if (state.page >= state.pageCount - 1) {
             _effects.tryEmit(OnboardingEffect.NavigateHome)
@@ -175,21 +181,77 @@ class OnboardingViewModel(
         }
     }
 
-    private fun fetchBackups() {
-        busyJob?.cancel()
+    private fun saveAndTestWebDav() {
+        if (busyJob?.isActive == true) return
+        val token = ++busyToken
         busyJob = viewModelScope.launch {
             _uiState.update {
-                it.copy(busyText = appCtx.getString(R.string.loading), backupNames = null)
+                it.copy(
+                    busyText = appCtx.getString(R.string.test_sync_loading_text),
+                    busyCancellable = true,
+                )
             }
             try {
                 saveWebDavConfig()
-                webDavBackupUseCase.refreshConfig()
+                if (webDavBackupUseCase.test()) {
+                    appCtx.toastOnUi(R.string.test_sync_status_success)
+                } else {
+                    appCtx.toastOnUi(
+                        appCtx.getString(
+                            R.string.onboarding_webdav_test_error,
+                            appCtx.getString(R.string.webdav_failure_unknown),
+                        )
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                val failure = classifyWebDavFailure(e)
+                AppLog.put("WebDav测试连接出错\n${e.localizedMessage}", e)
+                appCtx.toastOnUi(
+                    appCtx.getString(
+                        R.string.onboarding_webdav_test_error,
+                        appCtx.getString(failure.kind.messageRes()),
+                    )
+                )
+            } finally {
+                if (token == busyToken) {
+                    _uiState.update { it.copy(busyText = null, busyCancellable = true) }
+                }
+            }
+        }
+    }
+
+    private fun fetchBackups() {
+        if (busyJob?.isActive == true && !_uiState.value.busyCancellable) return
+        val token = ++busyToken
+        busyJob?.cancel()
+        busyJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    busyText = appCtx.getString(R.string.loading),
+                    busyCancellable = true,
+                    backupNames = null,
+                )
+            }
+            try {
+                saveWebDavConfig()
                 val names = webDavBackupUseCase.getBackupNames()
                 if (webDavBackupUseCase.isJianGuoYun && names.size > 700) {
                     appCtx.toastOnUi(R.string.onboarding_jianguoyun_limit)
                 }
+                if (token != busyToken) return@launch
                 if (names.isEmpty()) {
-                    throw NoStackTraceException("Web dav no back up file")
+                    _uiState.update {
+                        it.copy(
+                            busyText = null,
+                            restoreErrorMessage = appCtx.getString(
+                                R.string.webdav_restore_fallback_message,
+                                appCtx.getString(R.string.webdav_no_backup_file),
+                            ),
+                        )
+                    }
+                    return@launch
                 }
                 ensureActive()
                 _uiState.update {
@@ -198,57 +260,74 @@ class OnboardingViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (token != busyToken) return@launch
+                val failure = classifyWebDavFailure(e)
                 AppLog.put("恢复备份出错WebDavError\n${e.localizedMessage}", e)
                 _uiState.update {
                     it.copy(
                         busyText = null,
                         restoreErrorMessage = appCtx.getString(
                             R.string.onboarding_restore_error_dialog,
-                            e.localizedMessage ?: ""
+                            appCtx.getString(failure.kind.messageRes()),
                         ),
                     )
+                }
+            } finally {
+                if (token == busyToken && _uiState.value.busyText != null) {
+                    _uiState.update { it.copy(busyText = null, busyCancellable = true) }
                 }
             }
         }
     }
 
     private fun restoreWebDav(name: String) {
+        if (busyJob?.isActive == true && !_uiState.value.busyCancellable) return
+        val token = ++busyToken
         busyJob?.cancel()
         busyJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     backupNames = null,
-                    busyText = appCtx.getString(R.string.onboarding_restoring)
+                    busyText = appCtx.getString(R.string.onboarding_restoring),
+                    busyCancellable = false,
                 )
             }
             try {
-                webDavBackupUseCase.restore(name)
-                _effects.emit(OnboardingEffect.ShowToast(R.string.restore_success))
+                val result = webDavBackupUseCase.restore(name)
+                appCtx.toastOnUi(result.formatQuickRestoreToast(appCtx))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val failure = classifyWebDavFailure(e)
                 AppLog.put("WebDav恢复出错\n${e.localizedMessage}", e)
                 appCtx.toastOnUi(
                     appCtx.getString(
                         R.string.onboarding_webdav_restore_error,
-                        e.localizedMessage ?: ""
+                        appCtx.getString(failure.kind.messageRes()),
                     )
                 )
             } finally {
-                _uiState.update { it.copy(busyText = null) }
+                if (token == busyToken) {
+                    _uiState.update { it.copy(busyText = null, busyCancellable = true) }
+                }
             }
         }
     }
 
     private fun restoreLocal(uriString: String) {
+        if (busyJob?.isActive == true && !_uiState.value.busyCancellable) return
+        val token = ++busyToken
         busyJob?.cancel()
         busyJob = viewModelScope.launch {
             _uiState.update {
-                it.copy(busyText = appCtx.getString(R.string.onboarding_restoring))
+                it.copy(
+                    busyText = appCtx.getString(R.string.onboarding_restoring),
+                    busyCancellable = false,
+                )
             }
             try {
-                Restore.restore(appCtx, uriString.toUri())
-                _effects.emit(OnboardingEffect.ShowToast(R.string.restore_success))
+                val result = backupRestoreUseCase.restoreLocal(uriString)
+                appCtx.toastOnUi(result.formatQuickRestoreToast(appCtx))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -260,7 +339,9 @@ class OnboardingViewModel(
                     )
                 )
             } finally {
-                _uiState.update { it.copy(busyText = null) }
+                if (token == busyToken) {
+                    _uiState.update { it.copy(busyText = null, busyCancellable = true) }
+                }
             }
         }
     }

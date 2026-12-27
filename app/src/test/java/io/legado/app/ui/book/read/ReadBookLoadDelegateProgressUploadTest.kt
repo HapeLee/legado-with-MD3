@@ -169,6 +169,8 @@ class ReadBookLoadDelegateProgressUploadTest {
             override val isConfiguredFlow = flowOf(true)
             override suspend fun ensureConfigured() = Unit
             override suspend fun getProgress(name: String, author: String) = error("Unexpected read")
+            override suspend fun pullProgress(name: String, author: String): Result<ReadingProgress?> =
+                error("Unexpected read")
             override suspend fun uploadProgress(progress: ReadingProgress): Long? {
                 requests += progress
                 return upload()

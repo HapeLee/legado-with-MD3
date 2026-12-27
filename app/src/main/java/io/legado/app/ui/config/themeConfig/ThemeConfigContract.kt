@@ -33,6 +33,16 @@ enum class BackgroundImageTarget { App, LargeContainer, Item }
 
 enum class ContainerBackgroundTarget { LargeContainer, Item }
 
+/**
+ * 导航图标槽位键：`route` 后可选 `:selected` 与 `:night` 后缀。
+ * 配置面板（产生）与 ViewModel（解析）共用同一格式，避免字面量漂移。
+ */
+fun navIconSlotKey(route: String, selected: Boolean, night: Boolean): String = buildString {
+    append(route)
+    if (selected) append(":selected")
+    if (night) append(":night")
+}
+
 sealed interface ThemeConfigDialog {
     data object ResetDefaults : ThemeConfigDialog
     data class TimePicker(

@@ -18,5 +18,11 @@ interface ReadingProgressGateway {
     suspend fun ensureConfigured()
 
     suspend fun getProgress(name: String, author: String): ReadingProgress?
+
+    /**
+     * 显式拉取云端进度，区分「云端尚无进度（Result.success(null)）」与「网络/认证/服务异常（Result.failure）」。
+     */
+    suspend fun pullProgress(name: String, author: String): Result<ReadingProgress?>
+
     suspend fun uploadProgress(progress: ReadingProgress): Long?
 }

@@ -24,20 +24,24 @@ fun BackupOptionSheet(
         show = show,
         onDismissRequest = onDismissRequest,
         title = stringResource(R.string.backup),
+        scrollable = true,
     ) {
         OptionCard(
             icon = Icons.Default.PhoneAndroid,
             text = stringResource(R.string.backup_to_local),
+            description = stringResource(R.string.backup_to_local_desc),
             onClick = onBackupToLocal,
         )
         OptionCard(
             icon = Icons.Default.Cloud,
             text = stringResource(R.string.backup_to_network),
+            description = stringResource(R.string.backup_to_network_desc),
             onClick = onBackupToNetwork,
         )
         OptionCard(
             icon = Icons.Default.Lan,
             text = stringResource(R.string.backup_to_local_and_network),
+            description = stringResource(R.string.backup_to_both_desc),
             onClick = onBackupToLocalAndNetwork,
         )
     }
@@ -54,16 +58,19 @@ fun RestoreOptionSheet(
     OptionSheet(
         show = show,
         onDismissRequest = onDismissRequest,
-        title = stringResource(R.string.restore),
+        title = stringResource(R.string.restore_choose_source),
+        scrollable = false,
     ) {
         OptionCard(
-            icon = Icons.Default.PhoneAndroid,
-            text = stringResource(R.string.restore_from_local),
+            Icons.Default.PhoneAndroid,
+            stringResource(R.string.backup_source_local),
+            description = stringResource(R.string.restore_source_local_desc),
             onClick = onRestoreFromLocal,
         )
         OptionCard(
-            icon = Icons.Default.Cloud,
-            text = stringResource(R.string.restore_from_network),
+            Icons.Default.Cloud,
+            stringResource(R.string.restore_source_webdav),
+            description = stringResource(R.string.restore_source_webdav_desc),
             onClick = onRestoreFromNetwork,
         )
     }

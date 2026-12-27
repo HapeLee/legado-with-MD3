@@ -1,5 +1,8 @@
 package io.legado.app.domain.model.settings
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class BackupSettings(
     val webDavUrl: String = "",
     val webDavAccount: String = "",

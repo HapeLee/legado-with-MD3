@@ -334,45 +334,9 @@ class ThemeConfigViewModel(
     }
 
     private fun selectNavigationIcon(intent: ThemeConfigIntent.SelectNavigationIcon) {
+        val field = navIconFields[intent.destination] ?: return
         val current = appShellSettingsGateway.currentSettings
-        val oldPath = current.navIconPath(intent.destination)
-        val transform: (AppShellSettings) -> AppShellSettings = when (intent.destination) {
-            MainDestination.Home.route -> { settings ->
-                settings.copy(navIconHome = intent.path)
-            }
-            MainDestination.Bookshelf.route -> { settings ->
-                settings.copy(navIconBookshelf = intent.path)
-            }
-            MainDestination.Explore.route -> { settings ->
-                settings.copy(navIconExplore = intent.path)
-            }
-            MainDestination.Rss.route -> { settings ->
-                settings.copy(navIconRss = intent.path)
-            }
-            MainDestination.My.route -> { settings ->
-                settings.copy(navIconMy = intent.path)
-            }
-            "${MainDestination.Home.route}:selected" -> { settings ->
-                settings.copy(navIconHomeSelected = intent.path)
-            }
-
-            "${MainDestination.Bookshelf.route}:selected" -> { settings ->
-                settings.copy(navIconBookshelfSelected = intent.path)
-            }
-
-            "${MainDestination.Explore.route}:selected" -> { settings ->
-                settings.copy(navIconExploreSelected = intent.path)
-            }
-
-            "${MainDestination.Rss.route}:selected" -> { settings ->
-                settings.copy(navIconRssSelected = intent.path)
-            }
-
-            "${MainDestination.My.route}:selected" -> { settings ->
-                settings.copy(navIconMySelected = intent.path)
-            }
-            else -> return
-        }
+        val oldPath = field.read(current)
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 // 文件按内容摘要命名，多个槽位可能引用同一文件；
@@ -383,22 +347,8 @@ class ThemeConfigViewModel(
                     File(oldPath).delete()
                 }
             }
-            appShellSettingsGateway.update(transform)
+            appShellSettingsGateway.update { settings -> field.write(settings, intent.path) }
         }
-    }
-
-    private fun AppShellSettings.navIconPath(destination: String): String = when (destination) {
-        MainDestination.Home.route -> navIconHome
-        MainDestination.Bookshelf.route -> navIconBookshelf
-        MainDestination.Explore.route -> navIconExplore
-        MainDestination.Rss.route -> navIconRss
-        MainDestination.My.route -> navIconMy
-        "${MainDestination.Home.route}:selected" -> navIconHomeSelected
-        "${MainDestination.Bookshelf.route}:selected" -> navIconBookshelfSelected
-        "${MainDestination.Explore.route}:selected" -> navIconExploreSelected
-        "${MainDestination.Rss.route}:selected" -> navIconRssSelected
-        "${MainDestination.My.route}:selected" -> navIconMySelected
-        else -> ""
     }
 
     private fun AppShellSettings.navIconFileUsage(path: String): Int = listOf(
@@ -412,6 +362,16 @@ class ThemeConfigViewModel(
         navIconExploreSelected,
         navIconRssSelected,
         navIconMySelected,
+        navIconHomeNight,
+        navIconBookshelfNight,
+        navIconExploreNight,
+        navIconRssNight,
+        navIconMyNight,
+        navIconHomeNightSelected,
+        navIconBookshelfNightSelected,
+        navIconExploreNightSelected,
+        navIconRssNightSelected,
+        navIconMyNightSelected,
     ).count { it == path }
 
     private fun setTime(field: ThemeTimeField, value: String) {
@@ -615,4 +575,131 @@ class ThemeConfigViewModel(
             if (file.name.startsWith("app_font") && file != keep) file.delete()
         }
     }
+}
+
+/** 导航图标单个槽位的读写入口。 */
+private class NavIconField(
+    val read: (AppShellSettings) -> String,
+    val write: (AppShellSettings, String) -> AppShellSettings,
+)
+
+private fun navIconField(
+    read: (AppShellSettings) -> String,
+    write: (AppShellSettings, String) -> AppShellSettings,
+) = NavIconField(read = read, write = write)
+
+/**
+ * 20 个槽位（5 个目的地 × 日间/夜间 × 未选中/选中）到字段的映射。
+ * route 用字面量：若在此处访问 MainDestination.Home.route，会先触发子对象初始化，
+ * 使 companion 的 mainDestinations 在 object 尚未赋值时构建，列表混入 null。
+ */
+private val navIconFields: Map<String, NavIconField> = buildMap {
+    fun slot(route: String, night: Boolean, selected: Boolean, field: NavIconField) {
+        put(navIconSlotKey(route, selected = selected, night = night), field)
+    }
+
+    val home = "home"
+    slot(home, false, false, navIconField({ it.navIconHome }, { s, p -> s.copy(navIconHome = p) }))
+    slot(
+        home, false, true,
+        navIconField({ it.navIconHomeSelected }, { s, p -> s.copy(navIconHomeSelected = p) }),
+    )
+    slot(
+        home, true, false,
+        navIconField({ it.navIconHomeNight }, { s, p -> s.copy(navIconHomeNight = p) }),
+    )
+    slot(
+        home, true, true,
+        navIconField(
+            { it.navIconHomeNightSelected },
+            { s, p -> s.copy(navIconHomeNightSelected = p) },
+        ),
+    )
+
+    val bookshelf = "bookshelf"
+    slot(
+        bookshelf, false, false,
+        navIconField({ it.navIconBookshelf }, { s, p -> s.copy(navIconBookshelf = p) }),
+    )
+    slot(
+        bookshelf, false, true,
+        navIconField(
+            { it.navIconBookshelfSelected },
+            { s, p -> s.copy(navIconBookshelfSelected = p) },
+        ),
+    )
+    slot(
+        bookshelf, true, false,
+        navIconField(
+            { it.navIconBookshelfNight },
+            { s, p -> s.copy(navIconBookshelfNight = p) },
+        ),
+    )
+    slot(
+        bookshelf, true, true,
+        navIconField(
+            { it.navIconBookshelfNightSelected },
+            { s, p -> s.copy(navIconBookshelfNightSelected = p) },
+        ),
+    )
+
+    val explore = "explore"
+    slot(
+        explore, false, false,
+        navIconField({ it.navIconExplore }, { s, p -> s.copy(navIconExplore = p) }),
+    )
+    slot(
+        explore, false, true,
+        navIconField(
+            { it.navIconExploreSelected },
+            { s, p -> s.copy(navIconExploreSelected = p) },
+        ),
+    )
+    slot(
+        explore, true, false,
+        navIconField({ it.navIconExploreNight }, { s, p -> s.copy(navIconExploreNight = p) }),
+    )
+    slot(
+        explore, true, true,
+        navIconField(
+            { it.navIconExploreNightSelected },
+            { s, p -> s.copy(navIconExploreNightSelected = p) },
+        ),
+    )
+
+    val rss = "rss"
+    slot(rss, false, false, navIconField({ it.navIconRss }, { s, p -> s.copy(navIconRss = p) }))
+    slot(
+        rss, false, true,
+        navIconField({ it.navIconRssSelected }, { s, p -> s.copy(navIconRssSelected = p) }),
+    )
+    slot(
+        rss, true, false,
+        navIconField({ it.navIconRssNight }, { s, p -> s.copy(navIconRssNight = p) }),
+    )
+    slot(
+        rss, true, true,
+        navIconField(
+            { it.navIconRssNightSelected },
+            { s, p -> s.copy(navIconRssNightSelected = p) },
+        ),
+    )
+
+    val my = "my"
+    slot(my, false, false, navIconField({ it.navIconMy }, { s, p -> s.copy(navIconMy = p) }))
+    slot(
+        my, false, true,
+        navIconField({ it.navIconMySelected }, { s, p -> s.copy(navIconMySelected = p) }),
+    )
+    slot(
+        my, true, false,
+        navIconField({ it.navIconMyNight }, { s, p -> s.copy(navIconMyNight = p) }),
+    )
+    slot(
+        my, true, true,
+        navIconField(
+            { it.navIconMyNightSelected },
+            { s, p -> s.copy(navIconMyNightSelected = p) },
+        ),
+    )
 }

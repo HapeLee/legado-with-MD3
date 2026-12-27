@@ -2,11 +2,36 @@ package io.legado.app.help.config
 
 import android.app.Application
 import io.legado.app.R
+import io.legado.app.data.repository.HighlightRuleRepository
+import io.legado.app.data.repository.ReadStyleConfigStore
+import io.legado.app.data.repository.ReadStyleRepository
+import io.legado.app.data.repository.SettingsRepository
+import io.legado.app.support.InMemoryAppDatabaseFixture
+import io.legado.app.domain.gateway.AppLocaleGateway
+import io.legado.app.domain.gateway.AppShellSettingsGateway
+import io.legado.app.domain.gateway.ReadSettingsGateway
+import io.legado.app.domain.gateway.ReadStyleGateway
+import io.legado.app.domain.model.RestoreCategoryStatus
+import io.legado.app.domain.model.RestoreMode
+import io.legado.app.domain.model.settings.AppShellSettings
+import io.legado.app.domain.model.settings.ReadSettings
+import io.legado.app.help.config.AppConfigStore
+import io.legado.app.help.storage.BACKUP_MANIFEST_FILE_NAME
+import io.legado.app.help.storage.BACKUP_MANIFEST_STATUS_EMPTY
 import io.legado.app.help.storage.Backup
+import io.legado.app.help.storage.BackupManifestCategory
+import io.legado.app.help.storage.BackupManifestCodec
+import io.legado.app.help.storage.BackupManifestDocument
 import io.legado.app.help.storage.Restore
 import io.legado.app.model.BookCover
 import io.legado.app.utils.compress.ZipUtils
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -15,11 +40,15 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import splitties.init.injectAsAppCtx
 import java.io.File
+import java.lang.reflect.Proxy
 import java.util.UUID
 
 /**
@@ -29,6 +58,7 @@ import java.util.UUID
  * 事务失败注入由 [BubbleDirectoryTransactionTest] 负责；「当前生效包回落到内置」需要设置网关，
  * 不在本类覆盖。
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
 class BubblePackageTreeRestoreTest {
@@ -37,11 +67,74 @@ class BubblePackageTreeRestoreTest {
     val folder = TemporaryFolder()
 
     private lateinit var root: File
+    private lateinit var database: InMemoryAppDatabaseFixture
 
     @Before
     fun setUp() {
-        RuntimeEnvironment.getApplication().injectAsAppCtx()
+        Dispatchers.setMain(Dispatchers.Default)
+        val app = RuntimeEnvironment.getApplication().also { it.injectAsAppCtx() }
+        AppConfigStore.init(app)
+        stopKoin()
+        val readSettings = MutableStateFlow(ReadSettings())
+        val shellSettings = MutableStateFlow(AppShellSettings())
+        val locale = MutableStateFlow("auto")
+        val readSettingsGateway = object : ReadSettingsGateway {
+            override val currentSettings: ReadSettings get() = readSettings.value
+            override val settings = readSettings
+            override suspend fun update(transform: (ReadSettings) -> ReadSettings) {
+                readSettings.value = transform(readSettings.value)
+            }
+        }
+        startKoin {
+            modules(
+                module {
+                    single { SettingsRepository() }
+                    single<AppShellSettingsGateway> {
+                        object : AppShellSettingsGateway {
+                            override val currentSettings: AppShellSettings get() = shellSettings.value
+                            override val settings = shellSettings
+                            override suspend fun update(transform: (AppShellSettings) -> AppShellSettings) {
+                                shellSettings.value = transform(shellSettings.value)
+                            }
+                        }
+                    }
+                    single<AppLocaleGateway> {
+                        object : AppLocaleGateway {
+                            override val currentLanguage: String get() = locale.value
+                            override val language = locale
+                            override fun setLanguage(language: String) { locale.value = language }
+                            override fun synchronizeFromPlatform() {}
+                            override fun migrateLegacyLanguage(language: String) {}
+                        }
+                    }
+                    single<ReadSettingsGateway> { readSettingsGateway }
+                    single<ReadStyleGateway> {
+                        Proxy.newProxyInstance(
+                            ReadStyleGateway::class.java.classLoader,
+                            arrayOf(ReadStyleGateway::class.java),
+                        ) { _, method, _ ->
+                            when (method.name) {
+                                "exportConfigsJson" -> "[]"
+                                "exportShareConfigJson" -> "{}"
+                                "allBackgroundImagePaths" -> emptyList<String>()
+                                else -> null
+                            }
+                        } as ReadStyleGateway
+                    }
+                }
+            )
+        }
+        database = InMemoryAppDatabaseFixture(app)
+        val styleRepo = ReadStyleRepository(HighlightRuleRepository(database.database.highlightRuleDao, app))
+        ReadBookConfig.initialize(ReadStyleConfigStore(styleRepo), readSettingsGateway)
         root = folder.newFolder("bubblePackages")
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+        Dispatchers.resetMain()
+        stopKoin()
     }
 
     @Test
@@ -105,21 +198,44 @@ class BubblePackageTreeRestoreTest {
 
     @Test
     fun missingAppearanceFilesAreOptionalButDamagedItemsAreReportedTogether() = runBlocking {
+        val emptyBackup = folder.newFolder("empty-backup")
+        File(emptyBackup, BACKUP_MANIFEST_FILE_NAME).writeText(
+            BackupManifestCodec.toJson(
+                BackupManifestDocument(
+                    appVersion = "3.26.28",
+                    createdAt = 1_764_950_400_000L,
+                    categories = emptyList(),
+                )
+            )
+        )
+        assertTrue(
+            Restore.restoreUnzipped(
+                emptyBackup.absolutePath,
+                RestoreMode.USE_BACKUP,
+                selectedCategories = setOf("themeConfig", "coverConfig", "readSettings", "bubblePackages"),
+            ).success
+        )
+
         val backup = folder.newFolder("backup")
-        assertTrue(Restore.restoreAppearance(backup).isEmpty())
         val original = File(ThemeConfigStore.configFilePath).apply { writeText("[]") }
         File(backup, ThemeConfigStore.configFileName).writeText("[{}]")
-        File(backup, BookCover.configFileName).writeText("{}")
+        File(backup, BookCover.configFileName).writeText("""{"broken""")
         File(backup, ReadBookConfig.configFileName).writeText("[]")
         File(backup, ReadBookConfig.shareConfigFileName).writeText("broken")
         File(backup, Backup.bubblePackagesDirName + "/demo").mkdirs()
 
-        val failed = Restore.restoreAppearance(backup)
-
-        assertEquals(
-            setOf(R.string.theme_config, R.string.cover_rule, R.string.read_config, R.string.bubble_config),
-            failed
+        val result = Restore.restoreUnzipped(
+            backup.absolutePath,
+            RestoreMode.USE_BACKUP,
+            selectedCategories = setOf("themeConfig", "coverConfig", "readSettings", "bubblePackages"),
         )
+        val byId = result.categories.associateBy { it.categoryId }
+
+        assertFalse(result.success)
+        assertEquals(RestoreCategoryStatus.FAILED, byId["themeConfig"]?.status)
+        assertEquals(RestoreCategoryStatus.FAILED, byId["coverConfig"]?.status)
+        assertEquals(RestoreCategoryStatus.FAILED, byId["readSettings"]?.status)
+        assertEquals(RestoreCategoryStatus.FAILED, byId["bubblePackages"]?.status)
         assertEquals("[]", original.readText())
     }
 
@@ -127,12 +243,30 @@ class BubblePackageTreeRestoreTest {
     fun rejectsDamagedLegacyZipAndUnstructuredBubbleDirectory() = runBlocking {
         val legacy = folder.newFolder("legacy")
         File(legacy, Backup.legacyBubblePackagesFileName).writeText("broken")
-        assertEquals(setOf(R.string.bubble_config), Restore.restoreAppearance(legacy))
+        val legacyResult = Restore.restoreUnzipped(
+            legacy.absolutePath,
+            RestoreMode.USE_BACKUP,
+            selectedCategories = setOf("bubblePackages"),
+        )
+        assertFalse(legacyResult.success)
+        assertEquals(
+            RestoreCategoryStatus.FAILED,
+            legacyResult.categories.associateBy { it.categoryId }["bubblePackages"]?.status,
+        )
 
         val current = folder.newFolder("current")
         val tree = File(current, Backup.bubblePackagesDirName).apply { mkdirs() }
         File(tree, "stray.txt").writeText("broken")
-        assertEquals(setOf(R.string.bubble_config), Restore.restoreAppearance(current))
+        val currentResult = Restore.restoreUnzipped(
+            current.absolutePath,
+            RestoreMode.USE_BACKUP,
+            selectedCategories = setOf("bubblePackages"),
+        )
+        assertFalse(currentResult.success)
+        assertEquals(
+            RestoreCategoryStatus.FAILED,
+            currentResult.categories.associateBy { it.categoryId }["bubblePackages"]?.status,
+        )
     }
 
     @Test
@@ -145,9 +279,60 @@ class BubblePackageTreeRestoreTest {
         writePackage(valid, "Valid")
         assertTrue(ZipUtils.zipFiles(listOf(broken.absolutePath, valid.absolutePath), archive.absolutePath))
 
-        assertEquals(setOf(R.string.bubble_config), Restore.restoreAppearance(backup))
+        val result = Restore.restoreUnzipped(
+            backup.absolutePath,
+            RestoreMode.USE_BACKUP,
+            selectedCategories = setOf("bubblePackages"),
+        )
+        assertFalse(result.success)
+        assertEquals(
+            RestoreCategoryStatus.FAILED,
+            result.categories.associateBy { it.categoryId }["bubblePackages"]?.status,
+        )
         assertTrue(File(BubblePackageManager.rootDir, "valid/bubble.json").isFile)
         assertFalse(File(BubblePackageManager.rootDir, "broken").exists())
+    }
+
+    @Test
+    fun clearThenRestoreWithExplicitEmptyBubbleManifestClearsLocalPackages() = runBlocking {
+        val localDir = File(BubblePackageManager.rootDir, "old")
+        writePackage(localDir, "Old")
+        val backup = folder.newFolder("empty-bubble-backup")
+        File(backup, BACKUP_MANIFEST_FILE_NAME).writeText(
+            BackupManifestCodec.toJson(
+                BackupManifestDocument(
+                    appVersion = "3.26.28",
+                    createdAt = 1_764_950_400_000L,
+                    categories = listOf(
+                        BackupManifestCategory("bubblePackages", BACKUP_MANIFEST_STATUS_EMPTY, 0),
+                    ),
+                )
+            )
+        )
+
+        val result = Restore.restoreUnzipped(
+            backup.absolutePath,
+            RestoreMode.CLEAR_THEN_RESTORE,
+            selectedCategories = setOf("bubblePackages"),
+        )
+
+        assertTrue(result.success)
+        assertFalse("显式空气泡包清空恢复应删除本机旧包", localDir.exists())
+    }
+
+    @Test
+    fun allowsEmptyTreeWhenExplicitlyRequested() {
+        writePackage(File(root, "old"), "Old")
+        val staging = newStaging()
+
+        val installed = runBlocking {
+            BubblePackageManager.replacePackageTree(staging, root, allowEmpty = true)
+        }
+
+        assertEquals(0, installed)
+        assertFalse(File(root, "old").exists())
+        assertFalse(staging.exists())
+        assertTrue(root.listFiles().orEmpty().isEmpty())
     }
 
     private fun newStaging(): File =

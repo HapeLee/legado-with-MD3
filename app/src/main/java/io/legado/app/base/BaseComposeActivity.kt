@@ -25,7 +25,6 @@ import androidx.compose.ui.platform.compositionContext
 import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.os.LocaleListCompat
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -46,13 +45,12 @@ import io.legado.app.ui.theme.ComposeEngine
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.rememberOpaqueColorScheme
 import io.legado.app.utils.LogUtils
+import io.legado.app.utils.applyAppSystemBars
 import io.legado.app.utils.disableAutoFill
 import io.legado.app.utils.isNightMode
 import io.legado.app.utils.observeEvent
-import io.legado.app.utils.setStatusBarColorAuto
 import io.legado.app.utils.sysConfiguration
 import io.legado.app.utils.themeColor
-import io.legado.app.utils.toggleSystemBar
 import io.legado.app.utils.windowSize
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
@@ -68,6 +66,7 @@ abstract class BaseComposeActivity(
     private val appUiConfigurationGateway by inject<AppUiConfigurationGateway>()
     private val themeSettingsGateway by inject<ThemeSettingsGateway>()
     private var lastUiConfiguration: AppUiConfiguration? = null
+    private var latestSystemDarkTheme: Boolean? = null
 
     @Composable
     protected abstract fun Content()
@@ -77,7 +76,7 @@ abstract class BaseComposeActivity(
         AppContextWrapper.applyFont(this)
 
         super.onCreate(savedInstanceState)
-        appUiConfigurationGateway.synchronizeSystemDarkTheme(sysConfiguration.isNightMode)
+        synchronizeSystemDarkTheme()
         lastUiConfiguration = appUiConfigurationGateway.currentConfiguration
         // Prevent ViewRootImpl from falling back to SOFT_INPUT_ADJUST_PAN on top of Compose IME insets.
         @Suppress("DEPRECATION")
@@ -144,12 +143,12 @@ abstract class BaseComposeActivity(
 
     override fun onStart() {
         // 息屏或退到后台时可能错过配置回调，在 Compose 恢复收集前校准系统模式。
-        appUiConfigurationGateway.synchronizeSystemDarkTheme(sysConfiguration.isNightMode)
+        synchronizeSystemDarkTheme()
         super.onStart()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
-        appUiConfigurationGateway.synchronizeSystemDarkTheme(sysConfiguration.isNightMode)
+        synchronizeSystemDarkTheme()
         super.onConfigurationChanged(newConfig)
         // manifest 声明 locale/layoutDirection/screenLayout/uiMode configChanges 后，Compose 主壳
         // 可直接响应语言与深浅色变化，无需销毁 Activity。AppCompat 手动回调本方法时
@@ -172,15 +171,25 @@ abstract class BaseComposeActivity(
         appLocaleGateway.synchronizeFromPlatform()
     }
 
+    private fun synchronizeSystemDarkTheme() {
+        val nextSystemDark = sysConfiguration.isNightMode
+        latestSystemDarkTheme = nextSystemDark
+        appUiConfigurationGateway.synchronizeSystemDarkTheme(nextSystemDark)
+        if (appUiConfigurationGateway.currentConfiguration.isSystemDarkTheme == nextSystemDark) {
+            latestSystemDarkTheme = null
+        }
+    }
+
+    protected fun isAppDarkTheme(): Boolean = resolveComposeAppDarkTheme(
+        configuration = appUiConfigurationGateway.currentConfiguration,
+        latestSystemDarkTheme = latestSystemDarkTheme,
+    )
+
     open fun setupSystemBar() {
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-
-        setStatusBarColorAuto(
-            themeColor(com.google.android.material.R.attr.colorSurface),
-            true
+        applyAppSystemBars(
+            isLightBar = !isAppDarkTheme(),
+            showSystemBars = appUiConfigurationGateway.currentConfiguration.appShell.showStatusBar,
         )
-
-        toggleSystemBar(appUiConfigurationGateway.currentConfiguration.appShell.showStatusBar)
     }
 
     private var windowBgImage: Bitmap? = null
@@ -244,6 +253,9 @@ abstract class BaseComposeActivity(
                 appUiConfigurationGateway.configuration.collect { configuration ->
                     val previous = lastUiConfiguration
                     lastUiConfiguration = configuration
+                    if (latestSystemDarkTheme == configuration.isSystemDarkTheme) {
+                        latestSystemDarkTheme = null
+                    }
                     if (previous == null) return@collect
                     val diff = configuration.diffFrom(previous)
                     if (diff.fontScaleChanged) {
@@ -251,7 +263,7 @@ abstract class BaseComposeActivity(
                         // 配置，供仍读取平台字体缩放的组件（三方弹窗内部、legacy View）使用。
                         AppContextWrapper.applyFont(this@BaseComposeActivity)
                     }
-                    if (diff.windowChanged) {
+                    if (diff.windowChanged || configuration.isDarkTheme != previous.isDarkTheme) {
                         setupSystemBar()
                         if (imageBg) upBackgroundImage()
                     }
@@ -347,3 +359,10 @@ internal fun windowBackgroundColor(): Color {
         background
     }
 }
+
+internal fun resolveComposeAppDarkTheme(
+    configuration: AppUiConfiguration,
+    latestSystemDarkTheme: Boolean?,
+): Boolean = configuration
+    .copy(isSystemDarkTheme = latestSystemDarkTheme ?: configuration.isSystemDarkTheme)
+    .isDarkTheme
