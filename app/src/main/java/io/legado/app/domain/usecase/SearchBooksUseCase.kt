@@ -10,9 +10,6 @@ import io.legado.app.exception.NoStackTraceException
 import io.legado.app.model.webBook.WebBook
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -23,6 +20,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapMerge
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.coroutineContext
 
@@ -80,27 +78,27 @@ class SearchBooksUseCase(
         val keyword = request.keyword.trim()
         if (keyword.isBlank()) return@flow
 
+        control.awaitResumed()
         val sourceParts = gateway.getBookSourceParts(request.scope)
         if (sourceParts.isEmpty()) {
             throw NoStackTraceException("启用书源为空")
         }
 
         val concurrency = request.concurrency.coerceAtLeast(1)
-        val searchableSources = sourceParts.chunked(concurrency).flatMap { batch ->
-            control.awaitResumed()
-            coroutineScope {
-                batch.map { part ->
-                    async {
-                        val source = gateway.getBookSource(part.bookSourceUrl) ?: return@async null
-                        if (source.searchUrl.isNullOrBlank()) return@async null
-                        if (request.types != null && source.bookSourceType !in request.types) {
-                            return@async null
-                        }
-                        source
+        // 每完成一次准备即补入下一项，避免慢源阻塞整批；发起搜索仍按原书源顺序。
+        val searchableSources = sourceParts.withIndex().asFlow()
+            .flatMapMerge(concurrency) { (index, part) ->
+                flow {
+                    control.awaitResumed()
+                    val source = gateway.getBookSource(part.bookSourceUrl)
+                    if (source != null && !source.searchUrl.isNullOrBlank() &&
+                        (request.types == null || source.bookSourceType in request.types)
+                    ) {
+                        emit(IndexedValue(index, source))
                     }
-                }.awaitAll().filterNotNull()
-            }
-        }
+                }
+            }.toList().sortedBy { it.index }.map { it.value }
+        control.awaitResumed()
         if (searchableSources.isEmpty()) {
             throw NoStackTraceException("可搜索书源为空")
         }
@@ -130,6 +128,7 @@ class SearchBooksUseCase(
             .buffer(0)
             .collect { result ->
                 currentCoroutineContext().ensureActive()
+                control.awaitResumed()
                 processedSources++
                 when (result) {
                     is SourceSearchResult.Found -> {

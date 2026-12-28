@@ -291,7 +291,8 @@ import io.legado.app.ui.book.readaloud.cloudtts.CloudTtsViewModel
 import io.legado.app.ui.book.readaloud.player.ReadAloudPlayerCoordinator
 import io.legado.app.ui.book.readaloud.player.ReadAloudPlayerViewModel
 import io.legado.app.ui.book.search.SearchViewModel
-import io.legado.app.ui.book.search.BookSearchSessionManager
+import io.legado.app.domain.usecase.BookSearchSessionManager
+import io.legado.app.help.LifecycleHelp
 import io.legado.app.ui.book.searchContent.SearchContentViewModel
 import io.legado.app.ui.book.source.debug.BookSourceDebugViewModel
 import io.legado.app.ui.book.source.edit.BookSourceEditViewModel
@@ -357,12 +358,15 @@ import io.legado.app.ui.tagGroupRule.TagGroupRuleViewModel
 import io.legado.app.ui.widget.components.privacy.PrivateReadGateViewModel
 import io.legado.app.utils.isNightMode
 import io.legado.app.utils.sysConfiguration
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import org.koin.core.module.dsl.factoryOf
 import org.koin.core.module.dsl.singleOf
 import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
+import org.koin.dsl.onClose
 import kotlin.time.Clock
 
 val appModule = module {
@@ -578,7 +582,11 @@ val appModule = module {
     single<BookSearchGateway> { get<SearchRepositoryImpl>() }
     singleOf(::SearchBooksUseCase)
     singleOf(::ChangeSourceSearchUseCase)
-    singleOf(::BookSearchSessionManager)
+    single {
+        BookSearchSessionManager(
+            get(), LifecycleHelp.appVisible, CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+    } onClose { it?.close() }
     singleOf(::GetChapterContentUseCase)
     singleOf(::CheckBookContentQualityUseCase)
     singleOf(::AiToolAwareGenerationUseCase)

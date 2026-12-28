@@ -2019,6 +2019,9 @@
     <string name="descending_order">降序</string>
     <string name="checking_update">检查更新中…</string>
     <string name="search_empty">没有内容哦</string>
+    <string name="search_paused">搜索已暂停</string>
+    <string name="search_stopped">搜索已停止</string>
+    <string name="search_failed">搜索失败</string>
     <string name="firebase_enable_title">匿名统计</string>
     <string name="firebase_enable_summary">允许应用使用Google Firebase进行崩溃和性能统计</string>
     <string name="locate_current">定位至当前</string>

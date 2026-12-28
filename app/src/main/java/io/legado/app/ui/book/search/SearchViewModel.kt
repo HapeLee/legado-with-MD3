@@ -14,6 +14,8 @@ import io.legado.app.domain.model.ContentQualityProgress
 import io.legado.app.domain.model.MatchMode
 import io.legado.app.domain.usecase.AddToBookshelfUseCase
 import io.legado.app.domain.usecase.BookSearchRequest
+import io.legado.app.domain.usecase.BookSearchSessionManager
+import io.legado.app.domain.usecase.BookSearchSessionState
 import io.legado.app.domain.usecase.CheckBookContentQualityUseCase
 import io.legado.app.domain.usecase.ExploreBooksUseCase
 import io.legado.app.domain.usecase.ResolveBookShelfStateUseCase
@@ -111,7 +113,8 @@ class SearchViewModel(
     private var lastInitializedKey: String? = null
     private var lastInitializedScopeRaw: String? = null
     private var hasInitialized = false
-    private var lastSessionErrorVersion = 0L
+    private var appliedSessionId = 0L
+    private var lastError = searchSessionManager.state.value.let { it.sessionId to it.errorVersion }
     private var contentQualityJob: Job? = null
     private var expandedSourceJob: Job? = null
 
@@ -140,27 +143,16 @@ class SearchViewModel(
     }
 
     private fun applySessionState(session: BookSearchSessionState) {
-        if (session.sessionId == 0L) return
-        if (session.errorVersion > lastSessionErrorVersion) {
-            lastSessionErrorVersion = session.errorVersion
-            session.errorMessage
-                ?.takeIf { it.isNotBlank() }
-                ?.let { emitEffect(SearchEffect.ShowMessage(it)) }
+        if (session.sessionId == 0L || session.sessionId != searchSessionManager.state.value.sessionId) return
+        if (session.errorMessage != null &&
+            (lastError.first != session.sessionId || session.errorVersion > lastError.second)
+        ) {
+            lastError = session.sessionId to session.errorVersion
+            emitEffect(SearchEffect.ShowMessage(session.errorMessage))
         }
-        val keyword = session.keyword
-        if (keyword.isBlank() && session.results.isEmpty()) return
-
-        val currentState = _uiState.value
-        if (keyword.isNotBlank() && currentState.committedQuery != keyword) {
-            queryFlow.value = keyword
-            _uiState.update {
-                it.copy(
-                    query = keyword,
-                    committedQuery = keyword,
-                    showSuggestions = false,
-                    contentQuality = ContentQualityUiState(),
-                )
-            }
+        if (appliedSessionId != session.sessionId) {
+            appliedSessionId = session.sessionId
+            replaceLocalResults(session)
         }
         _uiState.update { state ->
             val emptyAction = when {
@@ -497,7 +489,18 @@ class SearchViewModel(
         lastInitializedScopeRaw = normalizedScopeRaw
         hasInitialized = true
 
-        val temporaryScope = scopeRaw?.takeIf { it.isNotBlank() }
+        val session = searchSessionManager.state.value
+        // 隐式返回接回当前会话；显式要求其他搜索范围则不能复用同名查询。
+        if (session.keyword.isNotBlank() &&
+            (normalizedKey.isNullOrBlank() || normalizedKey == session.keyword) &&
+            (normalizedScopeRaw == null || normalizedScopeRaw == session.scope.raw)
+        ) {
+            applySessionState(session)
+            return
+        }
+        if (isSameRequest && _uiState.value.query.isNotEmpty()) return
+
+        val temporaryScope = normalizedScopeRaw
         if (temporaryScope != null) {
             hasTemporaryScope = true
             searchScope.update(temporaryScope, postValue = false)
@@ -507,35 +510,6 @@ class SearchViewModel(
             searchScope.update(persistedSearchScopeRaw, postValue = false)
             syncScopeState()
         }
-
-        // When the ViewModel already holds a keyword (committed or only typed)
-        // or visible results, a search session is still alive. This happens when
-        // returning from BookInfo — the LaunchedEffect re-fires but we must not
-        // wipe the keyword, the source results or the bookshelf hint list.
-        val state = _uiState.value
-        val session = searchSessionManager.state.value
-        val hasActiveSearch = state.committedQuery.isNotEmpty() ||
-            state.query.isNotEmpty() ||
-            state.results.isNotEmpty() ||
-            session.keyword.isNotBlank() ||
-            session.results.isNotEmpty()
-        // 后台仍有搜索会话时，空参数回到搜索页直接恢复现场，不清空正在进行/已完成的结果。
-        if (normalizedKey.isNullOrBlank() &&
-            session.sessionId > 0L &&
-            (session.keyword.isNotBlank() || session.results.isNotEmpty())
-        ) {
-            applySessionState(session)
-            return
-        }
-        // 带同一个关键词回到搜索页时接回后台会话（搜索中/已暂停/已取消都保留结果）。
-        if (!normalizedKey.isNullOrBlank() &&
-            normalizedKey == session.keyword &&
-            (session.isSearching || session.results.isNotEmpty())
-        ) {
-            applySessionState(session)
-            return
-        }
-        if (isSameRequest && hasActiveSearch) return
 
         clearSearchResults()
 
@@ -577,9 +551,8 @@ class SearchViewModel(
                 .onStart { emit(emptySet()) }
                 .distinctUntilChanged()
                 .map { resolveBookShelfStateUseCase.indexed(it) }
-            val matchMode = _uiState.map { it.matchMode }.distinctUntilChanged()
-            combine(snapshots, shelf, matchMode) { session, resolveShelf, mode ->
-                val items = session.results.sortedWithSearchPriority(session.keyword, mode)
+            combine(snapshots, shelf) { session, resolveShelf ->
+                val items = session.results.sortedWithSearchPriority(session.keyword, session.matchMode)
                     .map { book ->
                         SearchResultItemUi(book, resolveShelf(book.name, book.author, book.bookUrl))
                     }.toImmutableList()
@@ -587,6 +560,7 @@ class SearchViewModel(
             }.flowOn(Dispatchers.Default).conflate().collect { (session, items) ->
                 val current = searchSessionManager.state.value
                 if (session.sessionId == current.sessionId && session.results === current.results) {
+                    if (appliedSessionId != current.sessionId) applySessionState(current)
                     _uiState.update { it.copy(results = items) }
                 }
             }
@@ -622,7 +596,9 @@ class SearchViewModel(
     private fun observeMatchMode() {
         viewModelScope.launch {
             matchModeFlow.collect { mode ->
-                _uiState.update { it.copy(matchMode = mode) }
+                if (searchSessionManager.state.value.keyword.isBlank()) {
+                    _uiState.update { it.copy(matchMode = mode) }
+                }
             }
         }
     }
@@ -668,34 +644,6 @@ class SearchViewModel(
 
         updateQuery(keyword, showSuggestions = false)
 
-        expandedSourceJob?.cancel()
-        contentQualityJob?.cancel()
-        _uiState.update {
-            it.copy(
-                committedQuery = keyword,
-                results = persistentListOf(),
-                isSearching = true,
-                isPaused = false,
-                isManualStop = false,
-                searchFailed = false,
-                hasMore = true,
-                processedSources = 0,
-                totalSources = 0,
-                emptyScopeAction = null,
-                expandedSourceUrl = null,
-                expandedSourceName = null,
-                expandedSourceBooks = persistentListOf(),
-                expandedSourceLoading = false,
-                expandedSourceEnd = false,
-                expandedSourceError = null,
-                expandedSourcePage = 1,
-                showExpandedSource = false,
-                expandedSourceSavedScrollIndex = 0,
-                expandedSourceSavedScrollOffset = 0,
-                contentQuality = ContentQualityUiState(),
-            )
-        }
-
         viewModelScope.launch {
             repository.saveSearchKeyword(keyword)
         }
@@ -709,6 +657,7 @@ class SearchViewModel(
                 types = types,
             )
         )
+        applySessionState(searchSessionManager.state.value)
     }
 
     private fun loadMore() {
@@ -733,24 +682,30 @@ class SearchViewModel(
     }
 
     private fun clearSearchResults() {
-        stopSearch(manualStop = true)
         searchSessionManager.clear()
+        applySessionState(searchSessionManager.state.value)
+    }
+
+    private fun replaceLocalResults(session: BookSearchSessionState) {
         expandedSourceJob?.cancel()
         contentQualityJob?.cancel()
-        queryFlow.value = ""
+        queryFlow.value = session.keyword
+        val cleared = session.keyword.isBlank()
+        if (!cleared) {
+            searchScope.update(session.scope.raw, postValue = false)
+            hasTemporaryScope = session.scope.raw != persistedSearchScopeRaw
+            syncScopeState()
+        }
         _uiState.update {
             it.copy(
-                query = "",
-                committedQuery = "",
+                query = session.keyword,
+                committedQuery = session.keyword,
+                matchMode = if (cleared) it.matchMode else session.matchMode,
+                selectedSourceTypes = if (cleared) it.selectedSourceTypes else session.types.orEmpty().toImmutableSet(),
                 results = persistentListOf(),
-                processedSources = 0,
-                totalSources = 0,
-                isSearching = false,
-                isPaused = false,
-                isManualStop = false,
-                searchFailed = false,
-                hasMore = true,
-                showSuggestions = true,
+                savedScrollIndex = 0,
+                savedScrollOffset = 0,
+                showSuggestions = cleared,
                 emptyScopeAction = null,
                 expandedSourceUrl = null,
                 expandedSourceName = null,
@@ -951,7 +906,9 @@ class SearchViewModel(
                 .distinctUntilChanged()
                 .collect { scopeRaw ->
                     persistedSearchScopeRaw = scopeRaw
-                    if (!hasTemporaryScope && scopeRaw != searchScope.toString()) {
+                    if (searchSessionManager.state.value.keyword.isBlank() &&
+                        !hasTemporaryScope && scopeRaw != searchScope.toString()
+                    ) {
                         searchScope.update(scopeRaw, postValue = false)
                         syncScopeState()
                     }

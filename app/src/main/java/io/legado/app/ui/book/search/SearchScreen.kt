@@ -5,6 +5,9 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,10 +48,16 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -169,24 +178,15 @@ fun SearchScreen(
             M3GlassScrollBehavior(TopAppBarDefaults.enterAlwaysScrollBehavior())
         }
     }
-    val shouldLoadMore by remember {
+    val activeList = if (isSourceGroupedMode) groupedListState else listState
+    // 本页接到过搜索进度才自动补齐短列表；仅返回已完成的会话不触发新请求。
+    var autoFill by remember(state.committedQuery) { mutableStateOf(state.isSearching) }
+    val shouldLoadMore by remember(activeList, autoFill) {
         derivedStateOf {
-            val totalCount = listState.layoutInfo.totalItemsCount
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            // 只有用户实际滚动后才自动翻页；避免结果很少时刚进入/返回搜索页就立刻把下一页
-            // 的进度重置为 0，也避免后台已完成的会话在回到页面时被自动续页覆盖。
-            val scrolled = listState.firstVisibleItemIndex > 0 ||
-                listState.firstVisibleItemScrollOffset > 0
-            scrolled && totalCount > 0 && lastVisible >= totalCount - 3
-        }
-    }
-    val shouldLoadMoreGrouped by remember {
-        derivedStateOf {
-            val totalCount = groupedListState.layoutInfo.totalItemsCount
-            val lastVisible = groupedListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            val scrolled = groupedListState.firstVisibleItemIndex > 0 ||
-                groupedListState.firstVisibleItemScrollOffset > 0
-            scrolled && totalCount > 0 && lastVisible >= totalCount - 3
+            val totalCount = activeList.layoutInfo.totalItemsCount
+            val lastVisible = activeList.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            totalCount > 0 && lastVisible >= totalCount - 3 &&
+                (activeList.canScrollBackward || autoFill && !activeList.canScrollForward)
         }
     }
     LaunchedEffect(state.query) {
@@ -206,7 +206,6 @@ fun SearchScreen(
     }
     LaunchedEffect(
         shouldLoadMore,
-        shouldLoadMoreGrouped,
         state.isSearching,
         state.hasMore,
         state.isManualStop,
@@ -214,13 +213,11 @@ fun SearchScreen(
         state.showSuggestions,
         isSourceGroupedMode,
     ) {
+        if (state.isSearching) autoFill = true
         val readyToLoad = !state.isSearching && state.hasMore &&
             !state.isManualStop && !state.searchFailed && !state.showSuggestions
-        val nearEnd = if (isSourceGroupedMode) shouldLoadMoreGrouped else shouldLoadMore
-        if (readyToLoad && nearEnd) onIntent(SearchIntent.LoadMore)
+        if (readyToLoad && shouldLoadMore) onIntent(SearchIntent.LoadMore)
     }
-
-    // 搜索已由应用级会话托管：切页/回到桌面不再自动暂停，只有用户手动点击暂停/取消才停止。
 
     // Save scroll position before composable leaves composition (e.g., navigating to BookInfo)
     DisposableEffect(Unit) {
@@ -289,6 +286,12 @@ fun SearchScreen(
     val searchLabel = stringResource(R.string.search_book_key)
     val showResultCountCard = state.committedQuery.isNotBlank() || state.isSearching
     val showSourceProgressCard = state.totalSources > 0
+    val searchStatus = when {
+        state.isPaused -> stringResource(R.string.search_paused)
+        state.isManualStop -> stringResource(R.string.search_stopped)
+        state.searchFailed -> stringResource(R.string.search_failed)
+        else -> null
+    }
 
     AppScaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -370,7 +373,31 @@ fun SearchScreen(
         floatingActionButton = {
             val showFab = state.isSearching || (state.committedQuery.isNotBlank() && state.hasMore)
             if (showFab) {
+                val stop = stringResource(R.string.stop)
+                val holdLabel = stringResource(if (state.isPaused) R.string.resume else R.string.pause)
+                val togglePause by rememberUpdatedState {
+                    onIntent(if (state.isPaused) SearchIntent.ResumeEngine else SearchIntent.PauseEngine)
+                }
                 AppFloatingActionButton(
+                    modifier = if (!state.isSearching) Modifier else Modifier
+                        .semantics {
+                            contentDescription = stop
+                            if (searchStatus != null) stateDescription = searchStatus
+                            onLongClick(holdLabel) { togglePause(); true }
+                        }
+                        .pointerInput(Unit) {
+                            // 保留原 FAB 的短按停止。长按后先消费抬起，避免同时触发停止。
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                if (awaitLongPressOrCancellation(down.id) != null) {
+                                    togglePause()
+                                    do {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        event.changes.forEach { it.consume() }
+                                    } while (event.changes.any { it.pressed })
+                                }
+                            }
+                        },
                     onClick = {
                         if (state.isSearching) {
                             onIntent(SearchIntent.StopSearch)
@@ -379,13 +406,9 @@ fun SearchScreen(
                         }
                     },
                     icon = if (state.isSearching) Icons.Default.Stop else Icons.Default.PlayArrow,
-                    tooltipText = stringResource(
-                        when {
-                            state.isSearching -> R.string.stop
-                            state.searchFailed -> R.string.retry
-                            else -> R.string.start
-                        }
-                    )
+                    // 搜索时长按用于暂停/继续，不与提示气泡抢手势。
+                    tooltipText = if (state.isSearching) null else
+                        stringResource(if (state.searchFailed) R.string.retry else R.string.start),
                 )
             }
         }
@@ -434,7 +457,7 @@ fun SearchScreen(
                                         hasMore = state.hasMore,
                                         hasResult = false,
                                         committedQuery = state.committedQuery,
-                                        onLoadMore = { onIntent(SearchIntent.LoadMore) },
+                                        status = searchStatus,
                                     )
                                 }
                             }
@@ -507,7 +530,7 @@ fun SearchScreen(
                                                 hasMore = hasMore,
                                                 hasResult = true,
                                                 committedQuery = committedQuery,
-                                                onLoadMore = { onIntent(SearchIntent.LoadMore) },
+                                                status = searchStatus,
                                             )
                                         }
                                     }
@@ -566,7 +589,7 @@ fun SearchScreen(
                                                 hasMore = hasMore,
                                                 hasResult = true,
                                                 committedQuery = committedQuery,
-                                                onLoadMore = { onIntent(SearchIntent.LoadMore) },
+                                                status = searchStatus,
                                             )
                                         }
                                     }
@@ -1050,7 +1073,7 @@ private fun SearchResultFooter(
     hasMore: Boolean,
     hasResult: Boolean,
     committedQuery: String,
-    onLoadMore: () -> Unit,
+    status: String?,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -1060,6 +1083,7 @@ private fun SearchResultFooter(
         contentAlignment = Alignment.Center,
     ) {
         when {
+            status != null -> AppText(text = status)
             isSearching -> {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

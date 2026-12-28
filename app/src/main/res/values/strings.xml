@@ -2074,6 +2074,9 @@
     <string name="descending_order">Descending</string>
     <string name="checking_update">Checking for Updates…</string>
     <string name="search_empty">No content available</string>
+    <string name="search_paused">Search paused</string>
+    <string name="search_stopped">Search stopped</string>
+    <string name="search_failed">Search failed</string>
     <string name="firebase_enable_title">Anonymous Statistics</string>
     <string name="firebase_enable_summary">Allow the app to use Google Firebase for crash and performance reports</string>
     <string name="locate_current">Locate Current</string>

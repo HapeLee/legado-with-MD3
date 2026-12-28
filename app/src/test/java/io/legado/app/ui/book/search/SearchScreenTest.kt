@@ -2,8 +2,10 @@ package io.legado.app.ui.book.search
 
 import android.app.Application
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -13,10 +15,13 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -116,7 +121,7 @@ class SearchScreenTest {
             app.getString(R.string.search_source_progress, 12345, 67890).trim(),
             substring = true,
         ).assertIsDisplayed()
-        compose.onNodeWithContentDescription(app.getString(R.string.pause)).assertDoesNotExist()
+        compose.onNodeWithContentDescription(app.getString(R.string.stop)).assertHasClickAction()
         assertEquals(
             1,
             compose.onAllNodes(hasContentDescription(app.getString(R.string.stop)))
@@ -149,18 +154,22 @@ class SearchScreenTest {
     }
 
     @Test
-    fun originalSummaryKeepsOnlyTextAndBottomRightFabStop() {
+    fun singleFabSupportsPauseResumeAndStopWithoutExtraButtons() {
         val app = RuntimeEnvironment.getApplication().apply { injectAsAppCtx() }
         val actions = mutableListOf<SearchIntent>()
+        val paused = mutableStateOf(false)
         compose.setContent {
             AppTheme(AppUiConfiguration(appShell = AppShellSettings(composeEngine = "material"))) {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.3f)) {
                     SearchScreen(
                         state = SearchUiState(
                             query = "book", committedQuery = "book", showSuggestions = false,
-                            isSearching = true, processedSources = 12, totalSources = 300,
+                            isSearching = true, isPaused = paused.value, processedSources = 12, totalSources = 300,
                         ),
-                        onIntent = { actions.add(it) },
+                        onIntent = {
+                            actions.add(it)
+                            paused.value = it == SearchIntent.PauseEngine
+                        },
                         onBack = {},
                     )
                 }
@@ -171,11 +180,41 @@ class SearchScreenTest {
             app.getString(R.string.search_source_progress, 12, 300).trim(),
             substring = true,
         ).assertIsDisplayed()
-        compose.onNodeWithContentDescription(app.getString(R.string.pause)).assertDoesNotExist()
         val stops = compose.onAllNodes(hasContentDescription(app.getString(R.string.stop)))
             .fetchSemanticsNodes()
         assertEquals(1, stops.size)
-        compose.onNodeWithContentDescription(app.getString(R.string.stop)).performClick()
-        assertEquals(listOf(SearchIntent.StopSearch), actions)
+        val fab = compose.onNodeWithContentDescription(app.getString(R.string.stop))
+        fab.performTouchInput { longClick() }
+        compose.onNodeWithText(app.getString(R.string.search_paused)).assertIsDisplayed()
+        fab.performSemanticsAction(SemanticsActions.OnLongClick)
+        fab.performClick()
+        assertEquals(listOf(SearchIntent.PauseEngine, SearchIntent.ResumeEngine, SearchIntent.StopSearch), actions)
+    }
+
+    @Test
+    fun shortListAutoFillsAfterSearchButNotOnReentryOrManualStop() {
+        val app = RuntimeEnvironment.getApplication().apply { injectAsAppCtx() }
+        val actions = mutableListOf<SearchIntent>()
+        val state = mutableStateOf(SearchUiState(
+            query = "book", committedQuery = "book", showSuggestions = false,
+            results = persistentListOf(SearchResultItemUi(SearchBook(bookUrl = "url", name = "Book"))),
+        ))
+        compose.setContent {
+            AppTheme(AppUiConfiguration(appShell = AppShellSettings(composeEngine = "material"))) {
+                SearchScreen(state.value, { actions.add(it) }, {})
+            }
+        }
+        compose.runOnIdle {
+            assertTrue(actions.isEmpty())
+            state.value = state.value.copy(isSearching = true)
+        }
+        compose.runOnIdle { state.value = state.value.copy(isSearching = false, isManualStop = true) }
+        compose.onNodeWithText(app.getString(R.string.search_stopped)).assertIsDisplayed()
+        compose.runOnIdle {
+            assertTrue(actions.isEmpty())
+            state.value = state.value.copy(isSearching = true, isManualStop = false)
+        }
+        compose.runOnIdle { state.value = state.value.copy(isSearching = false) }
+        compose.runOnIdle { assertEquals(listOf(SearchIntent.LoadMore), actions) }
     }
 }

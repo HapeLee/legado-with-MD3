@@ -1,18 +1,12 @@
-package io.legado.app.ui.book.search
+package io.legado.app.domain.usecase
 
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.domain.model.BookSearchScope
 import io.legado.app.domain.model.MatchMode
-import io.legado.app.domain.usecase.BookSearchControl
-import io.legado.app.domain.usecase.BookSearchRequest
-import io.legado.app.domain.usecase.SearchBooksUseCase
-import io.legado.app.domain.usecase.SearchRunEvent
-import io.legado.app.domain.usecase.withSearchOrigins
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -47,15 +41,15 @@ data class BookSearchSessionState(
  */
 class BookSearchSessionManager(
     private val searchBooksUseCase: SearchBooksUseCase,
-) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val appVisible: StateFlow<Boolean>,
+    private val scope: CoroutineScope,
+) : AutoCloseable {
     private val lock = Any()
     private val _state = MutableStateFlow(BookSearchSessionState())
     val state: StateFlow<BookSearchSessionState> = _state.asStateFlow()
 
     private val sessionCounter = AtomicLong(0L)
     private val runToken = AtomicLong(0L)
-    private val errorVersion = AtomicLong(0L)
     private val mergedBooks = LinkedHashMap<SearchResultKey, SearchBook>()
     private val bookUrlIndex = HashMap<String, SearchResultKey>()
     private var pendingProgress: SearchRunEvent.Progress? = null
@@ -64,6 +58,19 @@ class BookSearchSessionManager(
     private var control = BookSearchControl()
     private var job: Job? = null
     private var resultCountBeforeCurrentPage = 0
+    private var manuallyPaused = false
+
+    init {
+        // 导航离开搜索页不代表应用不可见。只在所有 Activity 退出前台时自动暂停。
+        scope.launch {
+            appVisible.collect { synchronized(lock) { syncPauseState() } }
+        }
+    }
+
+    override fun close() {
+        clear()
+        scope.cancel()
+    }
 
     fun start(request: BookSearchRequest) {
         synchronized(lock) {
@@ -88,7 +95,6 @@ class BookSearchSessionManager(
                 types = request.types,
                 finishedEmpty = false,
                 errorMessage = null,
-                errorVersion = errorVersion.get(),
             )
             launchSearch(request)
         }
@@ -141,6 +147,8 @@ class BookSearchSessionManager(
         val token = runToken.incrementAndGet()
         val searchControl = BookSearchControl()
         control = searchControl
+        manuallyPaused = false
+        syncPauseState()
         job = scope.launch {
             try {
                 searchBooksUseCase.execute(request, searchControl).collect { event ->
@@ -167,7 +175,7 @@ class BookSearchSessionManager(
                         isPaused = false,
                         errorMessage = exception.localizedMessage?.takeIf { it.isNotBlank() }
                             ?: exception.toString(),
-                        errorVersion = errorVersion.incrementAndGet(),
+                        errorVersion = _state.value.errorVersion + 1,
                     )
                 }
             } finally {
@@ -241,19 +249,29 @@ class BookSearchSessionManager(
 
     fun pause() {
         synchronized(lock) {
-            if (!_state.value.isSearching) return
-            control.pause()
-            publishProgress()
-            _state.value = _state.value.copy(isPaused = true)
+            manuallyPaused = true
+            syncPauseState()
         }
     }
 
     fun resume() {
         synchronized(lock) {
-            if (!_state.value.isPaused) return
-            control.resume()
-            _state.value = _state.value.copy(isPaused = false)
+            manuallyPaused = false
+            syncPauseState()
         }
+    }
+
+    private fun syncPauseState() {
+        if (!_state.value.isSearching) return
+        val paused = manuallyPaused || !appVisible.value
+        if (paused == _state.value.isPaused) return
+        if (paused) {
+            control.pause()
+            publishProgress()
+        } else {
+            control.resume()
+        }
+        _state.value = _state.value.copy(isPaused = paused)
     }
 
     fun cancel(markCancelled: Boolean = true) {
@@ -275,10 +293,7 @@ class BookSearchSessionManager(
             bookUrlIndex.clear()
             resultCountBeforeCurrentPage = 0
             val id = sessionCounter.incrementAndGet()
-            _state.value = BookSearchSessionState(
-                sessionId = id,
-                errorVersion = errorVersion.get(),
-            )
+            _state.value = BookSearchSessionState(sessionId = id)
         }
     }
 
