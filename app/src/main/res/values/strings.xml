@@ -4300,4 +4300,16 @@
     <string name="dimensional_bookshelf_counter" translatable="false">%1$02d / %2$02d</string>
     <string name="dimensional_bookshelf_previous_book">Previous book</string>
     <string name="dimensional_bookshelf_next_book">Next book</string>
+    <string name="change_source_word_desc">Most words first</string>
+    <string name="change_source_delay_asc">Fastest first</string>
+    <string name="change_source_toc_progress">Reading progress</string>
+    <string name="change_source_sort">Sort: %1$s</string>
+    <string name="change_source_match">Match chapters: %1$s</string>
+    <string name="change_source_count">Sources: %1$d</string>
+    <string name="change_source_return">Return to previous position</string>
+    <string name="change_source_jump">Jump to selected source</string>
+    <string name="change_source_summary">Searched %1$d/%2$d · Found %3$d</string>
+    <string name="change_source_search_failed">Source search failed</string>
+    <string name="change_source_failed">Failed to change source</string>
+    <string name="change_source_options">Source change options</string>
 </resources>

@@ -1,5 +1,6 @@
 package io.legado.app.di
 
+import android.content.Context
 import android.os.Build
 import io.legado.app.data.repository.manga.translation.MangaTranslationRepository
 import io.legado.app.domain.gateway.MangaTranslationGateway
@@ -264,6 +265,7 @@ import io.legado.app.ui.book.cache.manage.CacheMaintenanceViewModel
 import io.legado.app.ui.book.changecover.ChangeCoverViewModel
 import io.legado.app.ui.book.changesource.ChangeBookSourceComposeViewModel
 import io.legado.app.ui.book.changesource.ChangeChapterSourceViewModel
+import io.legado.app.ui.book.changesource.ChangeSourceSearchSessionManager
 import io.legado.app.ui.book.explore.ExploreShowViewModel
 import io.legado.app.ui.book.group.GroupViewModel
 import io.legado.app.ui.book.import.local.ImportBookViewModel
@@ -587,6 +589,9 @@ val appModule = module {
         )
     } onClose { it?.close() }
     singleOf(::ChangeSourceSearchUseCase)
+    single { io.legado.app.ui.book.changesource.ChangeSourceValidSourceCache(get<Context>()) }
+    singleOf(::ChangeSourceSearchSessionManager)
+    single<io.legado.app.domain.usecase.ChangeSourceSessionMigration> { get<ChangeSourceSearchSessionManager>() }
     singleOf(::GetChapterContentUseCase)
     singleOf(::CheckBookContentQualityUseCase)
     singleOf(::AiToolAwareGenerationUseCase)

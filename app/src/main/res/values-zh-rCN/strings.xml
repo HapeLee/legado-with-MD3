@@ -4293,4 +4293,16 @@
     <string name="dimensional_bookshelf_book_position">第 %1$d 本，共 %2$d 本</string>
     <string name="dimensional_bookshelf_previous_book">上一本</string>
     <string name="dimensional_bookshelf_next_book">下一本</string>
+    <string name="change_source_word_desc">字数从多到少</string>
+    <string name="change_source_delay_asc">延时从少到多</string>
+    <string name="change_source_toc_progress">目录进度</string>
+    <string name="change_source_sort">排序：%1$s</string>
+    <string name="change_source_match">章节对齐：%1$s</string>
+    <string name="change_source_count">书源 %1$d</string>
+    <string name="change_source_return">返回上次浏览位置</string>
+    <string name="change_source_jump">跳转到当前选中书源</string>
+    <string name="change_source_summary">已搜索 %1$d/%2$d · 找到 %3$d</string>
+    <string name="change_source_search_failed">换源搜索出错</string>
+    <string name="change_source_failed">换源失败</string>
+    <string name="change_source_options">换源选项</string>
 </resources>

@@ -15,6 +15,7 @@ import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
 import io.legado.app.domain.gateway.DownloadCacheSettingsGateway
 import io.legado.app.domain.gateway.ReadSettingsGateway
+import io.legado.app.domain.model.ChapterMatchMode
 import io.legado.app.help.book.BookHelp.saveText
 import io.legado.app.help.book.BookHelp.saveToLocalTxt
 import io.legado.app.help.glide.progress.ProgressManager
@@ -1479,9 +1480,67 @@ object BookHelp {
     }
 
     /**
-     * 根据目录名获取当前章节
+     * 根据目录名获取当前章节。
+     *
+     * [ChapterMatchMode.TITLE] 会先按当前章节标题在整本目录中模糊匹配（支持数字/汉字章节号），
+     * 匹配不到可信章节时回退到原有目录进度规则。
      */
     fun getDurChapter(
+        oldDurChapterIndex: Int,
+        oldDurChapterName: String?,
+        newChapterList: List<BookChapter>,
+        oldChapterListSize: Int = 0,
+        matchMode: ChapterMatchMode = ChapterMatchMode.PROGRESS,
+    ): Int {
+        return getDurChapterMatch(
+            oldDurChapterIndex,
+            oldDurChapterName,
+            newChapterList,
+            oldChapterListSize,
+            matchMode,
+        ).index
+    }
+
+    fun getDurChapterMatch(
+        oldDurChapterIndex: Int,
+        oldDurChapterName: String?,
+        newChapterList: List<BookChapter>,
+        oldChapterListSize: Int = 0,
+        matchMode: ChapterMatchMode = ChapterMatchMode.PROGRESS,
+    ): ChapterMatchResult {
+        if (newChapterList.isEmpty()) {
+            return ChapterMatchResult(
+                index = oldDurChapterIndex.coerceAtLeast(0),
+                score = 0.0,
+                matchedByTitle = false,
+                chapterNumber = ChapterTitleMatcher.parseChapterNumber(oldDurChapterName),
+                matchedTitle = null,
+            )
+        }
+        if (matchMode == ChapterMatchMode.TITLE) {
+            ChapterTitleMatcher.matchByTitle(
+                oldDurChapterIndex,
+                oldDurChapterName,
+                newChapterList,
+                oldChapterListSize,
+            )?.let { return it }
+        }
+        val legacyIndex = getDurChapterByProgress(
+            oldDurChapterIndex,
+            oldDurChapterName,
+            newChapterList,
+            oldChapterListSize,
+        ).coerceIn(0, newChapterList.lastIndex)
+        return ChapterMatchResult(
+            index = legacyIndex,
+            score = 0.0,
+            matchedByTitle = false,
+            chapterNumber = ChapterTitleMatcher.parseChapterNumber(oldDurChapterName),
+            matchedTitle = newChapterList.getOrNull(legacyIndex)?.title,
+        )
+    }
+
+    private fun getDurChapterByProgress(
         oldDurChapterIndex: Int,
         oldDurChapterName: String?,
         newChapterList: List<BookChapter>,
@@ -1492,50 +1551,69 @@ object BookHelp {
         val oldChapterNum = getChapterNum(oldDurChapterName)
         val oldName = getPureChapterName(oldDurChapterName)
         val newChapterSize = newChapterList.size
-        val durIndex =
-            if (oldChapterListSize == 0) oldDurChapterIndex
-            else oldDurChapterIndex * oldChapterListSize / newChapterSize
+        // 与标题匹配的期望位置一致：将旧目录中的进度投影到新目录。
+        val durIndex = if (oldChapterListSize > 0) {
+            (oldDurChapterIndex.toLong() * newChapterSize / oldChapterListSize)
+                .coerceAtMost(newChapterList.lastIndex.toLong()).toInt()
+        } else oldDurChapterIndex.coerceAtMost(newChapterList.lastIndex)
         val min = max(0, min(oldDurChapterIndex, durIndex) - 10)
         val max = min(newChapterSize - 1, max(oldDurChapterIndex, durIndex) + 10)
         var nameSim = 0.0
-        var newIndex = 0
-        var newNum = 0
+        var newIndex = durIndex
         if (oldName.isNotEmpty()) {
             for (i in min..max) {
                 val newName = getPureChapterName(newChapterList[i].title)
                 val temp = jaccardSimilarity.apply(oldName, newName)
-                if (temp > nameSim) {
+                if (temp > nameSim || (temp == nameSim && abs(i - durIndex) < abs(newIndex - durIndex))) {
                     nameSim = temp
                     newIndex = i
                 }
             }
         }
-        if (nameSim < 0.96 && oldChapterNum > 0) {
+        if (nameSim >= 0.96) return newIndex
+        newIndex = durIndex
+        if (oldChapterNum > 0) {
+            var bestDistance = Int.MAX_VALUE
             for (i in min..max) {
-                val temp = getChapterNum(newChapterList[i].title)
-                if (temp == oldChapterNum) {
-                    newNum = temp
+                val distance = abs(i - durIndex)
+                if (distance < bestDistance && getChapterNum(newChapterList[i].title) == oldChapterNum) {
                     newIndex = i
-                    break
-                } else if (abs(temp - oldChapterNum) < abs(newNum - oldChapterNum)) {
-                    newNum = temp
-                    newIndex = i
+                    bestDistance = distance
                 }
             }
         }
-        return if (nameSim > 0.96 || abs(newNum - oldChapterNum) < 1) {
-            newIndex
-        } else {
-            min(max(0, newChapterList.size - 1), oldDurChapterIndex)
-        }
+        return newIndex
     }
 
     fun getDurChapter(
         oldBook: Book,
-        newChapterList: List<BookChapter>
+        newChapterList: List<BookChapter>,
+        matchMode: ChapterMatchMode = ChapterMatchMode.PROGRESS,
     ): Int {
         return oldBook.run {
-            getDurChapter(durChapterIndex, durChapterTitle, newChapterList, totalChapterNum)
+            getDurChapter(
+                durChapterIndex,
+                durChapterTitle,
+                newChapterList,
+                totalChapterNum,
+                matchMode,
+            )
+        }
+    }
+
+    fun getDurChapterMatch(
+        oldBook: Book,
+        newChapterList: List<BookChapter>,
+        matchMode: ChapterMatchMode = ChapterMatchMode.PROGRESS,
+    ): ChapterMatchResult {
+        return oldBook.run {
+            getDurChapterMatch(
+                durChapterIndex,
+                durChapterTitle,
+                newChapterList,
+                totalChapterNum,
+                matchMode,
+            )
         }
     }
 

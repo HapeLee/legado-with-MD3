@@ -3,6 +3,7 @@ package io.legado.app.domain.usecase
 import io.legado.app.constant.BookType
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
+import io.legado.app.domain.model.ChapterMatchMode
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.ContentProcessor
 import io.legado.app.help.book.removeType
@@ -22,11 +23,12 @@ internal fun Book.migrateInto(
     options: ChangeSourceMigrationOptions,
     defaultReplaceEnabled: Boolean,
     chineseConverterType: Int,
+    chapterMatchMode: ChapterMatchMode = ChapterMatchMode.PROGRESS,
 ) {
     target.totalChapterNum = chapters.size
     if (options.migrateReadingProgress && chapters.isNotEmpty()) {
         target.durChapterIndex = BookHelp
-            .getDurChapter(durChapterIndex, durChapterTitle, chapters, totalChapterNum)
+            .getDurChapter(durChapterIndex, durChapterTitle, chapters, totalChapterNum, chapterMatchMode)
             .coerceIn(0, chapters.lastIndex)
         target.durChapterTitle = chapters[target.durChapterIndex].getDisplayTitle(
             ContentProcessor.get(target.name, target.origin).getTitleReplaceRules(),
