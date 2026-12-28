@@ -4,6 +4,7 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,9 +50,12 @@ fun ExternalDictSheet(
 ) {
     val context = LocalContext.current
     var apps by remember { mutableStateOf(emptyList<ColorDictApp>()) }
+    var loaded by remember { mutableStateOf(false) }
     LaunchedEffect(show) {
         if (show) {
+            loaded = false
             apps = withContext(Dispatchers.IO) { ColorDictProtocol.queryApps(context) }
+            loaded = true
         }
     }
     val geometry = if (gravity != null && height != null && width != null) {
@@ -64,7 +69,16 @@ fun ExternalDictSheet(
         onDismissRequest = onDismissRequest,
         title = stringResource(R.string.external_dict),
     ) {
-        if (apps.isEmpty()) {
+        if (!loaded) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator()
+            }
+        } else if (apps.isEmpty()) {
             AppText(
                 text = stringResource(R.string.external_dict_empty),
                 style = LegadoTheme.typography.bodyMedium,
