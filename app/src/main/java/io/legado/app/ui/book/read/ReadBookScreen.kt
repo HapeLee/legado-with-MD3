@@ -934,13 +934,10 @@ private fun ReadBookSheetContent(
                         }
                         val context = androidx.compose.ui.platform.LocalContext.current
                         ChangeChapterSourceSheet(
-                            state = viewModel.uiState.collectAsStateWithLifecycle().value,
+                            uiState = viewModel.uiState,
                             onIntent = viewModel::onIntent,
                             show = showSheet && sheetsVisible,
                             onDismissRequest = { showSheet = false },
-                            onAnimationFinish = {
-                                if (!showSheet) onIntent(ReadBookIntent.SetActiveSheet(null))
-                            },
                             bookScoreFlow = viewModel::bookScoreFlow,
                             onBookScoreClick = viewModel::onBookScoreClick,
                             onEditSource = { sourceUrl ->
@@ -963,6 +960,9 @@ private fun ReadBookSheetContent(
 
                                     is io.legado.app.ui.book.changesource.ChangeChapterSourceEffect.ShowToast -> {
                                         context.toastOnUi(effect.message)
+                                    }
+                                    is io.legado.app.ui.book.changesource.ChangeChapterSourceEffect.ShowToastResource -> {
+                                        context.toastOnUi(context.getString(effect.messageRes))
                                     }
 
                                     is io.legado.app.ui.book.changesource.ChangeChapterSourceEffect.Dismiss -> {
@@ -989,6 +989,7 @@ private fun ReadBookSheetContent(
                     if (changeSourceBook != null) {
                         ChangeSourceSheet(
                             show = sheetsVisible,
+                            sessionActive = true,
                             oldBook = changeSourceBook,
                             fromReadBookActivity = true,
                             allowAddAsNew = false,

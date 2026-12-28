@@ -172,13 +172,32 @@ class ChangeSourceSearchSessionManagerTest {
     }
 
     @Test
-    fun `book and chapter session keys ignore current source url and author prefix`() {
-        val a = changeSourceBookSessionKey(" 星海归途 ", "作者：测试作者")
-        val b = changeSourceBookSessionKey("星海归途", "测试作者")
-        assertEquals(a, b)
-        val c1 = changeSourceChapterSessionKey("星海归途", "作者：测试作者", 9, " 第109章 远行 ")
-        val c2 = changeSourceChapterSessionKey("星海归途", "测试作者", 9, "第109章 远行")
-        assertEquals(c1, c2)
+    fun `same title copies own different rows active origins and pause states`() = runBlocking {
+        val a = Book(name = "book", author = "writer", bookUrl = "book/A", origin = "first")
+        val b = a.copy(bookUrl = "book/a", origin = "second")
+        val manager = manager(object : SearchRepository by unused<SearchRepository>() {
+            override suspend fun findChangeSourceBooks(
+                name: String, author: String, screenKey: String, group: String,
+            ): List<SearchBook> = awaitCancellation()
+        })
+        val key = changeSourceBookSessionKey(a)
+        assertNotEquals(key, changeSourceBookSessionKey(a.copy(bookUrl = b.bookUrl)))
+        assertNotEquals(key, changeSourceBookSessionKey(a.copy(type = io.legado.app.constant.BookType.audio)))
+        val otherKey = changeSourceChapterSessionKey(b, 9, "chapter")
+        val first = manager.getOrCreateSession(key, a, a.name, a.author, true)
+        val second = manager.getOrCreateSession(otherKey, b, b.name, b.author, true, 9, "chapter")
+        try {
+            first.put(SearchBook(origin = "s", bookUrl = "b"), null)
+            manager.pause(key)
+            assertEquals(1, first.state.value.results.size)
+            assertTrue(second.state.value.results.isEmpty())
+            assertFalse(second.state.value.isPaused)
+            assertEquals(a.origin, first.activeOrigin)
+            assertEquals(b.origin, second.activeOrigin)
+        } finally {
+            manager.clearSession(key)
+            manager.clearSession(otherKey)
+        }
     }
 
     @Test
@@ -195,8 +214,8 @@ class ChangeSourceSearchSessionManagerTest {
             }
         })
         val book = Book(name = "book", author = "writer", origin = "default", bookUrl = "one")
-        val bookKey = changeSourceBookSessionKey(book.name, book.author)
-        val chapterKey = changeSourceChapterSessionKey(book.name, book.author, 1, "second")
+        val bookKey = changeSourceBookSessionKey(book)
+        val chapterKey = changeSourceChapterSessionKey(book, 1, "second")
         val scan = manager.getOrCreateSession(bookKey, book, book.name, book.author, true)
         withTimeout(5000) { started.await() }
         val job = checkNotNull(scan.job)
@@ -207,7 +226,7 @@ class ChangeSourceSearchSessionManagerTest {
             assertTrue(manager.stateFlow(bookKey).value.isPaused)
             manager.resume(bookKey)
             assertFalse(manager.stateFlow(chapterKey).value.isPaused)
-            val nextKey = changeSourceChapterSessionKey(book.name, book.author, 2, "third")
+            val nextKey = changeSourceChapterSessionKey(book, 2, "third")
             manager.getOrCreateSession(nextKey, book, book.name, book.author, true, 2, "third")
             assertSame(job, scan.job)
             assertTrue(job.isActive)
@@ -244,8 +263,8 @@ class ChangeSourceSearchSessionManagerTest {
             ChangeSourceValidSourceCache(temp.root.resolve("history.json")),
         )
         val book = Book(name = "novel", origin = "a", author = "writer", bookUrl = "a/book")
-        val chapterKey = changeSourceChapterSessionKey(book.name, book.author, 3, "chapter")
-        val bookKey = changeSourceBookSessionKey(book.name, book.author)
+        val chapterKey = changeSourceChapterSessionKey(book, 3, "chapter")
+        val bookKey = changeSourceBookSessionKey(book)
         settings.currentSettings = ChangeSourceSettings(searchScope = "a::a,b::b")
         val runtime = manager.getOrCreateSession(
             chapterKey, book, book.name, book.author, true, 3, "chapter", activeOrigin = "b",
@@ -305,7 +324,7 @@ class ChangeSourceSearchSessionManagerTest {
         assertEquals(234, chapter.state.value.results.single().book.chapterWordCount)
         assertEquals(-1, persisted.single().chapterWordCount)
         assertEquals(null, persisted.single().chapterWordCountText)
-        runtime.select(chapter.key, second.copy(mode = ChapterMatchMode.PROGRESS))
+        runtime.select(chapter.key, second.copy(mode = ChapterMatchMode.TITLE))
         assertEquals(-1, chapter.rows.snapshot().single().book.chapterWordCount)
     }
 
@@ -322,17 +341,21 @@ class ChangeSourceSearchSessionManagerTest {
                 return emptyList()
             }
         })
-        val key = changeSourceBookSessionKey("星海归途", "测试作者")
+        val oldBook = Book(bookUrl = "old-source")
+        val newBook = Book(bookUrl = "new-source")
+        val key = changeSourceBookSessionKey(newBook)
         val runtime = manager.getOrCreateSession(
-            key, Book(bookUrl = "old-source"), "星海归途", "测试作者", false,
+            changeSourceBookSessionKey(oldBook), oldBook, "星海归途", "测试作者", false,
         )
         withTimeout(5000) { started.await() }
         val scanningJob = checkNotNull(runtime.job)
         assertTrue(runtime.state.value.isSearching)
 
         // 切源后同一本书以新 bookUrl 重新打开：应接回原会话并更新当前书籍引用，不取消扫描。
+        manager.reassign(oldBook, newBook)
+        assertFalse(manager.hasSession(changeSourceBookSessionKey(oldBook)))
         val reopened = manager.getOrCreateSession(
-            key, Book(bookUrl = "new-source"), "星海归途", "作者：测试作者", true,
+            key, newBook, "星海归途", "作者：测试作者", true,
         )
         assertSame(runtime, reopened)
         assertEquals("new-source", runtime.oldBook.bookUrl)
@@ -376,6 +399,70 @@ class ChangeSourceSearchSessionManagerTest {
         release.complete(Unit)
         withTimeout(5000) { jobs.forEach { it.join() } }
         assertEquals(6, sessions.count { manager.hasSession(it.key) })
+    }
+
+    @Test
+    fun `only confirmed empty origins are removed from results and storage`() = runTest {
+        val deleted = mutableListOf<String>()
+        val manager = manager(object : SearchRepository by unused<SearchRepository>() {
+            override suspend fun deleteSearchBooks(books: List<SearchBook>) {
+                deleted.addAll(books.map { it.origin })
+            }
+        })
+        val runtime = ChangeSourceSearchSessionManager.SessionRuntime(
+            "book:test", Book(), "book", "", false, null, null,
+        )
+        listOf("unknown", "empty").forEach { runtime.put(SearchBook(origin = it, bookUrl = it), null) }
+        manager.collectSearchEvents(runtime, flow {
+            emit(ChangeSourceSearchEvent.Progress(1, 2, 0, "unknown", "unknown"))
+            emit(ChangeSourceSearchEvent.SourceResolved("empty", SourceSearchOutcome.NOT_FOUND))
+            emit(ChangeSourceSearchEvent.Progress(2, 2, 0, "empty", "empty"))
+            emit(ChangeSourceSearchEvent.Finished(true))
+        }, tracker = ChangeSourceSearchSessionManager.ScanTracker())
+        assertEquals(listOf("empty"), deleted)
+        assertEquals("unknown", runtime.state.value.results.single().book.origin)
+    }
+
+    @Test
+    fun `late event from cancelled scan cannot publish or save after immediate restart`() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val saved = CopyOnWriteArrayList<String>()
+        val manager = manager(object : SearchRepository by unused<SearchRepository>() {
+            override suspend fun findChangeSourceBooks(
+                name: String, author: String, screenKey: String, group: String,
+            ): List<SearchBook> = awaitCancellation()
+            override suspend fun getBookSourcePart(sourceUrl: String): BookSourcePart? = awaitCancellation()
+            override suspend fun saveSearchBooks(books: List<SearchBook>) {
+                saved.addAll(books.map { it.origin })
+            }
+        })
+        val book = Book(bookUrl = "one")
+        val key = changeSourceBookSessionKey(book)
+        val runtime = manager.getOrCreateSession(key, book, "book", "", false)
+        try {
+            withTimeout(5_000) {
+                // 单独持有回调协程，模拟底层请求忽略取消、在下一轮启动后才交付。
+                val delayed = launch {
+                    manager.collectSearchEvents(runtime, flow {
+                        entered.complete(Unit)
+                        release.await()
+                        emit(ChangeSourceSearchEvent.Result(SearchBook(origin = "late"), book, null))
+                    })
+                }
+                entered.await()
+                manager.cancel(key)
+                manager.startSearch(key, "next")
+                release.complete(Unit)
+                delayed.join()
+                assertTrue(delayed.isCancelled)
+                assertTrue(saved.isEmpty())
+                assertTrue(runtime.main.rows.snapshot().isEmpty())
+                assertTrue(runtime.state.value.isSearching)
+            }
+        } finally {
+            manager.clearSession(key)
+        }
     }
 
     @Test

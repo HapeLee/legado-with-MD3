@@ -56,7 +56,7 @@ import io.legado.app.ui.book.changesource.ChangeBookSourceEffect
 import io.legado.app.ui.book.changesource.ChangeSourceMigrationOptionsSheet
 import io.legado.app.ui.book.changesource.ChangeSourceRow
 import io.legado.app.ui.book.changesource.buildChangeSourceMenu
-import io.legado.app.ui.book.changesource.changeSourceBookIdentity
+import io.legado.app.ui.book.changesource.changeSourceBookSessionKey
 import io.legado.app.ui.book.search.ScopeSelectSheet
 import io.legado.app.ui.main.MainActivity
 import io.legado.app.ui.theme.LegadoTheme
@@ -117,13 +117,15 @@ internal fun ChangeSourceProgress(
         Spacer(Modifier.height(8.dp))
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        val sourceCountText = "书源 $total"
+        val sourceCountText = stringResource(R.string.change_source_count, total)
         if (onToggleSelected != null) {
             SmallPlainButton(
                 onClick = onToggleSelected,
                 text = sourceCountText,
                 contentColor = LegadoTheme.colorScheme.primary,
-                contentDescription = if (showingSelected) "返回上次浏览位置" else "跳转到当前选中书源",
+                contentDescription = stringResource(
+                    if (showingSelected) R.string.change_source_return else R.string.change_source_jump
+                ),
             )
         } else {
             AppText(
@@ -133,13 +135,9 @@ internal fun ChangeSourceProgress(
             )
         }
         Spacer(Modifier.width(8.dp))
-        val summaryText = buildString {
-            if (paused) append("已暂停 · ")
-            append("已搜索 ").append(processed).append('/').append(total)
-            append(" · 找到 ").append(count)
-        }
+        val summaryText = stringResource(R.string.change_source_summary, processed, total, count)
         AppText(
-            text = summaryText,
+            text = if (paused) "${stringResource(R.string.download_paused)} · $summaryText" else summaryText,
             style = LegadoTheme.typography.bodySmall,
             color = LegadoTheme.colorScheme.onSurfaceVariant,
         )
@@ -336,7 +334,7 @@ fun ChangeSourceSheet(
     editedSourceUrl: String? = null,
     onSourceEditHandled: (String) -> Unit = {},
     viewModel: ChangeBookSourceComposeViewModel = koinViewModel(
-        key = "source-${changeSourceBookIdentity(oldBook.name, oldBook.author)}"
+        key = "source-${changeSourceBookSessionKey(oldBook)}"
     ),
     sessionActive: Boolean = show,
 ) {
@@ -442,8 +440,8 @@ fun ChangeSourceSheet(
             },
             onError = {
                 loadingAction = false
-                AppLog.put("${if (replace) "换源" else "添加书籍"}获取目录出错\n${it.localizedMessage}", it, true)
-                context.toastOnUi(if (replace) "换源失败" else "添加书籍失败")
+                AppLog.put("${context.getString(R.string.error_load_toc)}\n${it.localizedMessage}", it, true)
+                context.toastOnUi(context.getString(if (replace) R.string.change_source_failed else R.string.add_book_failed))
             }
         )
     }
@@ -516,6 +514,7 @@ fun ChangeSourceSheet(
                 icon = Icons.Default.MoreVert,
                 contentDescription = stringResource(R.string.more_menu),
                 menu = buildChangeSourceMenu(
+                    resolve = context::getString,
                     checkAuthor = checkAuthor,
                     loadInfo = loadInfo,
                     loadToc = loadToc,
@@ -746,7 +745,7 @@ fun ChangeSourceSheet(
     )
     ChangeSourceMigrationOptionsSheet(
         show = showMigrationOptions,
-        title = "换源选项",
+        title = stringResource(R.string.change_source_options),
         initialOptions = settings.migrationOptions(),
         onDismissRequest = { showMigrationOptions = false },
         onConfirm = { options ->

@@ -581,6 +581,7 @@ val appModule = module {
     singleOf(::ChangeSourceSearchUseCase)
     single { io.legado.app.ui.book.changesource.ChangeSourceValidSourceCache(get<Context>()) }
     singleOf(::ChangeSourceSearchSessionManager)
+    single<io.legado.app.domain.usecase.ChangeSourceSessionMigration> { get<ChangeSourceSearchSessionManager>() }
     singleOf(::GetChapterContentUseCase)
     singleOf(::CheckBookContentQualityUseCase)
     singleOf(::AiToolAwareGenerationUseCase)

@@ -12,6 +12,6 @@ enum class ChapterMatchMode(val value: Int) {
     TITLE(1);
 
     companion object {
-        fun of(value: Int) = entries.firstOrNull { it.value == value } ?: TITLE
+        fun of(value: Int) = entries.firstOrNull { it.value == value } ?: PROGRESS
     }
 }

@@ -27,9 +27,7 @@ data class ChapterMatchResult(
 object ChapterTitleMatcher {
 
     private const val ACCEPT_SCORE = 0.62
-    private const val SAME_NUMBER_FLOOR = 0.78
-    private const val SAME_NUMBER_WITH_BODY_BONUS = 0.55
-    private const val SAME_NUMBER_RANK_BONUS = 0.14
+    private const val SAME_NUMBER_RANK_BONUS = 0.08
     private const val SAME_SPECIAL_NUMBER_RANK_BONUS = 0.10
     private const val PROGRESS_RANK_BONUS = 0.06
 
@@ -123,7 +121,6 @@ object ChapterTitleMatcher {
         val oldNumber = parseChapterNumber(oldTitle)
         val oldBody = extractTitleBody(oldTitle)
         val oldRawBody = extractTitleBody(oldTitle, stripBrackets = false)
-        val oldFull = normalizeText(oldTitle)
         if (oldBody.isEmpty() && oldNumber == null) return null
 
         val newSize = newChapterList.size
@@ -144,34 +141,15 @@ object ChapterTitleMatcher {
 
         newChapterList.forEachIndexed { index, chapter ->
             val title = chapter.title
-            val candidateNumber = parseChapterNumber(title)
             val candidateBody = extractTitleBody(title)
-            val candidateFull = normalizeText(title)
-
-            val score = if (oldFull.isNotEmpty() && oldFull == candidateFull) {
-                1.0
-            } else {
-                val bodySimilarity =
-                    if (oldBody.isNotEmpty() && candidateBody.isNotEmpty()) {
-                        similarity(oldBody, candidateBody)
-                    } else {
-                        0.0
-                    }
-                var value = bodySimilarity
-                if (oldNumber != null && oldNumber > 0 && candidateNumber == oldNumber) {
-                    value = max(
-                        value,
-                        if (bodySimilarity >= 0.25) {
-                            bodySimilarity + (1.0 - bodySimilarity) * SAME_NUMBER_WITH_BODY_BONUS
-                        } else {
-                            SAME_NUMBER_FLOOR
-                        },
-                    )
-                }
-                value
-            }
-
+            // 无共同字符的标题，编辑相似度和 Dice 均为零，不建立二元组或距离矩阵。
+            if (oldBody.isNotEmpty() && candidateBody.none { it in oldBody }) return@forEachIndexed
+            if (oldBody.isEmpty() && candidateBody.isNotEmpty()) return@forEachIndexed
+            val score = if (oldBody.isEmpty()) 1.0 else similarity(oldBody, candidateBody)
             if (score < ACCEPT_SCORE) return@forEachIndexed
+            val candidateNumber = parseChapterNumber(title)
+            // 只有两侧均为纯序号时才允许按序号单独准入；否则序号只影响排序。
+            if (oldBody.isEmpty() && (oldNumber == 0 || candidateNumber != oldNumber)) return@forEachIndexed
 
             val sameNumberBonus = when {
                 oldNumber != null && oldNumber > 0 && candidateNumber == oldNumber ->

@@ -20,10 +20,18 @@ internal object ChangeSourceChapterRequests {
     private const val MAX_LENGTH = 50_000
     private val lifetime = TimeUnit.MINUTES.toNanos(5)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + PreviewChapterContent)
-    private data class Key(
+    internal data class Key(
         val origin: String, val revision: Long, val rule: Int, val bookUrl: String,
         val chapterUrl: String, val index: Int, val next: String?, val theme: String?,
+        val bookVariable: String?, val chapterVariable: String?, val chapterTitle: String,
+        val resourceUrl: String?, val baseUrl: String,
     )
+    internal fun key(source: BookSource, book: Book, chapter: BookChapter, next: String?, theme: String?) =
+        Key(
+            source.bookSourceUrl, source.lastUpdateTime, source.ruleContent.hashCode(), book.bookUrl,
+            chapter.url, chapter.index, next, theme,
+            book.variable, chapter.variable, chapter.title, chapter.resourceUrl, chapter.baseUrl,
+        )
     private class Flight(val task: Deferred<ChapterContentResult>) {
         var waiters = 0
         var cacheable = true
@@ -45,10 +53,7 @@ internal object ChangeSourceChapterRequests {
         reuse: Boolean = true,
     ): ChapterContentResult {
         currentCoroutineContext().ensureActive()
-        val key = Key(
-            source.bookSourceUrl, source.lastUpdateTime, source.ruleContent.hashCode(), book.bookUrl,
-            chapter.url, chapter.index, next, ChapterCacheTheme.current(source)?.fingerprint,
-        )
+        val key = key(source, book, chapter, next, ChapterCacheTheme.current(source)?.fingerprint)
         val flight = synchronized(pending) {
             // 恢复缺少原稿时必须取新正文，但可加入尚未完成的同章请求。
             val existing = pending[key]

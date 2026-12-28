@@ -69,6 +69,10 @@ enum class BatchChangeSourcePreviewStatus {
     Skipped,
 }
 
+fun interface ChangeSourceSessionMigration {
+    suspend fun reassign(oldBook: Book, newBook: Book)
+}
+
 class ChangeBookSourceUseCase(
     private val database: AppDatabase,
     private val bookDao: BookDao,
@@ -77,6 +81,7 @@ class ChangeBookSourceUseCase(
     private val readSettingsGateway: ReadSettingsGateway,
     private val readRecordRepository: ReadRecordRepository,
     private val changeSourceSettingsGateway: ChangeSourceSettingsGateway,
+    private val sessionMigration: ChangeSourceSessionMigration,
 ) {
 
     fun applyMigration(
@@ -119,6 +124,8 @@ class ChangeBookSourceUseCase(
             // 旧书已从书架删除，它的阅读会话必须跟着改挂到新副本，否则新副本的时长会从零开始。
             readRecordRepository.reassignBookReadSessions(oldBook, newBook)
         }
+        // 只有书架事务成功才迁移搜索；预览、添加为新书或换源失败均不能复用另一册的会话。
+        sessionMigration.reassign(oldBook, newBook)
         if (options.migrateChapters) {
             ReadBook.onChapterListUpdated(newBook, oldBookUrl)
         }

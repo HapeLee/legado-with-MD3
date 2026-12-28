@@ -1,5 +1,6 @@
 package io.legado.app.ui.book.changesource
 
+import io.legado.app.R
 import io.legado.app.domain.model.ChapterMatchMode
 import io.legado.app.domain.model.ChangeSourceSortMode
 import org.junit.Assert.assertEquals
@@ -13,6 +14,13 @@ class ChangeSourceMenuTest {
         var chosenSort: ChangeSourceSortMode? = null
         var chosenMatch: ChapterMatchMode? = null
         val menu = buildChangeSourceMenu(
+            resolve = { id ->
+                when (id) {
+                    R.string.change_source_sort -> "Sort %s"
+                    R.string.change_source_match -> "Match %s"
+                    else -> id.toString()
+                }
+            },
             checkAuthor = false,
             loadInfo = false,
             loadToc = false,
@@ -35,9 +43,10 @@ class ChangeSourceMenuTest {
         )
 
         val sort = menu.single { it.id == "sort" }
-        assertEquals("排序：字数从多到少", sort.label)
+        assertEquals("Sort ${R.string.change_source_word_desc}", sort.label)
         assertEquals(
-            listOf("默认规则", "字数从多到少", "延时从少到多", "名称 A-Z"),
+            listOf(R.string.sort_default, R.string.change_source_word_desc,
+                R.string.change_source_delay_asc, R.string.sort_name_asc).map { it.toString() },
             sort.children.map { it.label },
         )
         assertEquals(
@@ -47,12 +56,13 @@ class ChangeSourceMenuTest {
         assertEquals(1, sort.children.count { it.checked == true })
 
         val chapterMatch = menu.single { it.id == "chapter_match" }
-        assertEquals("章节对齐：目录进度", chapterMatch.label)
-        assertEquals(listOf("目录进度", "章节标题"), chapterMatch.children.map { it.label })
+        assertEquals("Match ${R.string.change_source_toc_progress}", chapterMatch.label)
+        assertEquals(listOf(R.string.change_source_toc_progress.toString(), R.string.event_chapter_title.toString()),
+            chapterMatch.children.map { it.label })
         assertEquals(1, chapterMatch.children.count { it.checked == true })
 
-        sort.children.single { it.label == "延时从少到多" }.onClick()
-        chapterMatch.children.single { it.label == "章节标题" }.onClick()
+        sort.children.single { it.label == R.string.change_source_delay_asc.toString() }.onClick()
+        chapterMatch.children.single { it.label == R.string.event_chapter_title.toString() }.onClick()
         assertEquals(ChangeSourceSortMode.RESPOND_TIME_ASC, chosenSort)
         assertEquals(ChapterMatchMode.TITLE, chosenMatch)
 

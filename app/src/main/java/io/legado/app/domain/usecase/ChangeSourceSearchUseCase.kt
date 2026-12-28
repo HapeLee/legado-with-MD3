@@ -149,7 +149,7 @@ class ChangeSourceSearchUseCase(
                 .flatMapMerge(concurrency) { part ->
                     flow sourceFlow@{
                         control.awaitResumed()
-                        val source = gateway.getBookSource(part.bookSourceUrl)
+                        val source = runSource(failureLogged) { gateway.getBookSource(part.bookSourceUrl) }
                         if (source == null) {
                             if (part.bookSourceUrl == activeOrigin) first.complete(Unit)
                             emit(

@@ -37,9 +37,8 @@ class GetChapterContentUseCase(
     ): String {
         val bookSource = bookSourceDao.getBookSource(book.origin)
             ?: throw NoStackTraceException("书源不存在")
-        val result = ChangeSourceChapterRequests.get(bookSource, book, chapter, nextChapterUrl)
-        result.requireCurrentTheme(bookSource)
-        return result.content
+        // 文本预览和质量检测无需写入主题缓存，沿用 WebBook 的文本入口容错。
+        return ChangeSourceChapterRequests.get(bookSource, book, chapter, nextChapterUrl).content
     }
 
     /**

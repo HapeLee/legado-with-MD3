@@ -192,6 +192,7 @@ class ReadBookLoadDelegateProgressUploadTest {
             changeBookSourceUseCase = ChangeBookSourceUseCase(
                 appDb, appDb.bookDao, appDb.bookChapterDao, unused(), readSettings,
                 ReadRecordRepository(appDb.readRecordDao, appDb, settings),
+                unused(), unused(),
             ),
             getReadingProgressUseCase = GetReadingProgressUseCase(gateway),
             uploadReadingProgressUseCase = UploadReadingProgressUseCase(gateway),

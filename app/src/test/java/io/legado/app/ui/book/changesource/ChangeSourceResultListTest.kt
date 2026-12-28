@@ -114,7 +114,9 @@ class ChangeSourceResultListTest {
             respondTime = 321,
         )
         val state = MutableStateFlow(
-            ChangeChapterSourceUiState(searchResults = persistentListOf(ChangeSourceRow(book)))
+            ChangeChapterSourceUiState(
+                searchResults = persistentListOf(ChangeSourceRow(book)), loadToc = true, loadWordCount = true,
+            )
         )
         compose.setContent {
             AppTheme(AppUiConfiguration(appShell = AppShellSettings(composeEngine = "material"))) {

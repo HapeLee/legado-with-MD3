@@ -52,12 +52,12 @@ internal fun Preferences.toChangeSourceSettings() = ChangeSourceSettings(
     coverSearchScope = compatDsString(LocalPreferencesKeys.CHANGE_COVER_SEARCH_SCOPE.name).orEmpty(),
     checkAuthor = compatDsBoolean(LocalPreferencesKeys.CHANGE_SOURCE_CHECK_AUTHOR.name) ?: false,
     loadInfo = compatDsBoolean(LocalPreferencesKeys.CHANGE_SOURCE_LOAD_INFO.name) ?: false,
-    loadToc = compatDsBoolean(LocalPreferencesKeys.CHANGE_SOURCE_LOAD_TOC.name) ?: true,
+    loadToc = compatDsBoolean(LocalPreferencesKeys.CHANGE_SOURCE_LOAD_TOC.name) ?: false,
     loadWordCount = compatDsBoolean(LocalPreferencesKeys.CHANGE_SOURCE_LOAD_WORD_COUNT.name) ?: false,
     chapterMatchMode = compatDsString(KEY_CHAPTER_MATCH_MODE)
         ?.toIntOrNull()
         ?.let(ChapterMatchMode::of)
-        ?: ChapterMatchMode.TITLE,
+        ?: ChapterMatchMode.PROGRESS,
     sortMode = compatDsString(KEY_SORT_MODE)
         ?.toIntOrNull()
         ?.let(ChangeSourceSortMode::of)

@@ -64,11 +64,13 @@ class ToggleActionMenuContractTest {
             )
             assertFalse("${target.path} 仍自己搭菜单入口", source.contains("AppActionMenu("))
             assertTrue("${target.path} 未走声明式操作槽", source.contains("startSheetAction"))
+            val shared = target.path == CHANGE_SOURCE || target.path == CHANGE_CHAPTER_SOURCE
             assertTrue(
                 "${target.path} 未用 SheetMenuAction.checked 表达独立开关",
-                source.contains("checked = "),
+                (if (shared) sourceOf(CHANGE_MENU) else source).contains("checked = "),
             )
-            assertTrue("${target.path} 的菜单未挂在按钮上", source.contains("menu = persistentListOf("))
+            val builder = if (shared) "buildChangeSourceMenu" else "persistentListOf"
+            assertTrue("${target.path} 的菜单未挂在按钮上", source.contains("menu = $builder("))
             assertFalse(
                 "${target.path} 仍残留局部开合状态 ${target.localState}",
                 source.contains(target.localState),
@@ -105,6 +107,7 @@ class ToggleActionMenuContractTest {
             "io/legado/app/ui/book/read/sheet/ChangeChapterSourceSheet.kt"
         const val CHANGE_SOURCE =
             "io/legado/app/ui/widget/components/changeSource/ChangeSourceSheet.kt"
+        const val CHANGE_MENU = "io/legado/app/ui/book/changesource/ChangeSourceMenu.kt"
 
         val TARGETS = listOf(
             Target(CONTENT_EDIT, "menuExpanded"),
@@ -114,10 +117,9 @@ class ToggleActionMenuContractTest {
 
         val ACTIONS = mapOf(
             CONTENT_EDIT to listOf("reset_content", "body_only"),
-            CHANGE_CHAPTER_SOURCE to
+            CHANGE_MENU to
                 listOf("check_author", "load_info", "load_toc", "load_word_count"),
-            CHANGE_SOURCE to
-                listOf("check_author", "load_info", "load_toc", "load_word_count", "open_source_manage"),
+            CHANGE_SOURCE to listOf("open_source_manage"),
         )
     }
 }

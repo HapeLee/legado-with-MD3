@@ -138,9 +138,7 @@ class ChangeBookSourceComposeViewModel(
     private val scoreVersion = MutableStateFlow(0)
 
     fun initData(name: String, author: String, book: Book, fromReadBookActivity: Boolean) {
-        // 同一本书换源后 bookUrl/origin 会变化，会话身份必须按书名+作者稳定标识，
-        // 这样切换书源、从阅读页/详情页重新打开时都能接回进行中的搜索而不重搜。
-        val key = changeSourceBookSessionKey(name, author)
+        val key = changeSourceBookSessionKey(book)
         stateCollectJob?.cancel()
         sessionKey = key
         searchScope.update(changeSourceSettingsGateway.currentSettings.searchScope, postValue = false)
@@ -180,9 +178,8 @@ class ChangeBookSourceComposeViewModel(
         if (state.errorVersion > lastErrorVersion) {
             lastErrorVersion = state.errorVersion
             _effects.tryEmit(
-                ChangeBookSourceEffect.ShowMessage(
-                    state.errorMessage?.takeIf { it.isNotBlank() } ?: "换源搜索出错"
-                )
+                state.errorMessage?.takeIf { it.isNotBlank() }?.let(ChangeBookSourceEffect::ShowMessage)
+                    ?: ChangeBookSourceEffect.ShowMessageResource(R.string.change_source_search_failed)
             )
         }
     }
@@ -259,7 +256,7 @@ class ChangeBookSourceComposeViewModel(
             try {
                 if (book.isWebFile) {
                     val source = searchRepository.getBookSource(book.origin)
-                        ?: throw io.legado.app.exception.NoStackTraceException("书源不存在")
+                        ?: throw NoSuchElementException("Book source not found")
                     onMain { onSuccess(emptyList(), source) }
                     return@launch
                 }
@@ -378,7 +375,7 @@ class ChangeBookSourceComposeViewModel(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    io.legado.app.constant.AppLog.put("自动换源第 ${index + 1} 项获取目录失败", e)
+                    io.legado.app.constant.AppLog.put("Auto change source: TOC #${index + 1}", e)
                 }
             }
             _effects.tryEmit(

@@ -11,6 +11,7 @@ import io.legado.app.domain.gateway.DownloadCacheSettingsGateway
 import io.legado.app.domain.model.BookSearchScope
 import io.legado.app.domain.model.settings.ChangeSourceSettings
 import io.legado.app.domain.model.settings.DownloadCacheSettings
+import io.legado.app.model.webBook.ChangeSourceChapterRequests
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
@@ -20,11 +21,25 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
 
 class ChangeSourceSearchEventTest {
+    @Test
+    fun `chapter request identity includes variables from both book and chapter`() {
+        val source = BookSource(bookSourceUrl = "origin")
+        val book = Book(bookUrl = "book")
+        val chapter = BookChapter(url = "chapter")
+        fun key() = ChangeSourceChapterRequests.key(source, book, chapter, null, null)
+        val plain = key()
+        book.variable = "one"
+        val customized = key()
+        assertNotEquals(plain, customized)
+        chapter.variable = "two"
+        assertNotEquals(customized, key())
+    }
 
     @Test
     fun `active origin precedes all historical groups but never expands source scope`() {
@@ -147,7 +162,12 @@ class ChangeSourceSearchEventTest {
     @Test
     fun `sources removed during a scan still advance progress to the total`() = runBlocking {
         val parts = listOf("first", "second").map { BookSourcePart(bookSourceUrl = it) }
-        val events = refreshUseCase { null }.search("book", "", parts, Book(), false).toList()
+        val events = refreshUseCase {
+            if (it == "first") throw java.io.IOException("source lookup")
+            null
+        }.search("book", "", parts, Book(), false).toList()
+        assertEquals(emptyList<ChangeSourceSearchEvent.SourceResolved>(),
+            events.filterIsInstance<ChangeSourceSearchEvent.SourceResolved>())
         val progress = events.filterIsInstance<ChangeSourceSearchEvent.Progress>()
         assertEquals(listOf(1, 2), progress.map { it.processedSources })
         assertEquals(setOf("first", "second"), progress.map { it.sourceUrl }.toSet())

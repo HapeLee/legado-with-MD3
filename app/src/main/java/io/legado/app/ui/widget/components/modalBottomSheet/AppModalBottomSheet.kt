@@ -463,6 +463,7 @@ fun AppModalBottomSheet(
                                         startAction = startSlot,
                                         endAction = endSlot,
                                         contentPaddingEnabled = contentPaddingEnabled,
+                                        measureActions = compactMotion,
                                     ) { text ->
                                         Text(
                                             text = text,
@@ -472,6 +473,7 @@ fun AppModalBottomSheet(
                                             textAlign = TextAlign.Center,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
+                                            modifier = if (compactMotion) Modifier else Modifier.padding(horizontal = 56.dp),
                                         )
                                     }
 
@@ -495,13 +497,31 @@ private fun SheetHeader(
     startAction: @Composable (() -> Unit)?,
     endAction: @Composable (() -> Unit)?,
     contentPaddingEnabled: Boolean,
+    measureActions: Boolean,
     titleContent: @Composable (String) -> Unit,
 ) {
     if (title.isNullOrEmpty() && startAction == null && endAction == null) return
+    val header = Modifier.fillMaxWidth().padding(bottom = 16.dp)
+    if (!measureActions) {
+        Box(modifier = header, contentAlignment = Alignment.Center) {
+            if (startAction != null) {
+                Box(
+                    Modifier.align(Alignment.CenterStart)
+                        .let { if (contentPaddingEnabled) it else it.padding(start = 16.dp) }
+                ) { startAction() }
+            }
+            if (!title.isNullOrEmpty()) titleContent(title)
+            if (endAction != null) {
+                Box(
+                    Modifier.align(Alignment.CenterEnd)
+                        .let { if (contentPaddingEnabled) it else it.padding(end = 16.dp) }
+                ) { endAction() }
+            }
+        }
+        return
+    }
     Layout(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 16.dp),
+        modifier = header,
         content = {
             Box {
                 if (startAction != null) {
@@ -569,7 +589,7 @@ private fun declarativeSheetHeader(
     endActions.none { it.menu.isNotEmpty() }
 
 /**
- * 一至多颗声明式操作。多颗之间保留 8dp 间距，避免按钮紧贴难以区分和点击。
+ * 一至多颗声明式操作。单颗不加额外间距，多颗按 4dp 紧凑排列——与各引擎顶栏按钮的间距口径一致。
  */
 @Composable
 private fun SheetActions(actions: List<SheetAction>) {
@@ -578,7 +598,7 @@ private fun SheetActions(actions: List<SheetAction>) {
         return
     }
     Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         actions.forEach { SheetActionButton(it) }

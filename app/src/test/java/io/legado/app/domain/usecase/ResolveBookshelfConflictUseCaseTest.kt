@@ -60,6 +60,7 @@ class ResolveBookshelfConflictUseCaseTest {
                 readSettingsGateway = StubReadSettingsGateway(),
                 readRecordRepository = readRecordRepository,
                 changeSourceSettingsGateway = io.legado.app.data.repository.ChangeSourceSettingsRepository(),
+                sessionMigration = ChangeSourceSessionMigration { _, _ -> },
             ),
         )
     }

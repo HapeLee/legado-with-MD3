@@ -50,7 +50,7 @@ data class SheetMenuAction(
     val checked: Boolean? = null,
     val enabled: Boolean = true,
     val icon: ImageVector? = null,
-    /** 非空时此项作为二级菜单入口，点击由各引擎原生展开子项，不触发 [onClick]。 */
+    /** 非空时此项作为二级菜单入口，不支持级联的引擎沿用缩进子项。 */
     val children: ImmutableList<SheetMenuAction> = persistentListOf(),
     /** 在此项前插入一条分段线；用于把排序/章节对齐与普通开关分组。 */
     val dividerBefore: Boolean = false,

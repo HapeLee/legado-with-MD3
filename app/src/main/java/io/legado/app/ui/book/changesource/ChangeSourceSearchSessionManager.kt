@@ -2,6 +2,7 @@ package io.legado.app.ui.book.changesource
 
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.AppPattern
+import io.legado.app.constant.BookType
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
@@ -16,6 +17,7 @@ import io.legado.app.domain.usecase.BookSearchControl
 import io.legado.app.domain.usecase.ChangeSourceCatalog
 import io.legado.app.domain.usecase.ChangeSourceSearchEvent
 import io.legado.app.domain.usecase.ChangeSourceSearchUseCase
+import io.legado.app.domain.usecase.ChangeSourceSessionMigration
 import io.legado.app.domain.usecase.SourceSearchOutcome
 import io.legado.app.model.webBook.ChangeSourceChapterRequests
 import kotlinx.collections.immutable.ImmutableList
@@ -26,7 +28,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -39,30 +40,24 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
-/**
- * 换源会话按“书名 + 作者”标识同一本书，而不是按当前书源的 bookUrl。
- * 换源后新旧书籍的 bookUrl/origin 会变化，但同一本书的搜索进度和结果必须继续沿用，
- * 不能因为切换书源或从不同入口重新打开面板就重新开始一轮扫描。
- */
-internal fun changeSourceBookIdentity(bookName: String, author: String): String {
-    val cleanAuthor = author.replace(AppPattern.authorRegex, "")
-    return bookName.trim().lowercase() + "|" + cleanAuthor.trim().lowercase()
-}
-
-internal fun changeSourceBookSessionKey(bookName: String, author: String): String =
-    "book:${changeSourceBookIdentity(bookName, author)}"
+/** 书架主键区分同名副本。忽略临时阅读、更新失败等会改变的状态位。 */
+internal fun changeSourceBookSessionKey(book: Book): String =
+    "book:${book.type and BookType.allBookTypeLocal}:${book.origin.length}:${book.origin}${book.bookUrl}"
 
 internal fun changeSourceChapterSessionKey(
-    bookName: String,
-    author: String,
+    book: Book,
     chapterIndex: Int,
     chapterTitle: String,
-): String =
-    "chapter:${changeSourceBookIdentity(bookName, author)}:$chapterIndex:${chapterTitle.trim()}"
+): String {
+    val owner = changeSourceBookSessionKey(book)
+    return "chapter:$chapterIndex:${owner.length}:$owner:${chapterTitle.trim()}"
+}
 
 internal fun SearchBook.needsEnrichment(settings: ChangeSourceSettings): Boolean {
     val wantToc = settings.loadToc
@@ -86,7 +81,7 @@ internal data class MatchTarget(
     val mode: ChapterMatchMode,
 )
 
-internal class SourceView(val key: String, var target: MatchTarget) {
+internal class SourceView(var key: String, var target: MatchTarget) {
     val state = MutableStateFlow(ChangeSourceSearchSessionState(sessionKey = key))
     var rows = ChangeSourceResults()
 
@@ -126,11 +121,38 @@ class ChangeSourceSearchSessionManager(
     private val searchRepository: SearchRepository,
     private val changeSourceSettingsGateway: ChangeSourceSettingsGateway,
     private val validSourceCache: ChangeSourceValidSourceCache,
-) {
+) : ChangeSourceSessionMigration {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val sessions = ConcurrentHashMap<String, SessionRuntime>()
     private val sessionLock = Any()
     private val errorVersion = AtomicLong(0)
+    private val writes = Mutex()
+
+    override suspend fun reassign(oldBook: Book, newBook: Book) {
+        val oldKey = changeSourceBookSessionKey(oldBook)
+        val newKey = changeSourceBookSessionKey(newBook)
+        if (oldKey == newKey) return
+        withContext(Dispatchers.IO) {
+            writes.withLock {
+                synchronized(sessionLock) {
+                    sessions.remove(oldKey)?.let { runtime ->
+                        clearSession(newKey)
+                        synchronized(runtime) {
+                            runtime.key = newKey
+                            runtime.main.key = newKey
+                            runtime.chapter = null
+                            runtime.active = runtime.main
+                            runtime.oldBook = newBook
+                            runtime.activeOrigin = newBook.origin
+                            sessions[newKey] = runtime
+                            runtime.publishPending()
+                        }
+                    }
+                }
+                validSourceCache.reassign(oldKey, newKey)
+            }
+        }
+    }
 
     fun stateFlow(key: String): StateFlow<ChangeSourceSearchSessionState> {
         val runtime = session(key)
@@ -159,7 +181,7 @@ class ChangeSourceSearchSessionManager(
         synchronized(sessionLock) {
             // 一个书籍身份只拥有一个扫描。单章 key 仅标识一个独立的匹配视图。
             val ownerKey = if (key.startsWith(CHAPTER_KEY_PREFIX)) {
-                changeSourceBookSessionKey(bookName, bookAuthor)
+                changeSourceBookSessionKey(book)
             } else key
             val existing = sessions[ownerKey]
             val runtime = existing ?: SessionRuntime(
@@ -265,15 +287,14 @@ class ChangeSourceSearchSessionManager(
         currentCoroutineContext().ensureActive()
         val sources = selectedSources ?: changeSourceSearchUseCase.sources(searchScope)
         val allowed = sources.mapTo(hashSetOf()) { it.bookSourceUrl }
-        var removed = emptyList<SearchBook>()
         val parts = runtime.whileCurrent {
-            if (selectedSources != null) {
-                removed = removeResults(runtime) { it.origin in allowed }
-            } else {
+            if (selectedSources == null) {
                 if (reset) {
-                    if (force) removed = runtime.main.rows.snapshot().mapNotNull { it.book.takeIf { book -> book.origin in allowed } }
-                    runtime.main.rows = ChangeSourceResults()
-                    runtime.chapter?.rows = ChangeSourceResults()
+                    // 手动刷新保留旧结果，直到对应源明确返回未找到。
+                    if (!force || author != runtime.checkedAuthor) {
+                        runtime.main.rows = ChangeSourceResults()
+                        runtime.chapter?.rows = ChangeSourceResults()
+                    }
                     runtime.catalog = ChangeSourceCatalog()
                     runtime.completed.clear()
                     // Room 的旧结果没有章节身份，不能沿用上次的匹配或字数。
@@ -289,7 +310,6 @@ class ChangeSourceSearchSessionManager(
             runtime.publishPending()
             if (selectedSources != null) sources else sources.filterNot { it.bookSourceUrl in runtime.completed }
         }
-        if (removed.isNotEmpty()) searchRepository.deleteSearchBooks(removed)
         if (sources.isNotEmpty() && parts.isEmpty()) {
             runtime.whileCurrent {
                 runtime.status = runtime.status.copy(processedSources = sources.size, totalSources = sources.size)
@@ -298,46 +318,42 @@ class ChangeSourceSearchSessionManager(
         }
         val tracker = ScanTracker()
         val history = withContext(Dispatchers.IO) {
-            validSourceCache.getSearchHistory(runtime.bookName, runtime.bookAuthor)
+            writes.withLock { validSourceCache.getSearchHistory(runtime.key) }
         }
-        var completed = false
-        try {
-            val target = runtime.whileCurrent {
-                runtime.requestedSettings = settings
-                runtime.active.target.also { runtime.requestedTarget = it }
-            }
-            collectSearchEvents(
-                runtime = runtime,
-                events = changeSourceSearchUseCase.search(
-                    name = runtime.bookName,
-                    author = runtime.bookAuthor,
-                    parts = parts,
-                    oldBook = runtime.oldBook,
-                    fromReadBookActivity = target.useProgress,
-                    chapterIndex = target.index,
-                    chapterTitle = target.title,
-                    control = runtime.control,
-                    prioritizedSourceUrls = history.foundOrigins,
-                    deprioritizedSourceUrls = history.notFoundOrigins,
-                    activeOrigin = runtime.activeOrigin,
-                    settings = settings.copy(chapterMatchMode = target.mode),
-                    catalog = runtime.catalog,
-                ),
-                emptyScope = searchScope,
-                tracker = tracker,
-                target = target,
-                alreadyScanned = sources.size - parts.size,
-            )
-            completed = selectedSources == null
-        } finally {
-            if (completed || tracker.successfulOrigins.isNotEmpty() || tracker.notFoundOrigins.isNotEmpty()) {
-                withContext(NonCancellable + Dispatchers.IO) {
-                    validSourceCache.recordScanResult(
-                        runtime.bookName, runtime.bookAuthor,
-                        tracker.scannedOrigins, tracker.successfulOrigins, tracker.notFoundOrigins,
-                        removeMissing = completed,
-                    )
-                }
+        val target = runtime.whileCurrent {
+            runtime.requestedSettings = settings
+            runtime.active.target.also { runtime.requestedTarget = it }
+        }
+        collectSearchEvents(
+            runtime = runtime,
+            events = changeSourceSearchUseCase.search(
+                name = runtime.bookName,
+                author = runtime.bookAuthor,
+                parts = parts,
+                oldBook = runtime.oldBook,
+                fromReadBookActivity = target.useProgress,
+                chapterIndex = target.index,
+                chapterTitle = target.title,
+                control = runtime.control,
+                prioritizedSourceUrls = history.foundOrigins,
+                deprioritizedSourceUrls = history.notFoundOrigins,
+                activeOrigin = runtime.activeOrigin,
+                settings = settings.copy(chapterMatchMode = target.mode),
+                catalog = runtime.catalog,
+            ),
+            emptyScope = searchScope,
+            tracker = tracker,
+            target = target,
+            alreadyScanned = sources.size - parts.size,
+        )
+        val owner = currentCoroutineContext()[Job]
+        withContext(Dispatchers.IO) {
+            writes.withLock {
+                ensureActive()
+                if (runtime.job !== owner) return@withLock
+                validSourceCache.recordScanResult(
+                    runtime.key, tracker.successfulOrigins, tracker.notFoundOrigins,
+                )
             }
         }
     }
@@ -482,6 +498,11 @@ class ChangeSourceSearchSessionManager(
         target: MatchTarget = runtime.active.target,
         alreadyScanned: Int = 0,
     ) = coroutineScope {
+        val owner = if (trackProgress) runtime.job else runtime.enrichJob
+        fun checkOwner() {
+            val current = if (trackProgress) runtime.job else runtime.enrichJob
+            if (owner !== current) throw CancellationException("Superseded source scan")
+        }
         // 只合并已经就绪的事件，不等慢源凑批。Result 可能携带整份目录，不能用默认大缓冲。
         val queue = events.buffer(4).produceIn(this)
         var publisher: Job? = null
@@ -490,15 +511,13 @@ class ChangeSourceSearchSessionManager(
             val batch = arrayListOf(first)
             while (batch.size < 8) batch.add(queue.tryReceive().getOrNull() ?: break)
             val books = batch.mapNotNull { (it as? ChangeSourceSearchEvent.Result)?.searchBook }
-            if (books.isNotEmpty()) {
+            var removed = emptyList<SearchBook>()
+            runtime.whileCurrent {
+                checkOwner()
                 books.forEach {
                     it.normalizeLegacyChapterText()
                     it.releaseHtmlData()
                 }
-                searchRepository.saveSearchBooks(books.map { it.withoutChapter() })
-            }
-            var removed = emptyList<SearchBook>()
-            runtime.whileCurrent {
                 for (event in batch) {
                     when (event) {
                         is ChangeSourceSearchEvent.Started -> {
@@ -535,10 +554,10 @@ class ChangeSourceSearchSessionManager(
                         is ChangeSourceSearchEvent.Finished -> {
                             if (trackProgress) {
                                 publisher?.cancel()
-                                // 只有正常结束才删除此次扫过而未成功的旧结果。
+                                // 只清理明确未找到的旧结果，超时、规则或网络异常不能证明已下架。
                                 if (tracker != null) {
                                     removed = removeResults(runtime) {
-                                        it.origin in tracker.scannedOrigins && it.origin !in tracker.successfulOrigins
+                                        it.origin in tracker.notFoundOrigins && it.origin !in tracker.successfulOrigins
                                     }
                                 }
                                 runtime.publishPending()
@@ -557,13 +576,22 @@ class ChangeSourceSearchSessionManager(
                     publisher = launch {
                         delay(PUBLISH_INTERVAL_MS)
                         runtime.whileCurrent {
+                            checkOwner()
                             if (!runtime.state.value.isPaused) runtime.publishPending()
                             publisher = null
                         }
                     }
                 }
             }
-            if (removed.isNotEmpty()) searchRepository.deleteSearchBooks(removed)
+            // 切换任务后，已进入 Room 的同步写必须先结束；排队中的旧任务则在拿锁后取消。
+            if (books.isNotEmpty() || removed.isNotEmpty()) writes.withLock {
+                currentCoroutineContext().ensureActive()
+                checkOwner()
+                if (books.isNotEmpty()) searchRepository.saveSearchBooks(books.map { it.withoutChapter() })
+                currentCoroutineContext().ensureActive()
+                checkOwner()
+                if (removed.isNotEmpty()) searchRepository.deleteSearchBooks(removed)
+            }
         }
     }
 
@@ -671,7 +699,7 @@ class ChangeSourceSearchSessionManager(
     }
 
     class SessionRuntime internal constructor(
-        val key: String,
+        @Volatile var key: String,
         @Volatile var oldBook: Book,
         val bookName: String,
         val bookAuthor: String,
@@ -681,7 +709,7 @@ class ChangeSourceSearchSessionManager(
     ) {
         internal val main = SourceView(
             key, MatchTarget(chapterIndex ?: oldBook.durChapterIndex, chapterTitle ?: oldBook.durChapterTitle,
-                oldBook.totalChapterNum, fromReadBookActivity, ChapterMatchMode.TITLE)
+                oldBook.totalChapterNum, fromReadBookActivity, ChapterMatchMode.PROGRESS)
         )
         @Volatile internal var chapter: SourceView? = null
         internal var active = main
@@ -696,8 +724,8 @@ class ChangeSourceSearchSessionManager(
                 chapter?.let { publish(it, value) }
             }
         internal val control = BookSearchControl()
-        internal var job: Job? = null
-        internal var enrichJob: Job? = null
+        @Volatile internal var job: Job? = null
+        @Volatile internal var enrichJob: Job? = null
         internal var pendingEnrich: Boolean = false
         internal var pendingFilter = false
         internal var searchScope: String? = null

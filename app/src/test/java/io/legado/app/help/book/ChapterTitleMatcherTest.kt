@@ -82,6 +82,17 @@ class ChapterTitleMatcherTest {
     fun matchByTitle_returnsNullWhenNothingReliable() {
         val newToc = toc("第1章 完全不相干", "第2章 另一个故事")
         assertNull(ChapterTitleMatcher.matchByTitle(10, "第11章 风起云涌", newToc))
+        assertNull(ChapterTitleMatcher.matchByTitle(0, "第一章 风起云涌", newToc))
+        assertNull(ChapterTitleMatcher.matchByTitle(0, "第一章 风起云涌", toc("第1章")))
+    }
+
+    @Test
+    fun matchByTitle_prefiltersUnrelatedEntriesButFindsRenumberedFuzzyMatchInLargeCatalog() {
+        val chapters = List(10_000) { i ->
+            BookChapter(title = if (i == 9899) "第9900章 春风吹过山岗" else "第${i + 1}章 无关内容")
+        }
+        val match = ChapterTitleMatcher.matchByTitle(1, "第二章 春风拂过山岗", chapters)
+        assertEquals(9899, match?.index)
     }
 
     @Test

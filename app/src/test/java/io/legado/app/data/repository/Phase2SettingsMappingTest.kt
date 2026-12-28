@@ -47,6 +47,7 @@ class Phase2SettingsMappingTest {
 
     @Test
     fun `换源设置写读映射覆盖每个布尔字段`() {
+        assertEquals(ChangeSourceSettings(), androidx.datastore.preferences.core.emptyPreferences().toChangeSourceSettings())
         val base = ChangeSourceSettings(searchScope = "group-a")
         assertRoundTrips(
             samples = listOf(
@@ -54,6 +55,7 @@ class Phase2SettingsMappingTest {
                 base.copy(checkAuthor = true),
                 base.copy(loadInfo = true),
                 base.copy(loadToc = true),
+                base.copy(chapterMatchMode = io.legado.app.domain.model.ChapterMatchMode.TITLE),
                 base.copy(loadWordCount = true),
                 base.copy(migrateChapters = false),
                 base.copy(migrateReadingProgress = false),

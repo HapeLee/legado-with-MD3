@@ -13,7 +13,7 @@ data class ChangeSourceSettings(
     val loadToc: Boolean = false,
     val loadWordCount: Boolean = false,
     /** 换源时把当前章节对齐到目标目录所使用的规则。 */
-    val chapterMatchMode: ChapterMatchMode = ChapterMatchMode.TITLE,
+    val chapterMatchMode: ChapterMatchMode = ChapterMatchMode.PROGRESS,
     /** 换源结果列表的展示排序方式，不触发重新搜索。 */
     val sortMode: ChangeSourceSortMode = ChangeSourceSortMode.DEFAULT,
     val migrateChapters: Boolean = true,
