@@ -442,6 +442,34 @@ class WebDavClientTest {
     }
 
     @Test
+    fun `retention skips unnamed devices and deletes only matching href before config changes`() = runBlocking {
+        val settings = BackupSettings(
+            webDavUrl = baseUrl, webDavAccount = "user", webDavPassword = "pass", webDavDir = "legado"
+        )
+        fakeGateway.set(settings)
+        val config = AppWebDav.AppliedWebDavConfig(baseUrl, "user", "pass", "legado")
+        val requests = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val entries = listOf("03-A", "02-A", "01-A", "03-B", "03").joinToString("") {
+            """<d:response><d:href>/dav/legado/resource-$it</d:href>
+                <d:propstat><d:prop><d:displayname>backup2026-12-$it.zip</d:displayname></d:prop>
+                <d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"""
+        }
+        handlerRef.set { exchange ->
+            requests += "${exchange.requestMethod} ${exchange.requestURI.path}"
+            if (exchange.requestMethod == "DELETE") {
+                fakeGateway.set(settings.copy(webDavDir = "other"))
+                respond(exchange, 204, "")
+            } else {
+                respond(exchange, 207, davCollectionXml.replace("</d:multistatus>", "$entries</d:multistatus>"))
+            }
+        }
+        AppWebDav.pruneOldBackups(config, "backup2026-12-03.zip", 1)
+        assertTrue(requests.isEmpty())
+        AppWebDav.pruneOldBackups(config, "backup2026-12-03-A.zip", 1)
+        assertEquals(listOf("PROPFIND /dav/legado/", "DELETE /dav/legado/resource-02-A"), requests)
+    }
+
+    @Test
     fun `AppWebDav hasBackUp initializes on cold start and checks existence`() = runBlocking {
         handlerRef.set { exchange ->
             val path = exchange.requestURI.path

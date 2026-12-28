@@ -73,6 +73,57 @@ sealed interface WebDavConfigState {
     data class Failed(val message: String?) : WebDavConfigState
 }
 
+internal data class WebDavBackupEntry(
+    val name: String,
+    val lastModify: Long,
+)
+
+/** 手动恢复允许其他设备和手动改名的 ZIP，内容由恢复预览校验。 */
+internal fun isWebDavRestorableBackupName(name: String, isDir: Boolean = false): Boolean {
+    if (isDir) return false
+    val trimmed = name.trim()
+    return !trimmed.startsWith(".") && trimmed.endsWith(".zip", ignoreCase = true)
+}
+
+/** 自动检查只认应用自己生成的备份压缩包，不能用它去碰说明文件或任意上传物。 */
+internal fun isWebDavBackupArchiveName(name: String, isDir: Boolean = false): Boolean {
+    if (isDir) return false
+    val trimmed = name.trim()
+    return trimmed.startsWith("backup", ignoreCase = true) &&
+        trimmed.endsWith(".zip", ignoreCase = true)
+}
+
+private val namedBackup = Regex("""backup[0-9]{4}-[0-9]{2}-[0-9]{2}(-.+)\.zip""", RegexOption.IGNORE_CASE)
+
+/** 未命名设备之间无法区分，不参与清理。 */
+internal fun webDavBackupDeviceScope(name: String): String? {
+    val suffix = namedBackup.matchEntire(name)?.groupValues?.get(1) ?: return null
+    return suffix.takeIf { it.drop(1).isNotBlank() }
+}
+
+/**
+ * 计算上传成功后需要清理的旧备份文件名。
+ * 始终保留 [keepName]，再按修改时间从新到旧保留到 [limit] 个；[limit] <= 0 表示不清理。
+ */
+internal fun selectWebDavBackupDeleteNames(
+    backups: List<WebDavBackupEntry>,
+    keepName: String,
+    limit: Int,
+): List<String> {
+    if (limit <= 0) return emptyList()
+    val sorted = backups.sortedWith { a, b ->
+        val byTime = b.lastModify.compareTo(a.lastModify)
+        if (byTime != 0) byTime
+        else AlphanumComparator.compare(b.name, a.name)
+    }
+    val keepNames = linkedSetOf(keepName)
+    for (entry in sorted) {
+        if (keepNames.size >= limit) break
+        keepNames.add(entry.name)
+    }
+    return sorted.map { it.name }.filter { it !in keepNames }
+}
+
 /**
  * webDav初始化会访问网络,不要放到主线程
  */
@@ -348,7 +399,7 @@ object AppWebDav {
         }.reversed()
         files.forEach { webDav ->
             val name = webDav.displayName
-            if (name.startsWith("backup")) {
+            if (isWebDavRestorableBackupName(name, webDav.isDir)) {
                 names.add(name)
             }
         }
@@ -368,6 +419,7 @@ object AppWebDav {
         categoryModes: Map<String, RestoreMode> = emptyMap(),
         operationId: String? = null,
     ): RestoreOperationResult {
+        require(isWebDavRestorableBackupName(name))
         val config = requireConfig()
         val resolvedOperationId = operationId ?: UUID.randomUUID().toString()
         val webDav = config.root(name)
@@ -437,6 +489,7 @@ object AppWebDav {
         name: String,
         operationId: String? = null,
     ): io.legado.app.domain.model.RestorePreview {
+        require(isWebDavRestorableBackupName(name))
         val config = requireConfig()
         val resolvedOperationId = operationId ?: UUID.randomUUID().toString()
         val previewDir = File(appCtx.cacheDir, "webdav-preview-$resolvedOperationId")
@@ -519,7 +572,9 @@ object AppWebDav {
             val config = requireConfig()
             var lastBackupFile: WebDavFile? = null
             config.root().listFiles().reversed().forEach { webDavFile ->
-                if (webDavFile.displayName.startsWith("backup")) {
+                // 自动恢复只认真正的备份压缩包；列表页可以展示全部可见 ZIP，
+                // 但不能因为目录里多了一个更新的说明文件就误把它当成待恢复备份。
+                if (isWebDavBackupArchiveName(webDavFile.displayName, webDavFile.isDir)) {
                     if (lastBackupFile == null
                         || webDavFile.lastModify > lastBackupFile.lastModify
                     ) {
@@ -595,7 +650,11 @@ object AppWebDav {
      * @param fileName 备份文件名
      */
     @Throws(Exception::class)
-    suspend fun backUpWebDav(fileName: String, backgrounds: List<File> = emptyList()) {
+    suspend fun backUpWebDav(
+        fileName: String,
+        backgrounds: List<File> = emptyList(),
+        backupLimit: Int = 0,
+    ) {
         val config = requireConfig()
         currentCoroutineContext().ensureActive()
         // 自动备份会用压缩包是否存在判断当天是否已上传，所以最后才上传压缩包。
@@ -604,6 +663,50 @@ object AppWebDav {
         config.root(fileName).upload(Backup.zipFilePath)
         // 上传途中配置变化时，不能把旧账号的成功时间记到新账号上。
         checkBackupConfig(config)
+        if (backupLimit > 0) {
+            pruneOldBackups(config, keepName = fileName, limit = backupLimit)
+        }
+    }
+
+    /**
+     * 上传成功后的可选清理：只处理 WebDAV 根目录下的 backup*.zip 文件，
+     * 始终保留刚上传的备份，再按修改时间从新到旧保留至上限。
+     * 清理是上传后的附加动作，列表/删除失败只记录日志，不把已成功的上传判为失败。
+     */
+    internal suspend fun pruneOldBackups(
+        config: AppliedWebDavConfig,
+        keepName: String,
+        limit: Int,
+    ) {
+        try {
+            checkBackupConfig(config)
+            val keepScope = webDavBackupDeviceScope(keepName) ?: return
+            val rootFiles = config.root().listFiles()
+            val backups = rootFiles
+                .filter { file ->
+                    isWebDavBackupArchiveName(file.displayName, file.isDir) &&
+                        webDavBackupDeviceScope(file.displayName) == keepScope
+                }
+                .map { WebDavBackupEntry(it.displayName, it.lastModify) }
+            val deleteNames = selectWebDavBackupDeleteNames(backups, keepName, limit)
+            deleteNames.forEach { name ->
+                currentCoroutineContext().ensureActive()
+                checkBackupConfig(config)
+                // displayname 只是展示名，不能拿来拼删除地址；用列表返回的实际资源 URL。
+                val matched = rootFiles.filter { !it.isDir && it.displayName == name }
+                if (matched.size != 1) {
+                    AppLog.put("跳过归属不明确的旧WebDAV备份：$name")
+                    return@forEach
+                }
+                if (!matched.single().delete()) {
+                    AppLog.put("清理旧WebDAV备份未成功：$name")
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.put("清理旧WebDAV备份失败\n${e.localizedMessage}", e)
+        }
     }
 
     private fun checkBackupConfig(config: AppliedWebDavConfig) {
