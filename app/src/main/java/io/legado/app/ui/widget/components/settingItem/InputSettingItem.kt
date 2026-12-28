@@ -63,7 +63,9 @@ fun InputSettingItem(
     val expansion = stringResource(if (expanded) R.string.a11y_expanded else R.string.a11y_collapsed)
     var fieldModifier = Modifier.fillMaxWidth().semantics { contentDescription = title }
     var buttonsModifier = Modifier.padding(top = 16.dp)
-    if (expanded && keyboardOptions.imeAction == ImeAction.Done) {
+    val singleLine = keyboardOptions.imeAction == ImeAction.Done
+    val lineLimits = if (singleLine) TextFieldLineLimits.SingleLine else TextFieldLineLimits.Default
+    if (expanded && singleLine) {
         val actions = remember { BringIntoViewRequester() }
         var focused by remember { mutableStateOf(false) }
         fieldModifier = fieldModifier.onFocusChanged { focused = it.isFocused }
@@ -78,7 +80,7 @@ fun InputSettingItem(
         }
     }
     val setExpanded: (Boolean) -> Unit = { open ->
-        if (open) state.setTextAndPlaceCursorAtEnd(value) else focusManager.clearFocus()
+        if (open) state.setTextAndPlaceCursorAtEnd(value) else if (singleLine) focusManager.clearFocus()
         expanded = open
     }
     val confirm: () -> Unit = {
@@ -113,9 +115,7 @@ fun InputSettingItem(
                             label = stringResource(R.string.edit),
                             keyboardOptions = keyboardOptions,
                             inputTransformation = inputTransformation,
-                            lineLimits = if (keyboardOptions.imeAction == ImeAction.Done) {
-                                TextFieldLineLimits.SingleLine
-                            } else TextFieldLineLimits.Default,
+                            lineLimits = lineLimits,
                             onKeyboardAction = { confirm() }
                         )
 
@@ -146,7 +146,7 @@ fun InputSettingItem(
                         label = { AppText(stringResource(R.string.edit)) },
                         keyboardOptions = keyboardOptions,
                         inputTransformation = inputTransformation,
-                        lineLimits = TextFieldLineLimits.SingleLine,
+                        lineLimits = lineLimits,
                         contentPadding = PaddingValues(
                             top = 4.dp,
                             bottom = 4.dp,

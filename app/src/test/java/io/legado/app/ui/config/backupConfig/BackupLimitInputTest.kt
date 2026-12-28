@@ -23,6 +23,7 @@ import io.legado.app.domain.model.settings.AppShellSettings
 import io.legado.app.domain.model.settings.AppUiConfiguration
 import io.legado.app.domain.model.settings.BackupSettings
 import io.legado.app.ui.theme.AppTheme
+import io.legado.app.ui.widget.components.settingItem.InputSettingItem
 import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -37,6 +38,24 @@ import splitties.init.injectAsAppCtx
 @Config(application = Application::class, sdk = [35], qualifiers = "w320dp-h640dp")
 class BackupLimitInputTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun ordinaryInputStillAcceptsMultipleLines() {
+        val app = RuntimeEnvironment.getApplication().apply { injectAsAppCtx() }
+        var confirmed = ""
+        compose.setContent {
+            AppTheme(
+                AppUiConfiguration(appShell = AppShellSettings(composeEngine = "material")),
+                darkTheme = false, applyBackground = false,
+            ) {
+                InputSettingItem(title = "Notes", value = "") { confirmed = it }
+            }
+        }
+        compose.onNodeWithText("Notes").performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement("a\nb")
+        compose.onNodeWithText(app.getString(R.string.confirm)).performClick()
+        compose.runOnIdle { assertEquals("a\nb", confirmed) }
+    }
 
     @Test
     fun materialLimitEntry() = checkLimitEntry("material", dark = false)

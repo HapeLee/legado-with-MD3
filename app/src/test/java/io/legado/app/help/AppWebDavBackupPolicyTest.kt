@@ -79,7 +79,7 @@ class AppWebDavBackupPolicyTest {
     }
 
     @Test
-    fun cloudBackupList_acceptsEveryVisibleFileRegardlessOfDeviceSuffix() {
+    fun cloudBackupList_acceptsVisibleZipRegardlessOfDeviceSuffix() {
         assertTrue(isWebDavRestorableBackupName("backup2026-12-23-设备A.zip"))
         assertTrue(isWebDavRestorableBackupName("backup2026-12-23-设备B.zip"))
         assertTrue(isWebDavRestorableBackupName("backup2026-12-23.zip"))
@@ -87,6 +87,9 @@ class AppWebDavBackupPolicyTest {
         assertTrue(isWebDavRestorableBackupName("Backup-UPPER.ZIP"))
         assertFalse(isWebDavRestorableBackupName("bookProgress", isDir = true))
         assertFalse(isWebDavRestorableBackupName(".DS_Store"))
+        assertFalse(isWebDavRestorableBackupName(".hidden.zip"))
+        assertFalse(isWebDavRestorableBackupName("notes.txt"))
+        assertFalse(isWebDavRestorableBackupName("backup.zip.png"))
         assertFalse(isWebDavRestorableBackupName("   "))
     }
 
@@ -103,7 +106,9 @@ class AppWebDavBackupPolicyTest {
     fun deviceScopeSeparatesOtherDevicesAndPlainBackups() {
         assertEquals("-设备A", webDavBackupDeviceScope("backup2026-12-23-设备A.zip"))
         assertEquals("-设备B", webDavBackupDeviceScope("backup2026-12-23-设备B.zip"))
-        assertEquals("", webDavBackupDeviceScope("backup2026-12-23.zip"))
+        assertEquals(null, webDavBackupDeviceScope("backup2026-12-23.zip"))
+        assertEquals(null, webDavBackupDeviceScope("backup2026-12-23-   .zip"))
+        assertEquals(null, webDavBackupDeviceScope("backupxxxx-xx-xx-A.zip"))
         assertEquals(null, webDavBackupDeviceScope("backup.zip"))
         assertEquals(null, webDavBackupDeviceScope("说明.txt"))
     }

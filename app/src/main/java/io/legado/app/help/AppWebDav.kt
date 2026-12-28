@@ -78,15 +78,11 @@ internal data class WebDavBackupEntry(
     val lastModify: Long,
 )
 
-/**
- * 云备份列表展示范围：配置子文件夹内所有可见文件都可列出并恢复，不再要求文件名带
- * “backup” 前缀或 .zip 后缀，也不按当前设备名后缀过滤；跳过子目录和系统隐藏文件。
- * 这样同一文件夹里其他设备、旧版本或手动改名保存的备份记录也能全部看到。
- */
+/** 手动恢复允许其他设备和手动改名的 ZIP，内容由恢复预览校验。 */
 internal fun isWebDavRestorableBackupName(name: String, isDir: Boolean = false): Boolean {
     if (isDir) return false
     val trimmed = name.trim()
-    return trimmed.isNotEmpty() && !trimmed.startsWith(".")
+    return !trimmed.startsWith(".") && trimmed.endsWith(".zip", ignoreCase = true)
 }
 
 /** 自动检查只认应用自己生成的备份压缩包，不能用它去碰说明文件或任意上传物。 */
@@ -97,20 +93,12 @@ internal fun isWebDavBackupArchiveName(name: String, isDir: Boolean = false): Bo
         trimmed.endsWith(".zip", ignoreCase = true)
 }
 
-/**
- * 自动备份文件名中的设备归属后缀（`backup2026-12-23-设备A.zip` → `-设备A`，
- * 无设备名后缀的 `backup2026-12-23.zip` → 空串）；不是标准备份命名时返回 null。
- * 自动清理只处理与本次上传同归属的备份，避免删掉同目录里其他设备的记录。
- */
+private val namedBackup = Regex("""backup[0-9]{4}-[0-9]{2}-[0-9]{2}(-.+)\.zip""", RegexOption.IGNORE_CASE)
+
+/** 未命名设备之间无法区分，不参与清理。 */
 internal fun webDavBackupDeviceScope(name: String): String? {
-    val trimmed = name.trim()
-    if (!isWebDavBackupArchiveName(trimmed)) return null
-    val stem = trimmed.dropLast(4)
-    if (!stem.startsWith("backup", ignoreCase = true)) return null
-    val rest = stem.substring(6)
-    // 标准命名：backup + yyyy-MM-dd + 可选 -设备名；「backup.zip」不参与自动清理。
-    if (rest.length < 10 || rest[4] != '-' || rest[7] != '-') return null
-    return rest.substring(10)
+    val suffix = namedBackup.matchEntire(name)?.groupValues?.get(1) ?: return null
+    return suffix.takeIf { it.drop(1).isNotBlank() }
 }
 
 /**
@@ -431,6 +419,7 @@ object AppWebDav {
         categoryModes: Map<String, RestoreMode> = emptyMap(),
         operationId: String? = null,
     ): RestoreOperationResult {
+        require(isWebDavRestorableBackupName(name))
         val config = requireConfig()
         val resolvedOperationId = operationId ?: UUID.randomUUID().toString()
         val webDav = config.root(name)
@@ -500,6 +489,7 @@ object AppWebDav {
         name: String,
         operationId: String? = null,
     ): io.legado.app.domain.model.RestorePreview {
+        require(isWebDavRestorableBackupName(name))
         val config = requireConfig()
         val resolvedOperationId = operationId ?: UUID.randomUUID().toString()
         val previewDir = File(appCtx.cacheDir, "webdav-preview-$resolvedOperationId")
@@ -582,7 +572,7 @@ object AppWebDav {
             val config = requireConfig()
             var lastBackupFile: WebDavFile? = null
             config.root().listFiles().reversed().forEach { webDavFile ->
-                // 自动恢复只认真正的备份压缩包；列表页可以展示全部可见文件，
+                // 自动恢复只认真正的备份压缩包；列表页可以展示全部可见 ZIP，
                 // 但不能因为目录里多了一个更新的说明文件就误把它当成待恢复备份。
                 if (isWebDavBackupArchiveName(webDavFile.displayName, webDavFile.isDir)) {
                     if (lastBackupFile == null
@@ -683,7 +673,7 @@ object AppWebDav {
      * 始终保留刚上传的备份，再按修改时间从新到旧保留至上限。
      * 清理是上传后的附加动作，列表/删除失败只记录日志，不把已成功的上传判为失败。
      */
-    private suspend fun pruneOldBackups(
+    internal suspend fun pruneOldBackups(
         config: AppliedWebDavConfig,
         keepName: String,
         limit: Int,

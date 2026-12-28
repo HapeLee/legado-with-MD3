@@ -1507,7 +1507,7 @@
     <string name="only_latest_backup_t">僅保留最新備份</string>
     <string name="only_latest_backup_s">本機備份僅保留最新備份檔案</string>
     <string name="webdav_backup_limit">WebDAV 備份保留數量</string>
-    <string name="webdav_backup_limit_summary">上傳新備份後僅保留最近 N 個備份；留空表示不限制，不自動清理</string>
+    <string name="webdav_backup_limit_summary">僅保留同裝置名稱最近 N 個備份；數量或裝置名稱留空時不自動清理</string>
     <string name="webdav_backup_limit_unlimited">不限制</string>
     <string name="webdav_application_authorization_error">webDav应用验证失败</string>
     <string name="webdav_failure_invalid_url">WebDAV 位址為空或格式不正確</string>
