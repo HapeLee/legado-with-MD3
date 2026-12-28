@@ -14,6 +14,9 @@ import io.legado.app.utils.GSON
 import io.legado.app.utils.fromJsonObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -74,6 +77,65 @@ class ReadStyleThemeTransferTest {
     fun tearDown() {
         database.close()
         stopKoin()
+    }
+
+    @Test
+    fun firstReadBeforePreloadKeepsUserEdits() {
+        val fresh = ReadStyleConfigStore(ReadStyleRepository(rules))
+        assertEquals("A", fresh.configAt(5).name)
+        fresh.updateStyleAt(5) { it.copy(name = "edited") }
+        fresh.preload()
+        assertEquals("edited", fresh.configAt(5).name)
+    }
+
+    @Test
+    fun preloadAndConcurrentFirstReadsUseTheSameInstances() {
+        val fresh = ReadStyleConfigStore(ReadStyleRepository(rules))
+        val start = CountDownLatch(1)
+        val workers = Executors.newFixedThreadPool(4)
+        try {
+            val reads = (0..3).map { index ->
+                workers.submit<ReadBookConfig.Config> {
+                    start.await()
+                    if (index == 0) fresh.preload()
+                    fresh.configAt(5)
+                }
+            }
+            start.countDown()
+            val loaded = reads.map { it.get(10, TimeUnit.SECONDS) }
+            assertEquals("A", loaded.first().name)
+            loaded.forEach { assertSame(loaded.first(), it) }
+        } finally {
+            workers.shutdownNow()
+        }
+    }
+
+    @Test
+    fun refreshAndPreloadKeepTheNewStylesAndSharedFallback() {
+        val updated = store.configsSnapshot().map { it.copy(name = "updated-${it.name}") }
+        File(store.configFilePath).writeText(GSON.toJson(updated))
+        File(store.shareConfigFilePath).writeText("{")
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            val preload = worker.submit { store.preload() }
+            gateway.refresh()
+            preload.get(10, TimeUnit.SECONDS)
+            assertEquals("updated-A", store.configAt(5).name)
+            assertSame(store.configAt(5), store.shareConfig)
+            assertEquals("updated-A", gateway.currentState.items[5].name)
+        } finally {
+            worker.shutdownNow()
+        }
+    }
+
+    @Test
+    fun preloadedFirstReadDoesNotReadChangedFilesAgain() {
+        val fresh = ReadStyleConfigStore(ReadStyleRepository(rules))
+        fresh.preload()
+        File(fresh.configFilePath).writeText("[]")
+        File(fresh.shareConfigFilePath).writeText(GSON.toJson(ReadBookConfig.Config(name = "new")))
+        assertEquals("A", fresh.configAt(5).name)
+        assertNotEquals("new", fresh.shareConfig.name)
     }
 
     @Test
