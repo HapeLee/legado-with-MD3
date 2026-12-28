@@ -53,6 +53,7 @@ import io.legado.app.data.repository.BookshelfRepository
 import io.legado.app.data.repository.BookshelfSettingsRepository
 import io.legado.app.data.repository.CacheBookDownloadRepository
 import io.legado.app.data.repository.ChangeSourceSettingsRepository
+import io.legado.app.data.repository.ChapterSourceRepository
 import io.legado.app.data.repository.ChapterSpeechRepository
 import io.legado.app.data.repository.CheckSourceSettingsRepository
 import io.legado.app.data.repository.CloudTtsEngineRepository
@@ -593,6 +594,7 @@ val appModule = module {
     singleOf(::ChangeSourceSearchSessionManager)
     single<io.legado.app.domain.usecase.ChangeSourceSessionMigration> { get<ChangeSourceSearchSessionManager>() }
     singleOf(::GetChapterContentUseCase)
+    singleOf(::ChapterSourceRepository)
     singleOf(::CheckBookContentQualityUseCase)
     singleOf(::AiToolAwareGenerationUseCase)
     singleOf(::AiTaskManager)
@@ -860,6 +862,7 @@ val appModule = module {
             readAloudSessionStore = get(),
             replaceRuleRepository = get(),
             changeSourceSettingsGateway = get(),
+            changeSourceSessions = get(),
             appShellSettingsGateway = get(),
             appUiConfigurationGateway = get(),
             otherSettingsGateway = get(),
@@ -870,6 +873,7 @@ val appModule = module {
             bookSourceRepository = get(),
             bookmarkRepository = get(),
             bookRepository = get(),
+            chapterSourceRepository = get(),
             readRecordRepository = get(),
             readerSession = get(),
             orphanRecoveryGateway = get(),

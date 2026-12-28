@@ -14,6 +14,7 @@ import io.legado.app.domain.model.ChangeSourceSortMode
 import io.legado.app.domain.usecase.ChangeSourceSearchUseCase
 import io.legado.app.domain.usecase.GetChapterContentUseCase
 import io.legado.app.help.book.primaryStr
+import io.legado.app.model.webBook.ChapterContentResult
 import io.legado.app.ui.book.search.SearchScope
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -55,8 +56,7 @@ class ChangeChapterSourceViewModel(
 
     // Internal state
     private var oldBook: Book? = null
-    private var chapterIndex: Int = 0
-    private var chapterTitle: String = ""
+    private lateinit var target: ChapterSourceTarget
     private val screenKey = MutableStateFlow("")
     private val scoreVersion = MutableStateFlow(0)
     private var sessionKey: String = ""
@@ -66,17 +66,18 @@ class ChangeChapterSourceViewModel(
     private var requestVersion: Long = 0L
     private var lastErrorVersion: Long = 0
     private var selectedBook: Book? = null
+    private var activeOrigin = ""
 
     // Scope state
     private val searchScope = SearchScope(initialSettings.searchScope)
 
-    fun initData(book: Book, chapterIndex: Int, chapterTitle: String) {
-        val key = changeSourceChapterSessionKey(book, chapterIndex, chapterTitle)
+    fun initData(book: Book, target: ChapterSourceTarget, activeOrigin: String) {
+        val key = changeSourceChapterSessionKey(book, target.chapterIndex, target.chapterTitle)
         stateCollectJob?.cancel()
         this.oldBook = book
-        this.chapterIndex = chapterIndex
-        this.chapterTitle = chapterTitle
-        if (sessionKey != key || !sessionManager.hasSession(key)) {
+        if (sessionKey != key || this.target != target || this.activeOrigin != activeOrigin ||
+            !sessionManager.hasSession(key)
+        ) {
             requestVersion++
             tocJob?.cancel()
             contentJob?.cancel()
@@ -88,11 +89,13 @@ class ChangeChapterSourceViewModel(
                     isLoadingToc = false,
                     currentTocIndex = -1,
                     selectedSourceName = "",
-                    selectedBookKey = book.primaryStr(),
+                    selectedBookKey = if (activeOrigin == book.origin) book.primaryStr() else "",
                     searchResults = persistentListOf(),
                 )
             }
         }
+        this.target = target
+        this.activeOrigin = activeOrigin
         sessionKey = key
         sessionManager.getOrCreateSession(
             key = key,
@@ -100,8 +103,9 @@ class ChangeChapterSourceViewModel(
             bookName = book.name,
             bookAuthor = book.author.replace(AppPattern.authorRegex, ""),
             fromReadBookActivity = true,
-            chapterIndex = chapterIndex,
-            chapterTitle = chapterTitle,
+            chapterIndex = target.chapterIndex,
+            chapterTitle = target.chapterTitle,
+            activeOrigin = activeOrigin,
         )
         val session = sessionManager.stateFlow(key)
         stateCollectJob = viewModelScope.launch {
@@ -139,7 +143,9 @@ class ChangeChapterSourceViewModel(
                     scoreVersion,
                     chapter = true,
                 ).collect { rows ->
-                    _uiState.update { it.copy(searchResults = rows) }
+                    val selected = if (activeOrigin == book.origin) book.primaryStr()
+                    else rows.singleOrNull { it.book.origin == activeOrigin }?.key.orEmpty()
+                    _uiState.update { it.copy(searchResults = rows, selectedBookKey = selected) }
                 }
             }
             session.collect(::applySessionState)
@@ -388,8 +394,8 @@ class ChangeChapterSourceViewModel(
         selectedBook = null
         val book = sessionManager.getBookFromMap(sessionKey, searchBook.primaryStr()) ?: searchBook.toBook()
         val requestSessionKey = sessionKey
-        val targetIndex = chapterIndex
-        val targetTitle = chapterTitle
+        val targetIndex = target.chapterIndex
+        val targetTitle = target.chapterTitle
         val totalChapters = oldBook?.totalChapterNum ?: 0
         val version = ++requestVersion
         tocJob?.cancel()
@@ -446,6 +452,7 @@ class ChangeChapterSourceViewModel(
     }
 
     private fun selectChapter(chapter: BookChapter) {
+        val destination = target
         val targetBook = selectedBook ?: return
 
         val version = ++requestVersion
@@ -453,15 +460,15 @@ class ChangeChapterSourceViewModel(
         _uiState.update { it.copy(isLoadingToc = true) }
         contentJob = viewModelScope.launch {
             try {
-                val toc = _uiState.value.tocItems
-                val nextChapterUrl = toc.getOrNull(chapter.index + 1)?.url
-                val content = withContext(Dispatchers.IO) {
-                    getChapterContentUseCase.getContent(targetBook, chapter, nextChapterUrl)
+                val result = destination.selectionEffect(targetBook.origin, targetBook.originName) {
+                    val nextChapterUrl = _uiState.value.tocItems.getOrNull(chapter.index + 1)?.url
+                    withContext(Dispatchers.IO) {
+                        getChapterContentUseCase.getContentForReplacement(targetBook, chapter, nextChapterUrl)
+                    }
                 }
                 if (version != requestVersion) return@launch
                 _uiState.update { it.copy(isLoadingToc = false) }
-                _effects.emit(ChangeChapterSourceEffect.ReplaceContent(content))
-                _effects.tryEmit(ChangeChapterSourceEffect.Dismiss)
+                _effects.emit(result)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -495,4 +502,15 @@ class ChangeChapterSourceViewModel(
         ObservableSourceConfig.setBookScore(searchBook, if (currentScore > 0) 0 else 1)
         scoreVersion.value++
     }
+}
+
+internal suspend fun ChapterSourceTarget.selectionEffect(
+    origin: String,
+    originName: String,
+    fetch: suspend () -> ChapterContentResult,
+): ChangeChapterSourceEffect {
+    // 默认源目录可能已刷新，不能依赖候选章 URL 或面板首次组合时的显示状态。
+    if (origin == defaultOrigin) return ChangeChapterSourceEffect.RestoreDefault(this)
+    val result = fetch()
+    return ChangeChapterSourceEffect.ReplaceContent(this, result.content, origin, originName, result.themeFingerprint)
 }

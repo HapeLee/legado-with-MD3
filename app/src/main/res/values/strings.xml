@@ -4312,4 +4312,17 @@
     <string name="change_source_search_failed">Source search failed</string>
     <string name="change_source_failed">Failed to change source</string>
     <string name="change_source_options">Source change options</string>
+    <string name="reader_source_single_chapter">Chapter</string>
+    <string name="reader_source_default_prefix">Default</string>
+    <string name="reader_source_whole_book_default">Book default</string>
+    <string name="reader_source_this_chapter">This chapter</string>
+    <string name="reader_source_description">Source, this chapter uses %1$s, book default %2$s, this chapter only</string>
+    <string name="reader_source_open_menu">Open source menu</string>
+    <string name="reader_source_restore">Restore default source for this chapter</string>
+    <string name="reader_source_restoring">Restoring default source…</string>
+    <string name="reader_source_restore_confirm">Restoring the default source will overwrite manual edits to this chapter. Continue?</string>
+    <string name="reader_source_restore_failed">Could not restore the default source: %1$s</string>
+    <string name="reader_source_stale">The chapter or its content has changed. Please try again.</string>
+    <string name="reader_source_save_failed">Could not save the chapter source: %1$s</string>
+    <string name="reader_source_edited">Your edits were kept. Back them up and restore the default source before switching again.</string>
 </resources>

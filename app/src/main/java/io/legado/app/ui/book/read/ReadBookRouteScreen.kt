@@ -997,10 +997,11 @@ fun ReadBookRouteScreen(
                                         sourceActions = ReaderBookSourceActions(
                                             onLogin = { viewModel.onIntent(ReadBookIntent.ShowLogin) },
                                             onPay = { viewModel.onIntent(ReadBookIntent.PayAction) },
-                                            onEdit = { viewModel.onIntent(ReadBookIntent.OpenSourceEdit) },
-                                            onDisable = { viewModel.onIntent(ReadBookIntent.DisableSource) },
+                                            onRestore = { viewModel.onIntent(ReadBookIntent.RestoreChapterSource) },
                                         ),
                                         chapterPayable = state.chapterPayable,
+                                        chapterSource = state.chapterSource,
+                                        restoringChapterSource = state.restoringChapterSource,
                                     )
                                 }
 

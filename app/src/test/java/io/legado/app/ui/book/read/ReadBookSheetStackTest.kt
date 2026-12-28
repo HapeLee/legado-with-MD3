@@ -1,11 +1,18 @@
 package io.legado.app.ui.book.read
 
+import io.legado.app.model.webBook.ChapterContentResult
+import io.legado.app.ui.book.changesource.ChangeChapterSourceEffect
+import io.legado.app.ui.book.changesource.ChapterSourceTarget
+import io.legado.app.ui.book.changesource.selectionEffect
 import io.legado.app.ui.book.read.sheet.ReaderBookSheetTab
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ReadBookSheetStackTest {
+    private val chapter = ChapterSourceTarget("book", 3, "chapter", "original-url", "A")
+
     @Test
     fun `switching menu tabs replaces the top and back returns to main`() {
         val state = ReadBookUiState().withMenuRoute(ReadBookMenuRoute.ReadStyle)
@@ -125,5 +132,52 @@ class ReadBookSheetStackTest {
 
         assertNull(state.withSheet(null).pendingEditedSource)
         assertNull(state.clearSheets().pendingEditedSource)
+    }
+
+    @Test
+    fun `reopening chapter source while the old layer exits shows only the new layer`() {
+        val target = ReadBookSheet.ChangeChapterSource(chapter)
+        val opened = ReadBookUiState().withSheet(target)
+        val reopened = opened.withDismissedSheet().withSheet(target).withSheet(target)
+        val layers = listOf(
+            ReaderSheetLayer(1L, target, present = false),
+            ReaderSheetLayer(2L, target, present = true),
+        )
+
+        assertEquals(listOf(target), reopened.sheetStack)
+        assertEquals(2L, topReaderSheetLayerId(layers, reopened.sheetStack))
+        assertNull(topReaderSheetLayerId(layers, reopened.withDismissedSheet().sheetStack))
+    }
+
+    @Test
+    fun `late chapter replacement cannot match another book or chapter on top`() {
+        val target = ReadBookSheet.ChangeChapterSource(chapter)
+        val opened = ReadBookUiState().withSheet(target)
+        val otherBook = target.copy(target = chapter.copy(bookUrl = "other"))
+        val nextChapter = target.copy(target = chapter.copy(chapterIndex = 4))
+        val refreshed = target.copy(target = chapter.copy(chapterUrl = "replacement-url"))
+
+        assertEquals(false, opened.withSheet(otherBook).activeSheet == target)
+        assertEquals(false, opened.withSheet(nextChapter).activeSheet == target)
+        assertEquals(false, opened.withSheet(refreshed).activeSheet == target)
+    }
+
+    @Test
+    fun `default source always restores without fetching replacement content`() = runTest {
+        val effect = chapter.selectionEffect("A", "renamed source") {
+            error("恢复默认源不能走替换正文路径")
+        }
+        assertEquals(ChangeChapterSourceEffect.RestoreDefault(chapter), effect)
+    }
+
+    @Test
+    fun `replacement keeps destination URL and fetched theme fingerprint`() = runTest {
+        val effect = chapter.selectionEffect("B", "other source") {
+            ChapterContentResult("new content", "night")
+        }
+        assertEquals(
+            ChangeChapterSourceEffect.ReplaceContent(chapter, "new content", "B", "other source", "night"),
+            effect,
+        )
     }
 }

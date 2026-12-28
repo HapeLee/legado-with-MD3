@@ -6,47 +6,40 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/**
- * 第三十三轮：`ReadBookMenuBarTitle` 的两处共用菜单迁成受控 [AppActionMenu]。
- *
- * - `ReadMenuSourceDropdown`（登录 / 章节付费 / 编辑书源 / 禁用书源）：三处入口共用一份，
- *   登录与付费是条件项，迁移时在构造 `actions` 阶段就过滤，不在菜单里留空位；
- * - `ReadMenuLongPressDropdown`（换源 2 项 / 刷新 2 项）：顶栏、底栏、浮动图标三处共用，
- *   `menu == null` 时不组合弹层——旧实现在这种情况下会开出一个空菜单。
- *
- * 两处旧实现的每一项都是「点完就关」，与入口「先 dismiss 再 onAction」一致，所以没有
- * `AppActionMenu` 不支持的「动作后保持展开」需求；`PillDivider` 也未出现在这两处。
- *
- * `ReadBookMenuBarFloating` 那处 overflow 菜单（巨型菜单 + 内嵌图片样式子菜单）在本轮被确认为
- * **从来没有调用方**（`private fun OverflowDropdownMenu`，自 2026-07-31 起只躺在文件里），
- * 因此直接删除而不迁移——里面 `reSegment` / `delRubyTag` / `delHTag` 三项「点击不关菜单」的
- * 语义也就无需让入口去支持。
- *
- * 静态契约只锁结构与 ID 映射，不证明弹层定位、四引擎外观或 TalkBack。
- */
+/** Source menus keep one controlled anchor and never expose whole-book source management. */
 class ReadMenuDropdownContractTest {
 
-    /** 书源菜单：两个条件项 + 四个动作分支都必须保留。 */
     @Test
-    fun sourceMenuKeepsConditionalItemsAndPayload() {
+    fun sourceMenuKeepsConditionalItemsAndAddsChapterRestore() {
         val source = codeOf(TITLE_BAR)
         assertTrue("登录项丢了条件", source.contains("!bookSource?.loginUrl.isNullOrBlank()"))
         assertTrue("付费项丢了条件", source.contains("if (payVisible)"))
         listOf(
-            "ReadMenuSourceLoginAction -> onLogin()",
-            "ReadMenuSourcePayAction -> onPay()",
-            "ReadMenuSourceEditAction -> onEdit()",
-            "ReadMenuSourceDisableAction -> onDisable()",
-        ).forEach { branch ->
-            assertTrue("缺少分派：$branch", source.contains(branch))
+            "onLogin()",
+            "onPay()",
+            "onRestore()",
+            "R.string.reader_source_restore",
+            "R.string.reader_source_whole_book_default",
+            "R.string.reader_source_this_chapter",
+            "name = chapterSource.originName",
+            "name = bookSource?.bookSourceName.orEmpty()",
+            "enabled = !restoring",
+            "if (!content.hasContent) return",
+        ).forEach { contract ->
+            assertTrue("缺少书源菜单契约：$contract", source.contains(contract))
         }
         listOf(
-            "private const val ReadMenuSourceLoginAction = \"read_menu_source_login\"",
-            "private const val ReadMenuSourcePayAction = \"read_menu_source_pay\"",
-            "private const val ReadMenuSourceEditAction = \"read_menu_source_edit\"",
-            "private const val ReadMenuSourceDisableAction = \"read_menu_source_disable\"",
-        ).forEach { declaration ->
-            assertTrue("缺少稳定 ID：$declaration", source.contains(declaration))
+            "ReadMenuSourceEditAction",
+            "ReadMenuSourceDisableAction",
+            "read_menu_source_edit",
+            "read_menu_source_disable",
+            "onEdit",
+            "onDisable",
+            "R.string.edit_source",
+            "R.string.disable_source",
+            "管理整书书源",
+        ).forEach { removed ->
+            assertFalse("仍有已移除的书源操作：$removed", source.contains(removed))
         }
     }
 
@@ -73,24 +66,109 @@ class ReadMenuDropdownContractTest {
         assertTrue("空菜单未短路", source.contains("if (menu == null) return"))
     }
 
-    /** 两处都必须是受控弹层，且入口不再渲染自己的 trigger。 */
     @Test
-    fun bothMenusAreControlledAppActionMenus() {
+    fun sourceMenuUsesControlledRichPopupAndLongPressMenuKeepsAppActionMenu() {
         val source = codeOf(TITLE_BAR)
-        assertEquals("仍手画菜单", 0, Regex("RoundDropdownMenu").findAll(source).count())
+        assertTrue(source.contains("Box(modifier = modifier)"))
+        assertTrue(source.contains("RoundDropdownMenu(\n            expanded = expanded,"))
+        assertTrue(source.contains("modifier = Modifier.width(popupWidth)"))
+        assertTrue(source.contains(".coerceAtMost(280.dp)"))
+        assertTrue(source.contains("Icons.Default.Check"))
+        val popup = source.substringAfter("internal fun ReadMenuSourceDropdown(")
+            .substringBefore("private fun ReadMenuSourceSummary(")
+        assertEquals(3, Regex.escape(".heightIn(min = 48.dp)").toRegex().findAll(popup).count())
         assertEquals(
-            "两处都应由调用方 expanded 驱动",
-            2,
+            "长按菜单仍由调用方 expanded 驱动",
+            1,
             Regex("embeddedExpanded = expanded").findAll(source).count(),
         )
         assertEquals(
-            "两处受控弹层都不应渲染 trigger",
-            2,
+            "长按菜单不应渲染 trigger",
+            1,
             Regex("trigger = \\{\\}").findAll(source).count(),
         )
         assertFalse("仍残留只服务旧菜单的子组件", source.contains("ChangeSourceMenuItems"))
         assertFalse("仍残留只服务旧菜单的子组件", source.contains("RefreshMenuItems"))
         assertFalse("仍引用旧菜单项图标壳", source.contains("MenuItemIcon"))
+    }
+
+    @Test
+    fun sourceAndChapterUseTheSameSingleLineStyleInBothStates() {
+        val source = codeOf(TITLE_BAR)
+        val bar = source.substringAfter("internal fun MenuTitleBar(")
+            .substringBefore("internal fun ReadMenuSingleChapterBadge(")
+        val override = source.substringAfter("private fun ReadMenuChapterSourceLabel(")
+            .substringBefore("private fun MenuTitleGlassButton(")
+        assertTrue(bar.contains("labelStyle = LegadoTheme.typography.labelSmallEmphasized.copy("))
+        assertTrue(bar.contains("labelStyle = labelStyle,"))
+        listOf(
+            bar.substringAfter("text = state.chapterName,").substringBefore("if (!state.isLocalBook &&"),
+            bar.substringAfter("text = state.bookSource.bookSourceName,").substringBefore("} else {"),
+            override.substringAfter("text = chapterSourceName,").substringBefore("ReadMenuSingleChapterBadge("),
+        ).forEach { label ->
+            assertTrue(label.contains("style = labelStyle,"))
+            assertTrue(label.contains("maxLines = 1,"))
+            assertTrue(label.contains("overflow = TextOverflow.Ellipsis,"))
+        }
+        assertTrue(override.contains("measure(chapterSourceName, labelStyle, maxLines = 1)"))
+        assertFalse("禁止给覆盖态或前缀另设固定字号", Regex("\\d\\.sp\\b").containsMatchIn(override))
+    }
+
+    @Test
+    fun compactRowMeasuresOnlyItsContentsAndKeepsOneIndependentTouchTarget() {
+        val source = codeOf(TITLE_BAR)
+        val label = source.substringAfter("private fun ReadMenuChapterSourceLabel(")
+            .substringBefore("private fun MenuTitleGlassButton(")
+        val visual = label.substringBefore("Modifier.matchParentSize()")
+        assertFalse(visual.contains(".heightIn("))
+        assertFalse(visual.contains("48.dp"))
+        assertTrue(visual.contains("ReadMenuSingleChapterBadge(compactStyle = badgeStyle)"))
+        assertTrue(source.contains("if (compact) Modifier.padding(horizontal = 4.dp)"))
+        assertTrue(visual.contains("nameSize.height.toDp().coerceAtMost("))
+        assertTrue(visual.contains("clearAndSetSemantics"))
+        assertEquals(1, Regex("\\.clickable\\(").findAll(label).count())
+        val target = label.substringAfter("Modifier.matchParentSize()", "")
+        assertTrue(target.contains(".requiredHeightIn(min = 48.dp)"))
+        assertTrue(target.contains(".clickable(role = Role.Button"))
+        assertTrue(target.contains("contentDescription = description"))
+        assertTrue(target.contains("stateDescription = expansion"))
+    }
+
+    @Test
+    fun summariesKeepFullWrappingNamesAndAreNotActions() {
+        val source = codeOf(TITLE_BAR)
+            .substringAfter("private fun ReadMenuSourceSummary(")
+            .substringBefore("private fun MergedGlassIconButton(")
+        assertTrue(source.contains("text = name"))
+        assertTrue(source.contains("selected = current"))
+        assertFalse(source.contains("maxLines"))
+        assertFalse(source.contains("TextOverflow.Ellipsis"))
+        assertFalse(source.contains("clickable"))
+        assertFalse(source.contains("onClick"))
+    }
+
+    @Test
+    fun sourceRestoreAndSummaryResourcesMatchImplementation() {
+        val root = generateSequence(sourceFile(TITLE_BAR).parentFile) { it.parentFile }
+            .first { File(it, "app/src/main/res").isDirectory }
+        val resources = File(root, "app/src/main/res")
+        listOf("values", "values-zh-rCN", "values-zh-rTW", "values-zh-rHK").forEach { locale ->
+            val strings = File(resources, "$locale/strings.xml").readText()
+            listOf(
+                "reader_source_restore",
+                "reader_source_whole_book_default",
+                "reader_source_this_chapter",
+                "reader_source_single_chapter",
+                "reader_source_description",
+                "reader_source_open_menu",
+            ).forEach { key ->
+                assertTrue("$locale 缺少 $key", strings.contains("name=\"$key\""))
+            }
+        }
+        val chinese = File(resources, "values-zh-rCN/strings.xml").readText()
+        assertTrue(chinese.contains(">本章恢复默认书源</string>"))
+        assertTrue(chinese.contains(">整书默认</string>"))
+        assertTrue(chinese.contains(">仅本章</string>"))
     }
 
     /** 六处调用点各自把所在 Box 交给弹层做锚点。 */
@@ -159,11 +237,13 @@ class ReadMenuDropdownContractTest {
         }
         .joinToString("\n")
 
-    private fun sourceOf(path: String): String {
+    private fun sourceOf(path: String): String = sourceFile(path).readText()
+
+    private fun sourceFile(path: String): File {
         var directory: File? = File("").absoluteFile
         while (directory != null) {
             val candidate = File(directory, "app/src/main/java/$path")
-            if (candidate.isFile) return candidate.readText()
+            if (candidate.isFile) return candidate
             directory = directory.parentFile
         }
         error("从 ${File("").absolutePath} 向上找不到 $path")

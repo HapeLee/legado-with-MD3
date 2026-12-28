@@ -151,6 +151,7 @@ object BookController {
                 appDb.bookChapterDao.delByBook(book.bookUrl)
                 appDb.bookChapterDao.insert(*toc.toTypedArray())
                 appDb.bookDao.update(book)
+                BookHelp.pruneChapterSources(book, toc)
                 return returnData.setData(toc)
             } else {
                 val bookSource = appDb.bookSourceDao.getBookSource(book.origin)
@@ -164,6 +165,7 @@ object BookController {
                 appDb.bookChapterDao.delByBook(book.bookUrl)
                 appDb.bookChapterDao.insert(*toc.toTypedArray())
                 appDb.bookDao.update(book)
+                BookHelp.pruneChapterSources(book, toc)
                 return returnData.setData(toc)
             }
         } catch (e: Exception) {

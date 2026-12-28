@@ -6,6 +6,7 @@ import io.legado.app.data.entities.BookSource
 import io.legado.app.feature.reader.core.source.ReaderChapterSource
 import io.legado.app.help.book.BookContent
 import io.legado.app.help.book.isLocal
+import io.legado.app.domain.model.ChapterSourceOverride
 
 /** Processed chapter input published before any View-era page layout is consumed. */
 data class ReaderChapterInput(
@@ -28,6 +29,7 @@ data class ReaderChapterInput(
      * 旧页被当成有效结果继续用，胶囊与徽记就要等退出重进阅读器才更新。
      */
     val castRenderHash: Int = 0,
+    val chapterSource: ChapterSourceOverride? = null,
 )
 
 /**
