@@ -93,6 +93,7 @@ import io.legado.app.ui.book.read.sheet.LocalCastSheetVisuals
 import io.legado.app.ui.book.read.sheet.ReaderBookSheetRoute
 import io.legado.app.ui.book.read.sheet.ReaderBookSourceActions
 import io.legado.app.ui.book.read.sheet.TextSelectMenuConfigSheet
+import io.legado.app.ui.dict.ColorDictProtocol
 import io.legado.app.ui.book.read.sheet.rememberSheetAlive
 import io.legado.app.ui.book.searchContent.SearchContentResult
 import io.legado.app.ui.login.SourceLoginType
@@ -513,6 +514,35 @@ fun ReadBookRouteScreen(
 
                             is ReadBookEffect.OpenHighlightRuleExportPicker -> {
                                 exportHighlightRulePicker.launch("highlightRule.json")
+                            }
+
+                            is ReadBookEffect.LaunchExternalDict -> {
+                                val intent = ColorDictProtocol.buildSearchIntent(
+                                    effect.app,
+                                    effect.text,
+                                    effect.geometry,
+                                )
+                                runCatching {
+                                    context.startActivity(intent)
+                                }.onFailure { error ->
+                                    AppLog.put(
+                                        "启动外部辞典失败\n${error.localizedMessage}",
+                                        error,
+                                        true,
+                                    )
+                                    context.toastOnUi(
+                                        error.localizedMessage
+                                            ?: context.getString(R.string.external_dict_empty)
+                                    )
+                                    viewModel.onIntent(
+                                        ReadBookIntent.TextActionExternalDict(
+                                            text = effect.text,
+                                            gravity = effect.geometry?.gravity,
+                                            height = effect.geometry?.height,
+                                            width = effect.geometry?.width,
+                                        )
+                                    )
+                                }
                             }
 
                             is ReadBookEffect.Finish -> {
@@ -1013,6 +1043,9 @@ fun ReadBookRouteScreen(
                                     LaunchedEffect(visible) {
                                         if (visible) {
                                             configItems = controller.getActionMenuItems()
+                                            if (readPreferences.externalDictDirectLaunch) {
+                                                viewModel.onIntent(ReadBookIntent.LoadExternalDictApps)
+                                            }
                                         } else {
                                             configItems = emptyList()
                                         }
@@ -1024,6 +1057,7 @@ fun ReadBookRouteScreen(
                                         showSelectMenuIcon = readPreferences.showSelectMenuIcon,
                                         externalDictDirectLaunch = readPreferences.externalDictDirectLaunch,
                                         externalDictApp = readPreferences.externalDictApp,
+                                        dictApps = state.externalDictApps,
                                         onExpandTextMenuChange = {
                                             viewModel.onIntent(
                                                 ReadBookIntent.UpdateConfig(
@@ -1045,6 +1079,9 @@ fun ReadBookRouteScreen(
                                                     ConfigUpdate.ExternalDictDirectLaunch(it)
                                                 )
                                             )
+                                            if (it) {
+                                                viewModel.onIntent(ReadBookIntent.LoadExternalDictApps)
+                                            }
                                         },
                                         onExternalDictAppChange = {
                                             viewModel.onIntent(

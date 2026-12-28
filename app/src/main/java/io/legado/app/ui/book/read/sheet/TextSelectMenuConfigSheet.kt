@@ -39,7 +39,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,7 +46,6 @@ import coil3.compose.AsyncImage
 import io.legado.app.R
 import io.legado.app.ui.book.read.ActionMenuItem
 import io.legado.app.ui.dict.ColorDictApp
-import io.legado.app.ui.dict.ColorDictProtocol
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.ConfigListEntry
 import io.legado.app.ui.widget.components.ConfigListEntryRow
@@ -60,10 +58,8 @@ import io.legado.app.ui.widget.components.settingItem.TinyDropdownSettingItem
 import io.legado.app.ui.widget.components.settingItem.TinySettingItem
 import io.legado.app.ui.widget.components.settingItem.TinySwitchSettingItem
 import io.legado.app.ui.widget.components.text.AppText
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import kotlin.time.Duration.Companion.milliseconds
@@ -77,6 +73,7 @@ fun TextSelectMenuConfigSheet(
     showSelectMenuIcon: Boolean,
     externalDictDirectLaunch: Boolean = false,
     externalDictApp: String = "",
+    dictApps: List<ColorDictApp> = emptyList(),
     onExpandTextMenuChange: (Boolean) -> Unit,
     onShowSelectMenuIconChange: (Boolean) -> Unit,
     onExternalDictDirectLaunchChange: (Boolean) -> Unit = {},
@@ -86,14 +83,6 @@ fun TextSelectMenuConfigSheet(
 ) {
     var draftItems by remember(show, items) {
         mutableStateOf(items)
-    }
-
-    val context = LocalContext.current
-    var dictApps by remember { mutableStateOf(emptyList<ColorDictApp>()) }
-    LaunchedEffect(show, externalDictDirectLaunch) {
-        if (show && externalDictDirectLaunch) {
-            dictApps = withContext(Dispatchers.IO) { ColorDictProtocol.queryApps(context) }
-        }
     }
 
     var group1Expanded by remember(show) { mutableStateOf(true) }

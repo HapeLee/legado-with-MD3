@@ -82,6 +82,9 @@ import io.legado.app.model.translation.TranslationManager
 import io.legado.app.service.BaseReadAloudService
 import io.legado.app.ui.book.read.sheet.ReaderBookSheetTab
 import io.legado.app.ui.book.searchContent.SearchResult
+import io.legado.app.ui.dict.ColorDictApp
+import io.legado.app.ui.dict.ColorDictGeometry
+import io.legado.app.ui.dict.ColorDictProtocol
 import io.legado.app.utils.GSON
 import io.legado.app.utils.ImageSaveUtils
 import io.legado.app.utils.NetworkUtils
@@ -187,6 +190,27 @@ class ReadBookViewModel(
     private suspend fun emitEffectWhenSubscribed(effect: ReadBookEffect) {
         _effects.subscriptionCount.first { it > 0 }
         _effects.emit(effect)
+    }
+
+    /** 查询支持 ColorDict/GoldenDict 协议的已安装辞典应用，更新状态并返回。 */
+    private suspend fun loadExternalDictApps(): List<ColorDictApp> {
+        _uiState.update { it.copy(externalDictLoading = true) }
+        val apps = withContext(IO) {
+            ColorDictProtocol.queryApps(getApplication(), loadIcons = true)
+        }
+        _uiState.update {
+            it.copy(externalDictApps = apps.toImmutableList(), externalDictLoading = false)
+        }
+        return apps
+    }
+
+    private fun externalDictGeometry(
+        gravity: Int?,
+        height: Int?,
+        width: Int?,
+    ): ColorDictGeometry? {
+        if (gravity == null || height == null || width == null) return null
+        return ColorDictGeometry(gravity = gravity, height = height, width = width)
     }
     /**
      * 书籍信息/目录有两种呈现：`useNewTocSheet` 开着时在阅读页内开 Sheet，
@@ -1593,6 +1617,56 @@ class ReadBookViewModel(
                         )
                     )
                 }
+            }
+
+            is ReadBookIntent.LoadExternalDictApps -> viewModelScope.launch {
+                loadExternalDictApps()
+            }
+
+            is ReadBookIntent.RequestExternalDict -> viewModelScope.launch {
+                val apps = loadExternalDictApps()
+                val settings = readSettingsRepository.currentSettings
+                // 仅「自动」时取第一个可用应用；指定了具体组件但已失效时回退到列表
+                val target = if (settings.externalDictDirectLaunch) {
+                    val defaultApp = settings.externalDictApp
+                    if (defaultApp.isBlank()) {
+                        apps.firstOrNull()
+                    } else {
+                        apps.firstOrNull { it.componentKey == defaultApp }
+                    }
+                } else {
+                    null
+                }
+                if (target != null) {
+                    _effects.emit(
+                        ReadBookEffect.LaunchExternalDict(
+                            app = target,
+                            text = intent.text,
+                            geometry = externalDictGeometry(intent.gravity, intent.height, intent.width),
+                        )
+                    )
+                } else {
+                    _uiState.update {
+                        it.withSheet(
+                            ReadBookSheet.ExternalDict(
+                                word = intent.text,
+                                gravity = intent.gravity,
+                                height = intent.height,
+                                width = intent.width,
+                            )
+                        )
+                    }
+                }
+            }
+
+            is ReadBookIntent.SelectExternalDictApp -> viewModelScope.launch {
+                _effects.emit(
+                    ReadBookEffect.LaunchExternalDict(
+                        app = intent.app,
+                        text = intent.text,
+                        geometry = externalDictGeometry(intent.gravity, intent.height, intent.width),
+                    )
+                )
             }
 
             is ReadBookIntent.OpenAiTextClean -> {

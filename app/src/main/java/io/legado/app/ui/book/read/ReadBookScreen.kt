@@ -812,10 +812,20 @@ private fun ReadBookSheetContent(
     if (externalDictSheet != null) {
         ExternalDictSheet(
             show = sheetsVisible,
-            word = externalDictSheet.word,
-            gravity = externalDictSheet.gravity,
-            height = externalDictSheet.height,
-            width = externalDictSheet.width,
+            apps = state.externalDictApps,
+            loading = state.externalDictLoading,
+            onSelect = { app ->
+                onIntent(
+                    ReadBookIntent.SelectExternalDictApp(
+                        app = app,
+                        text = externalDictSheet.word,
+                        gravity = externalDictSheet.gravity,
+                        height = externalDictSheet.height,
+                        width = externalDictSheet.width,
+                    )
+                )
+                dismissSheet(externalDictSheet)()
+            },
             onDismissRequest = dismissSheet(externalDictSheet),
         )
     }

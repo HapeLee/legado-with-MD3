@@ -2246,25 +2246,10 @@ class ReadBookController(
             }
 
             R.id.menu_external_dict -> {
-                val word = selectedText
                 val geometry = externalDictGeometry()
-                val settings = readSettingsGateway.currentSettings
-                if (settings.externalDictDirectLaunch) {
-                    val apps = ColorDictProtocol.queryApps(activity, loadIcons = false)
-                    val defaultApp = settings.externalDictApp
-                    // 仅「自动」时取第一个可用应用；指定了具体组件但已失效时回退到列表重新选择
-                    val app = if (defaultApp.isNullOrBlank()) {
-                        apps.firstOrNull()
-                    } else {
-                        apps.firstOrNull { it.componentKey == defaultApp }
-                    }
-                    if (app != null && launchExternalDict(app, word, geometry)) {
-                        return true
-                    }
-                }
                 viewModel.onIntent(
-                    ReadBookIntent.TextActionExternalDict(
-                        text = word,
+                    ReadBookIntent.RequestExternalDict(
+                        text = selectedText,
                         gravity = geometry?.gravity,
                         height = geometry?.height,
                         width = geometry?.width,
@@ -2317,53 +2302,37 @@ class ReadBookController(
      * 把选中词在屏幕上的位置换算成 ColorDict 协议的弹窗几何：
      * 选区在下半屏时把半屏窗口留在上方，反之留在下方；
      * [ColorDictGeometry.height] 是该侧到可用区域边缘的高度。
-     * 可用区域口径与词悦/静读天下一致：屏幕尺寸扣除系统栏。
+     * 可用区域口径与词悦/静读天下一致：显示可用区域扣除系统栏。
      */
     private fun externalDictGeometry(): ColorDictGeometry? {
         val menuState = _textMenuState.value ?: return null
         val location = IntArray(2)
         activity.window.decorView.getLocationOnScreen(location)
-        val area = displayUsableBounds()
+        val area = displayUsableBounds() ?: return null
         val screenHeight = area.height()
         val screenWidth = area.width()
         val wordTop = (location[1] + menuState.startTopY - area.top).coerceIn(0, screenHeight)
         val wordBottom = (location[1] + menuState.endBottomY - area.top)
             .coerceIn(wordTop, screenHeight)
-        val centerY = (wordTop + wordBottom) / 2
-        return if (centerY >= screenHeight / 2) {
-            ColorDictGeometry(
-                gravity = Gravity.TOP,
-                height = wordTop.coerceAtLeast(1),
-                width = screenWidth,
-            )
-        } else {
-            ColorDictGeometry(
-                gravity = Gravity.BOTTOM,
-                height = (screenHeight - wordBottom).coerceAtLeast(1),
-                width = screenWidth,
-            )
-        }
+        return ColorDictProtocol.computeGeometry(
+            usableWidth = screenWidth,
+            usableHeight = screenHeight,
+            wordTop = wordTop,
+            wordBottom = wordBottom,
+            topGravity = Gravity.TOP,
+            bottomGravity = Gravity.BOTTOM,
+        )
     }
 
-    private fun launchExternalDict(
-        app: ColorDictApp,
-        word: String,
-        geometry: ColorDictGeometry?,
-    ): Boolean {
-        val intent = ColorDictProtocol.buildSearchIntent(app, word, geometry)
-        return runCatching {
-            activity.startActivity(intent)
-            true
-        }.onFailure { error ->
-            AppLog.put("启动外部辞典失败\n${error.localizedMessage}", error, true)
-            activity.toastOnUi(
-                error.localizedMessage ?: activity.getString(R.string.external_dict_empty)
-            )
-            false
-        }.getOrDefault(false)
-    }
-
-    private fun displayUsableBounds(): Rect {
+    /**
+     * 可用区域（扣除系统栏）：
+     * - API 30+：用 `maximumWindowMetrics` 取整屏显示区域——外部辞典以独立 Activity 启动，
+     *   不在阅读器的分屏窗口内，按整屏可用区计算才匹配辞典窗口实际可占空间；
+     * - API < 30：`getRealMetrics` 返回含系统栏的整屏，再扣 `rootWindowInsets` 的系统栏；
+     *   取不到 insets 时返回 null，不传错误几何（辞典退化为居中卡片）。
+     */
+    @Suppress("DEPRECATION")
+    private fun displayUsableBounds(): Rect? {
         val windowManager = activity.windowManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val metrics = windowManager.maximumWindowMetrics
@@ -2377,9 +2346,14 @@ class ReadBookController(
             )
         }
         val metrics = DisplayMetrics()
-        @Suppress("DEPRECATION")
         windowManager.defaultDisplay.getRealMetrics(metrics)
-        return Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
+        val insets = activity.window?.decorView?.rootWindowInsets ?: return null
+        return Rect(
+            insets.systemWindowInsetLeft,
+            insets.systemWindowInsetTop,
+            metrics.widthPixels - insets.systemWindowInsetRight,
+            metrics.heightPixels - insets.systemWindowInsetBottom,
+        )
     }
 
     fun onMenuActionFinally() {
@@ -2880,6 +2854,7 @@ class ReadBookController(
             is ReadBookEffect.OpenReadAloudSubPage,
             is ReadBookEffect.OpenHighlightRuleImportPicker,
             is ReadBookEffect.OpenHighlightRuleExportPicker,
+            is ReadBookEffect.LaunchExternalDict,
             is ReadBookEffect.TtsCacheCleared,
             is ReadBookEffect.ExportJson,
             // DB query + bookmark effects — handled by ViewModel, ignored here

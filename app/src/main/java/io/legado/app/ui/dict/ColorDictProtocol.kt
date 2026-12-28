@@ -85,6 +85,38 @@ object ColorDictProtocol {
         return result
     }
 
+    /**
+     * 由选区在可用区域内的位置算弹窗几何：选区中心在下半则窗口贴顶部
+     * （高度取选区顶到可用区顶），否则贴底部（高度取选区底到可用区底）。
+     * 纯计算，便于单测；坐标以可用区域为基准。
+     */
+    fun computeGeometry(
+        usableWidth: Int,
+        usableHeight: Int,
+        wordTop: Int,
+        wordBottom: Int,
+        topGravity: Int,
+        bottomGravity: Int,
+    ): ColorDictGeometry? {
+        if (usableWidth <= 0 || usableHeight <= 0) return null
+        val top = wordTop.coerceIn(0, usableHeight)
+        val bottom = wordBottom.coerceIn(top, usableHeight)
+        val centerY = (top + bottom) / 2
+        return if (centerY >= usableHeight / 2) {
+            ColorDictGeometry(
+                gravity = topGravity,
+                height = top.coerceAtLeast(1),
+                width = usableWidth,
+            )
+        } else {
+            ColorDictGeometry(
+                gravity = bottomGravity,
+                height = (usableHeight - bottom).coerceAtLeast(1),
+                width = usableWidth,
+            )
+        }
+    }
+
     fun buildSearchIntent(
         app: ColorDictApp,
         word: String,
