@@ -581,12 +581,12 @@ val appModule = module {
     single<SearchRepository> { get<SearchRepositoryImpl>() }
     single<BookSearchGateway> { get<SearchRepositoryImpl>() }
     singleOf(::SearchBooksUseCase)
-    singleOf(::ChangeSourceSearchUseCase)
     single {
         BookSearchSessionManager(
             get(), LifecycleHelp.appVisible, CoroutineScope(SupervisorJob() + Dispatchers.Default),
         )
     } onClose { it?.close() }
+    singleOf(::ChangeSourceSearchUseCase)
     singleOf(::GetChapterContentUseCase)
     singleOf(::CheckBookContentQualityUseCase)
     singleOf(::AiToolAwareGenerationUseCase)

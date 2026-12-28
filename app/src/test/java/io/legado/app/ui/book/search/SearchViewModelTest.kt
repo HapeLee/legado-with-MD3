@@ -1,30 +1,26 @@
 package io.legado.app.ui.book.search
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.ViewModelStore
 import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.data.repository.BookRepository
-import io.legado.app.data.repository.BookSourceRepository
 import io.legado.app.data.repository.DownloadCacheSettingsRepository
 import io.legado.app.data.repository.ExploreRepositoryImpl
-import io.legado.app.data.repository.OtherSettingsRepository
-import io.legado.app.data.repository.ReadRecordRepository
-import io.legado.app.data.repository.ReadSettingsRepository
 import io.legado.app.data.repository.SearchRepositoryImpl
 import io.legado.app.data.repository.SettingsRepository
+import io.legado.app.di.appModule
 import io.legado.app.domain.gateway.BookSearchGateway
 import io.legado.app.domain.model.BookSearchScope
 import io.legado.app.domain.model.MatchMode
 import io.legado.app.domain.usecase.AddToBookshelfUseCase
 import io.legado.app.domain.usecase.BookSearchRequest
 import io.legado.app.domain.usecase.BookSearchSessionManager
-import io.legado.app.domain.usecase.ChangeBookSourceUseCase
 import io.legado.app.domain.usecase.CheckBookContentQualityUseCase
 import io.legado.app.domain.usecase.ExploreBooksUseCase
 import io.legado.app.domain.usecase.FindBookshelfConflictUseCase
 import io.legado.app.domain.usecase.GetChapterContentUseCase
 import io.legado.app.domain.usecase.ResolveBookShelfStateUseCase
-import io.legado.app.domain.usecase.ResolveBookshelfConflictUseCase
 import io.legado.app.domain.usecase.SearchBooksUseCase
 import io.legado.app.help.config.AppConfigStore
 import io.legado.app.support.InMemoryAppDatabaseFixture
@@ -46,6 +42,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.koin.dsl.koinApplication
+import org.koin.dsl.module
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
@@ -65,8 +63,14 @@ class SearchViewModelTest {
             InMemoryAppDatabaseFixture(app).use { fixture ->
                 val db = fixture.database
                 val repository = SearchRepositoryImpl(db)
-                val settings = SettingsRepository()
-                val books = BookRepository(db.bookDao, db.bookChapterDao, db)
+                val dependencies = koinApplication {
+                    modules(appModule, module {
+                        single { db }
+                        single<Context> { app }
+                    })
+                }
+                val settings = dependencies.koin.get<SettingsRepository>()
+                val books = dependencies.koin.get<BookRepository>()
                 val visible = MutableStateFlow(false)
                 val gateway = object : BookSearchGateway by repository {
                     override suspend fun getBookSourceParts(scope: BookSearchScope): List<BookSourcePart> =
@@ -79,13 +83,7 @@ class SearchViewModelTest {
                     repository, ResolveBookShelfStateUseCase(), manager,
                     ExploreBooksUseCase(ExploreRepositoryImpl(db)),
                     AddToBookshelfUseCase(books, FindBookshelfConflictUseCase(books)),
-                    ResolveBookshelfConflictUseCase(
-                        books, BookSourceRepository(db.bookSourceDao),
-                        ChangeBookSourceUseCase(
-                            db, db.bookDao, db.bookChapterDao, OtherSettingsRepository(),
-                            ReadSettingsRepository(settings), ReadRecordRepository(db.readRecordDao, db, settings),
-                        ),
-                    ),
+                    dependencies.koin.get(),
                     CheckBookContentQualityUseCase(GetChapterContentUseCase(db.bookSourceDao, db.bookChapterDao)),
                     settings, DownloadCacheSettingsRepository(),
                 ).also { store.put(key, it) }
@@ -141,6 +139,7 @@ class SearchViewModelTest {
                     store.clear()
                     manager.close()
                     main.scheduler.runCurrent()
+                    dependencies.close()
                 }
             }
         } finally {
