@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import io.legado.app.R
 import io.legado.app.ui.book.read.ActionMenuItem
+import io.legado.app.ui.dict.ColorDictApp
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.ConfigListEntry
 import io.legado.app.ui.widget.components.ConfigListEntryRow
@@ -53,6 +54,7 @@ import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
 import io.legado.app.ui.widget.components.modalBottomSheet.SheetAction
 import io.legado.app.ui.widget.components.reorderAccessibility
 import io.legado.app.ui.widget.components.settingItem.TinyClickableSettingItem
+import io.legado.app.ui.widget.components.settingItem.TinyDropdownSettingItem
 import io.legado.app.ui.widget.components.settingItem.TinySettingItem
 import io.legado.app.ui.widget.components.settingItem.TinySwitchSettingItem
 import io.legado.app.ui.widget.components.text.AppText
@@ -69,8 +71,13 @@ fun TextSelectMenuConfigSheet(
     items: List<ActionMenuItem>,
     expandTextMenu: Boolean,
     showSelectMenuIcon: Boolean,
+    externalDictDirectLaunch: Boolean = false,
+    externalDictApp: String = "",
+    dictApps: List<ColorDictApp> = emptyList(),
     onExpandTextMenuChange: (Boolean) -> Unit,
     onShowSelectMenuIconChange: (Boolean) -> Unit,
+    onExternalDictDirectLaunchChange: (Boolean) -> Unit = {},
+    onExternalDictAppChange: (String) -> Unit = {},
     onDismissRequest: () -> Unit,
     onSaved: (List<ActionMenuItem>) -> Unit
 ) {
@@ -164,6 +171,31 @@ fun TextSelectMenuConfigSheet(
                             checked = showSelectMenuIcon,
                             onCheckedChange = onShowSelectMenuIconChange
                         )
+                        TinySwitchSettingItem(
+                            title = stringResource(R.string.external_dict_direct_launch),
+                            description = stringResource(R.string.external_dict_direct_launch_desc),
+                            checked = externalDictDirectLaunch,
+                            onCheckedChange = onExternalDictDirectLaunchChange
+                        )
+                        if (externalDictDirectLaunch) {
+                            val autoLabel = stringResource(R.string.external_dict_auto_default)
+                            val entryValues = remember(dictApps) {
+                                arrayOf("") + dictApps.map { it.componentKey }.toTypedArray()
+                            }
+                            val entryLabels = remember(dictApps, autoLabel) {
+                                arrayOf(autoLabel) + dictApps.map { it.label }.toTypedArray()
+                            }
+                            TinyDropdownSettingItem(
+                                title = stringResource(R.string.external_dict_default_app),
+                                selectedValue = externalDictApp,
+                                selectedDisplay = dictApps
+                                    .firstOrNull { it.componentKey == externalDictApp }?.label
+                                    ?: autoLabel,
+                                displayEntries = entryLabels,
+                                entryValues = entryValues,
+                                onValueChange = onExternalDictAppChange,
+                            )
+                        }
                     }
                 }
 

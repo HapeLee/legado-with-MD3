@@ -530,6 +530,12 @@
             <action android:name="android.intent.action.PROCESS_TEXT" />
             <data android:mimeType="text/plain" />
         </intent>
+        <intent>
+            <action android:name="colordict.intent.action.SEARCH" />
+        </intent>
+        <intent>
+            <action android:name="goldendict.intent.action.SEARCH" />
+        </intent>
     </queries>
 
 </manifest>

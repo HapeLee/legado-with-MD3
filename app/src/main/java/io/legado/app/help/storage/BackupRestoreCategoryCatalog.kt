@@ -62,7 +62,7 @@ internal object BackupRestoreCategoryCatalog {
         CategoryMeta("txtTocRule", CategoryGroup.DATA, "TXT 目录规则", R.string.txt_toc_rule, listOf("txtTocRule.json"), isDbIgnorable = true),
         CategoryMeta("httpTTS", CategoryGroup.DATA, "HTTP 朗读源与音色", R.string.http_tts, listOf("httpTTS.json", "httpTtsVoices.json"), isDbIgnorable = true),
         CategoryMeta("keyboardAssists", CategoryGroup.DATA, "键盘辅助", R.string.keyboard_assists, listOf("keyboardAssists.json"), isDbIgnorable = true),
-        CategoryMeta("dictRule", CategoryGroup.DATA, "字典规则", R.string.dict_rule, listOf("dictRule.json"), isDbIgnorable = true),
+        CategoryMeta("dictRule", CategoryGroup.DATA, "网络辞典规则", R.string.dict_rule, listOf("dictRule.json"), isDbIgnorable = true),
         CategoryMeta("homepageModules", CategoryGroup.DATA, "首页书源模块", R.string.backup_homepage_modules, listOf("homepageModules.json"), isDbIgnorable = true),
         CategoryMeta("homepageCustomSets", CategoryGroup.DATA, "首页自定义合集", R.string.backup_homepage_custom_sets, listOf("homepageCustomSets.json"), isDbIgnorable = true),
         CategoryMeta(

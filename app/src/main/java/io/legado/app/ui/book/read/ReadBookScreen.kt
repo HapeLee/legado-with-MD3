@@ -54,6 +54,7 @@ import io.legado.app.ui.book.read.sheet.ToolButtonConfigSheet
 import io.legado.app.ui.book.read.sheet.UnderlineConfigSheet
 import io.legado.app.ui.book.readaloud.player.ReadAloudPlayerViewModel
 import io.legado.app.ui.dict.DictSheet
+import io.legado.app.ui.dict.ExternalDictSheet
 import io.legado.app.ui.widget.components.FontFolderState
 import io.legado.app.ui.widget.components.FontSelectSheet
 import io.legado.app.ui.widget.components.alert.AppAlertDialog
@@ -852,6 +853,27 @@ private fun ReadBookSheetContent(
             show = sheetsVisible,
             word = dictSheet.word,
             onDismissRequest = dismissSheet(dictSheet),
+        )
+    }
+    val externalDictSheet = state.findSheet<ReadBookSheet.ExternalDict>()
+    if (externalDictSheet != null) {
+        ExternalDictSheet(
+            show = sheetsVisible,
+            apps = state.externalDictApps,
+            loading = state.externalDictLoading,
+            onSelect = { app ->
+                onIntent(
+                    ReadBookIntent.SelectExternalDictApp(
+                        app = app,
+                        text = externalDictSheet.word,
+                        gravity = externalDictSheet.gravity,
+                        height = externalDictSheet.height,
+                        width = externalDictSheet.width,
+                    )
+                )
+                dismissSheet(externalDictSheet)()
+            },
+            onDismissRequest = dismissSheet(externalDictSheet),
         )
     }
     val photoSheet = state.findSheet<ReadBookSheet.Photo>()
