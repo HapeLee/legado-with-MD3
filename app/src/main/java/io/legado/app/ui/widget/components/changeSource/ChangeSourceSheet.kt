@@ -31,11 +31,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -339,6 +341,7 @@ fun ChangeSourceSheet(
     sessionActive: Boolean = show,
 ) {
     val context = LocalContext.current
+    val resources by rememberUpdatedState(LocalResources.current)
     val items by viewModel.searchDataFlow.collectAsStateWithLifecycle()
     val isSearching by viewModel.isSearching.collectAsStateWithLifecycle()
     val isPaused by viewModel.isPaused.collectAsStateWithLifecycle()
@@ -355,7 +358,7 @@ fun ChangeSourceSheet(
     var showMigrationOptions by remember { mutableStateOf(false) }
     var loadingAction by remember { mutableStateOf(false) }
     var showFilterSheet by rememberSaveable { mutableStateOf(false) }
-    val bookAddedToShelfText = stringResource(R.string.book_added_to_shelf)
+    val bookAddedToShelfText by rememberUpdatedState(stringResource(R.string.book_added_to_shelf))
     // 不在书架的书换源，只是给这本还没上架的书换个源，不存在「新增还是替换」的歧义，直接替换即可。
     val canAddAsNew = allowAddAsNew && !oldBook.isNotShelf
 
@@ -385,7 +388,7 @@ fun ChangeSourceSheet(
             when (effect) {
                 is ChangeBookSourceEffect.ShowMessage -> context.toastOnUi(effect.message)
                 is ChangeBookSourceEffect.ShowMessageResource ->
-                    context.toastOnUi(context.getString(effect.messageRes))
+                    context.toastOnUi(resources.getString(effect.messageRes))
             }
         }
     }
@@ -440,8 +443,9 @@ fun ChangeSourceSheet(
             },
             onError = {
                 loadingAction = false
-                AppLog.put("${context.getString(R.string.error_load_toc)}\n${it.localizedMessage}", it, true)
-                context.toastOnUi(context.getString(if (replace) R.string.change_source_failed else R.string.add_book_failed))
+                AppLog.put("${resources.getString(R.string.error_load_toc)}\n${it.localizedMessage}", it, true)
+                val message = if (replace) R.string.change_source_failed else R.string.add_book_failed
+                context.toastOnUi(resources.getString(message))
             }
         )
     }
@@ -514,7 +518,7 @@ fun ChangeSourceSheet(
                 icon = Icons.Default.MoreVert,
                 contentDescription = stringResource(R.string.more_menu),
                 menu = buildChangeSourceMenu(
-                    resolve = context::getString,
+                    resolve = resources::getString,
                     checkAuthor = checkAuthor,
                     loadInfo = loadInfo,
                     loadToc = loadToc,
