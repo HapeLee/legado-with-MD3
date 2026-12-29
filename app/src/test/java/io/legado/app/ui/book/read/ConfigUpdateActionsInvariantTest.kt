@@ -152,6 +152,9 @@ class ConfigUpdateActionsInvariantTest {
             "SelectText",
             "ExpandTextMenu",
             "ShowSelectMenuIcon",
+            // 外部词典由选词菜单和查词操作读取，无需重新渲染正文。
+            "ExternalDictApp",
+            "ExternalDictDirectLaunch",
             // 其它纯业务/纯菜单项
             "StyleName",
             "DefaultSourceChangeAll",
