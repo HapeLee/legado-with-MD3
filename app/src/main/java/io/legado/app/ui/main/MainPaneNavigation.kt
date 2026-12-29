@@ -16,6 +16,7 @@ private val standaloneMainRoutes = setOf(
     MainRouteReadAloudPlayer::class,
     MainRouteSearchContent::class,
     MainRouteSourceLogin::class,
+    MainRouteBookSourceEditOverlay::class,
     MainRouteWebView::class,
     MainRouteRssRead::class,
 )
@@ -92,6 +93,9 @@ internal class MainEntryNavigation(
     }
 }
 
+private val homePaneMetadata = ListDetailSceneStrategy.containerPane()
+private val childPaneMetadata = ListDetailSceneStrategy.listAndDetailPane()
+
 internal class MainPaneEntryProviderScope(
     val scope: EntryProviderScope<NavKey>,
     val backStack: MutableList<NavKey>,
@@ -104,11 +108,16 @@ internal class MainPaneEntryProviderScope(
         noinline content: @Composable MainEntryNavigation.(T) -> Unit,
     ) {
         val paneMetadata = when {
-            T::class == MainRouteHome::class -> ListDetailSceneStrategy.containerPane()
-            supportsMainPanes(T::class) -> ListDetailSceneStrategy.listAndDetailPane()
+            T::class == MainRouteHome::class -> homePaneMetadata
+            supportsMainPanes(T::class) -> childPaneMetadata
             else -> emptyMap()
         }
-        scope.entry<T>(metadata = metadata + paneMetadata) { route ->
+        val entryMetadata = when {
+            metadata.isEmpty() -> paneMetadata
+            paneMetadata.isEmpty() -> metadata
+            else -> metadata + paneMetadata
+        }
+        scope.entry<T>(metadata = entryMetadata) { route ->
             MainEntryNavigation(route, backStack, panesEnabled, tracker, navigate).content(route)
         }
     }

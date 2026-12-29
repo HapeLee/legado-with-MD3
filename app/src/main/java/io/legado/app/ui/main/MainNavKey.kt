@@ -55,6 +55,10 @@ data class MainRouteBookSourceManage(
 @Serializable
 data class MainRouteBookSourceEdit(val sourceUrl: String? = null) : MainRoute
 
+/** 阅读页/播放器内打开的书源编辑：作为覆盖层压在底层页面之上，返回时底层换源面板保持原样。 */
+@Serializable
+data class MainRouteBookSourceEditOverlay(val sourceUrl: String? = null) : MainRoute
+
 @Serializable
 data object MainRouteRssSourceManage : MainRoute
 

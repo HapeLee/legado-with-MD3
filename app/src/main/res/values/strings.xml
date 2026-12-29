@@ -1823,6 +1823,9 @@
     <string name="set_local_password_summary">The local password is used to encrypt and decrypt the sensitive information of the backup, if you need to synchronize between different devices, the local password should be the same.</string>
     <string name="only_latest_backup_t">Keep Only the Latest Backup</string>
     <string name="only_latest_backup_s">Local backup keeps only the latest backup file</string>
+    <string name="webdav_backup_limit">WebDAV Backup Retention</string>
+    <string name="webdav_backup_limit_summary">Keep the latest N backups with the same device name. No cleanup if the limit or device name is blank.</string>
+    <string name="webdav_backup_limit_unlimited">Unlimited</string>
     <string name="webdav_application_authorization_error">Fail to authorize WebDAV application</string>
     <string name="webdav_failure_invalid_url">WebDAV address is empty or invalid</string>
     <string name="webdav_failure_credentials_empty">WebDAV account and password are empty</string>
@@ -2080,6 +2083,9 @@
     <string name="descending_order">Descending</string>
     <string name="checking_update">Checking for Updates…</string>
     <string name="search_empty">No content available</string>
+    <string name="search_paused">Search paused</string>
+    <string name="search_stopped">Search stopped</string>
+    <string name="search_failed">Search failed</string>
     <string name="firebase_enable_title">Anonymous Statistics</string>
     <string name="firebase_enable_summary">Allow the app to use Google Firebase for crash and performance reports</string>
     <string name="locate_current">Locate Current</string>
@@ -4300,4 +4306,29 @@
     <string name="dimensional_bookshelf_counter" translatable="false">%1$02d / %2$02d</string>
     <string name="dimensional_bookshelf_previous_book">Previous book</string>
     <string name="dimensional_bookshelf_next_book">Next book</string>
+    <string name="change_source_word_desc">Most words first</string>
+    <string name="change_source_delay_asc">Fastest first</string>
+    <string name="change_source_toc_progress">Reading progress</string>
+    <string name="change_source_sort">Sort: %1$s</string>
+    <string name="change_source_match">Match chapters: %1$s</string>
+    <string name="change_source_count">Sources: %1$d</string>
+    <string name="change_source_return">Return to previous position</string>
+    <string name="change_source_jump">Jump to selected source</string>
+    <string name="change_source_summary">Searched %1$d/%2$d · Found %3$d</string>
+    <string name="change_source_search_failed">Source search failed</string>
+    <string name="change_source_failed">Failed to change source</string>
+    <string name="change_source_options">Source change options</string>
+    <string name="reader_source_single_chapter">Chapter</string>
+    <string name="reader_source_default_prefix">Default</string>
+    <string name="reader_source_whole_book_default">Book default</string>
+    <string name="reader_source_this_chapter">This chapter</string>
+    <string name="reader_source_description">Source, this chapter uses %1$s, book default %2$s, this chapter only</string>
+    <string name="reader_source_open_menu">Open source menu</string>
+    <string name="reader_source_restore">Restore default source for this chapter</string>
+    <string name="reader_source_restoring">Restoring default source…</string>
+    <string name="reader_source_restore_confirm">Restoring the default source will overwrite manual edits to this chapter. Continue?</string>
+    <string name="reader_source_restore_failed">Could not restore the default source: %1$s</string>
+    <string name="reader_source_stale">The chapter or its content has changed. Please try again.</string>
+    <string name="reader_source_save_failed">Could not save the chapter source: %1$s</string>
+    <string name="reader_source_edited">Your edits were kept. Back them up and restore the default source before switching again.</string>
 </resources>

@@ -111,6 +111,8 @@ object LogUtils {
     }
 
     fun logDeviceInfo() {
+        // 未初始化或未启用文件日志时不采集设备信息，也不依赖 Koin 的初始化顺序。
+        if (fileHandler?.level != Level.INFO) return
         d("DeviceInfo") {
             buildString {
                 kotlin.runCatching {

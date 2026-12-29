@@ -118,6 +118,8 @@ import io.legado.app.core.ui.bookshelf.BookshelfHeader
 import io.legado.app.core.ui.bookshelf.BookshelfHeaderBook
 import io.legado.app.core.ui.bookshelf.diagonalBookshelfHeaderHeight
 import io.legado.app.core.ui.bookshelf.dimensionalBookshelfHeight
+import io.legado.app.ui.main.LocalMainPaneSplit
+import io.legado.app.ui.main.LocalMainPaneWidthAnimating
 import io.legado.app.core.ui.bookshelf.rememberDiagonalHeaderViewportHeight
 import io.legado.app.data.entities.BookGroup
 import io.legado.app.domain.model.PrivateUnlockTarget
@@ -132,6 +134,7 @@ import io.legado.app.ui.main.LocalMainPagerBottomBarState
 import io.legado.app.ui.main.LocalMainPagerTopBarHost
 import io.legado.app.ui.main.MainPagerBottomTabBar
 import io.legado.app.ui.main.MainPagerPageChromeEffect
+import io.legado.app.ui.main.shelfShellSharedTransitionOverlay
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.LocalBottomOverlayPadding
 import io.legado.app.ui.theme.adaptiveContentPaddingBookshelf
@@ -204,6 +207,7 @@ fun BookshelfRouteScreen(
     onNavigateToSettings: () -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
+    readerRouteOnTop: Boolean = false,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val allGroups by viewModel.allGroupsFlow.collectAsStateWithLifecycle()
@@ -238,6 +242,7 @@ fun BookshelfRouteScreen(
         onNavigateToSettings = onNavigateToSettings,
         sharedTransitionScope = sharedTransitionScope,
         animatedVisibilityScope = animatedVisibilityScope,
+        readerRouteOnTop = readerRouteOnTop,
     )
 }
 
@@ -264,6 +269,7 @@ fun BookshelfScreen(
     onNavigateToSettings: () -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
+    readerRouteOnTop: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
 
@@ -824,8 +830,14 @@ fun BookshelfScreen(
                         groupGridStates[visibleGroup.groupId]?.canScrollBackward == true
                     else -> false
                 }
+                val shellOverlayModifier = Modifier.shelfShellSharedTransitionOverlay(
+                    sharedTransitionScope = sharedTransitionScope,
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    readerRouteOnTop = readerRouteOnTop,
+                )
                 BookshelfTopBar(
                     uiState = uiState,
+                    modifier = shellOverlayModifier,
                     scrollBehavior = scrollBehavior,
                     isContentScrolled = isContentScrolled,
                     onSearchClick = onSearchClick,
@@ -845,11 +857,17 @@ fun BookshelfScreen(
         bottomBar = {
             // 横划模式把分组页签移到页面底部；没有分组或处于多选时按需隐藏。
             if (pagerTopBarHost != null) {
+                val bottomBarOverlayModifier = Modifier.shelfShellSharedTransitionOverlay(
+                    sharedTransitionScope = sharedTransitionScope,
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    readerRouteOnTop = readerRouteOnTop,
+                )
                 MainPagerBottomTabBar(
                     visible = bookGroupStyle == 0 &&
                         uiState.groups.isNotEmpty() &&
                         !uiState.isEditMode &&
                         pagerBottomBarState?.hidden != true,
+                    modifier = bottomBarOverlayModifier,
                 ) {
                     bookshelfGroupTabs()
                 }
@@ -1393,6 +1411,7 @@ internal fun toggleBookshelfFilter(
 @Composable
 internal fun BookshelfTopBar(
     uiState: BookshelfUiState,
+    modifier: Modifier = Modifier,
     scrollBehavior: GlassTopAppBarScrollBehavior,
     isContentScrolled: Boolean,
     onSearchClick: () -> Unit,
@@ -1407,7 +1426,7 @@ internal fun BookshelfTopBar(
     val filterContentDescription = stringResource(R.string.bookshelf_filter)
     val searchFirst = uiState.settings.bookshelfSearchActionDirectToSearch
     GlassMediumFlexibleTopAppBar(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         title = if (uiState.isLoading) {
             stringResource(R.string.loading)
         } else {
@@ -1546,6 +1565,13 @@ private fun BookshelfOverlays(
     onHeaderStyleChange: (BookshelfHeaderStyle) -> Unit,
     clearSelection: () -> Unit
 ) {
+    // 首次请求前无需建立弹层和订阅；激活后保留组合，让各引擎完成退场。
+    var activated by remember { mutableStateOf(false) }
+    if (!activated) {
+        if (activeOverlay == null) return
+        LaunchedEffect(Unit) { activated = true }
+    }
+
     BookshelfConfigSheet(
         show = activeOverlay == BookshelfOverlay.ConfigSheet,
         settings = uiState.settings,
@@ -1633,9 +1659,9 @@ private fun BookshelfOverlays(
             onIntent(BookshelfIntent.CreateSeries(name, seriesCreate?.bookUrls.orEmpty()))
         },
         // 当前分组里已有的系列名，选中即可把书移入已有系列
-        suggestions = remember(uiState.items) {
+        suggestions = if (seriesCreate != null) remember(uiState.items) {
             uiState.items.mapNotNull { it.book.seriesId?.takeIf(String::isNotBlank) }.distinct()
-        },
+        } else emptyList(),
     )
 
     val seriesRename = activeOverlay as? BookshelfOverlay.SeriesRename
@@ -1842,6 +1868,25 @@ private fun PrivateGroupLockedPage(
     )
 }
 
+/**
+ * 固定列数模式在窄窗格里不能继续硬塞全部列（平板双栏左侧只剩约 300dp 时，
+ * 横屏默认 7 列会把卡片压成四五十 dp）。按实际可用宽度给出上限，
+ * 至少保证每格接近用户设置的封面宽度；宽屏下仍保持用户设定的列数。
+ */
+internal fun effectiveBookshelfGridColumns(
+    availableWidth: Dp,
+    configuredColumns: Int,
+    coverWidthDp: Int,
+    coverPaddingDp: Int,
+    spacing: Dp,
+): Int {
+    val minCellWidth = maxOf(coverWidthDp + coverPaddingDp * 2, 96).toFloat()
+    val available = availableWidth.value.coerceAtLeast(1f)
+    val gap = spacing.value.coerceAtLeast(0f)
+    val maxFit = ((available + gap) / (minCellWidth + gap)).toInt().coerceAtLeast(1)
+    return configuredColumns.coerceAtLeast(1).coerceAtMost(maxFit)
+}
+
 @Composable
 fun BookshelfPage(
     gridState: LazyGridState,
@@ -1931,11 +1976,6 @@ fun BookshelfPage(
         if (immersiveGrid) 0.dp else bookshelfCoverGridSidePadding()
     // 关闭「固定列数」时列数由封面宽度推出：单元格最小宽度 = 封面 + 左右内边距（沉浸模式下无内边距）。
     val coverItemPadding = if (immersiveGrid) 0 else 4
-    val gridCells = if (isGridMode && !uiState.settings.bookshelfGridFixedColumns) {
-        GridCells.Adaptive(minSize = (uiState.settings.bookshelfGridCoverWidth + coverItemPadding * 2).dp)
-    } else {
-        GridCells.Fixed(columns.coerceAtLeast(1))
-    }
     val bookItemIsCompact = uiState.settings.bookshelfLayoutCompact
     val bookItemTitleSmallFont = uiState.settings.bookshelfTitleSmallFont
     val bookItemTitleCenter = uiState.settings.bookshelfTitleCenter
@@ -2044,6 +2084,31 @@ fun BookshelfPage(
             bottom = bookshelfPageBottomPadding(uiState.useRaisedBottomInset, bottomOverlayPadding),
             immersive = immersiveGrid,
         )
+        val gridSideInset = if (immersiveGrid) 0.dp else bookshelfCoverGridSidePadding() * 2
+        val inMainPaneSplit = LocalMainPaneSplit.current
+        val paneWidthAnimating = LocalMainPaneWidthAnimating.current
+        // 固定列数是用户对整页书架的设置；只有双栏左侧窗格被压缩（或正随分栏收拢/展开）时
+        // 才按可用宽度收敛列数，手机或平板单栏全屏仍严格保留用户设定的列数。
+        val effectiveColumns = if (
+            isGridMode &&
+            uiState.settings.bookshelfGridFixedColumns &&
+            (inMainPaneSplit || paneWidthAnimating)
+        ) {
+            effectiveBookshelfGridColumns(
+                availableWidth = maxWidth - gridSideInset,
+                configuredColumns = columns,
+                coverWidthDp = uiState.settings.bookshelfGridCoverWidth,
+                coverPaddingDp = coverItemPadding,
+                spacing = gridSpacing,
+            )
+        } else {
+            columns.coerceAtLeast(1)
+        }
+        val gridCells = if (isGridMode && !uiState.settings.bookshelfGridFixedColumns) {
+            GridCells.Adaptive(minSize = (uiState.settings.bookshelfGridCoverWidth + coverItemPadding * 2).dp)
+        } else {
+            GridCells.Fixed(effectiveColumns)
+        }
         val verticalSpacing = if (isGridMode) gridSpacing else 0.dp
         val diagonalHeight = diagonalBookshelfHeaderHeight(
             viewportHeight = diagonalViewportHeight,
@@ -2119,7 +2184,7 @@ fun BookshelfPage(
                             persistentListOf()
                         },
                         series = panelSeries,
-                        columns = columns,
+                        columns = effectiveColumns,
                         // 列数与间距必须和上面的 LazyGrid 同一口径：关闭「固定列数」时
                         // 真实列数由可用宽度推出，面板在自身宽度上重算一遍。
                         adaptiveColumns = isGridMode && !uiState.settings.bookshelfGridFixedColumns,
@@ -2171,9 +2236,23 @@ fun BookshelfPage(
                     )
                     return@itemsIndexed
                 }
+                val shelfItemBoundsModifier = if (
+                    LocalMainPaneWidthAnimating.current &&
+                    !gridState.isScrollInProgress &&
+                    !reorderableState.isAnyItemDragging
+                ) {
+                    Modifier.animateItem(
+                        fadeInSpec = null,
+                        placementSpec = tween(180, easing = FastOutSlowInEasing),
+                        fadeOutSpec = null,
+                    )
+                } else {
+                    Modifier
+                }
                 if (entry is BookshelfEntry.Series) {
                     BookshelfSeriesCard(
                         settings = uiState.settings,
+                        modifier = shelfItemBoundsModifier,
                         series = entry,
                         previewBooks = remember(
                             entry.members,
@@ -2234,7 +2313,7 @@ fun BookshelfPage(
                             persistentListOf()
                         },
                         bookUi = bookUi,
-                        modifier = Modifier
+                        modifier = shelfItemBoundsModifier
                             .reorderAccessibility(
                                 index = index,
                                 itemCount = displayBooks.size,

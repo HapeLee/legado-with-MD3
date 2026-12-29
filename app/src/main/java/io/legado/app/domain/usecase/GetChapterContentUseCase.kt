@@ -6,6 +6,8 @@ import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
 import io.legado.app.exception.NoStackTraceException
+import io.legado.app.model.webBook.ChangeSourceChapterRequests
+import io.legado.app.model.webBook.ChapterContentResult
 import io.legado.app.model.webBook.WebBook
 
 class GetChapterContentUseCase(
@@ -36,7 +38,21 @@ class GetChapterContentUseCase(
     ): String {
         val bookSource = bookSourceDao.getBookSource(book.origin)
             ?: throw NoStackTraceException("书源不存在")
-        return WebBook.getContentAwait(bookSource, book, chapter, nextChapterUrl, false)
+        // 文本预览和质量检测无需写入主题缓存，沿用 WebBook 的文本入口容错。
+        return ChangeSourceChapterRequests.get(bookSource, book, chapter, nextChapterUrl).content
+    }
+
+    /** 换源稿将落盘并用于排版，必须同时保留本次抓取的配色指纹。 */
+    internal suspend fun getContentForReplacement(
+        book: Book,
+        chapter: BookChapter,
+        nextChapterUrl: String?,
+    ): ChapterContentResult {
+        val bookSource = bookSourceDao.getBookSource(book.origin)
+            ?: throw NoStackTraceException("书源不存在")
+        val result = ChangeSourceChapterRequests.get(bookSource, book, chapter, nextChapterUrl)
+        result.requireCurrentTheme(bookSource)
+        return result
     }
 
     /**
@@ -47,12 +63,15 @@ class GetChapterContentUseCase(
         chapterTitle: String,
         toc: List<BookChapter>,
         totalChapterNum: Int = 0,
+        matchMode: io.legado.app.domain.model.ChapterMatchMode =
+            io.legado.app.domain.model.ChapterMatchMode.PROGRESS,
     ): Int {
         return io.legado.app.help.book.BookHelp.getDurChapter(
             chapterIndex,
             chapterTitle,
             toc,
             totalChapterNum,
+            matchMode,
         )
     }
 }

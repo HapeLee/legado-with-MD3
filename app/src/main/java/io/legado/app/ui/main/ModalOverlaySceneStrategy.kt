@@ -8,6 +8,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +35,9 @@ import kotlinx.coroutines.launch
 
 internal const val NAV_SLIDE_DURATION_MILLIS = 480
 internal const val NAV_FADE_DURATION_MILLIS = 360
+
+/** 让当前覆盖页在预测手势提交时执行与工具栏相同的返回逻辑。 */
+internal val LocalPageSlideBack = staticCompositionLocalOf<MutableState<(() -> Unit)?>?> { null }
 
 /** Keeps parent destinations composed beneath a Nav3 overlay scene. */
 class ModalOverlaySceneStrategy(
@@ -106,12 +113,13 @@ private data class PageSlideOverlayScene(
 
     override val content: @Composable () -> Unit = {
         val backScope = rememberCoroutineScope()
+        val routeBack = remember(key) { mutableStateOf<(() -> Unit)?>(null) }
         PredictiveBackHandler(enabled = isTopEntry(entry.contentKey)) { events ->
             try {
                 events.collect { event ->
                     if (predictiveBackEnabled()) animation.previewBack(event.progress)
                 }
-                onBack()
+                (routeBack.value ?: onBack)()
             } catch (cancelled: CancellationException) {
                 backScope.launch { animation.cancelPreview() }
                 throw cancelled
@@ -145,7 +153,9 @@ private data class PageSlideOverlayScene(
                     alpha = animation.opacity.value
                 }
         ) {
-            entry.Content()
+            CompositionLocalProvider(LocalPageSlideBack provides routeBack) {
+                entry.Content()
+            }
         }
     }
 

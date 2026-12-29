@@ -3,11 +3,13 @@ package io.legado.app.ui.book.read
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -20,6 +22,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
 import io.legado.app.data.repository.ReadPreferences
 import io.legado.app.domain.usecase.BookmarkTargetVerdict
+import io.legado.app.ui.book.changesource.ChangeChapterSourceEffect
+import io.legado.app.ui.book.changesource.ChangeChapterSourceViewModel
 import io.legado.app.ui.book.read.sheet.AiRewritePresetConfigSheet
 import io.legado.app.ui.book.read.sheet.AiTextCleanSheet
 import io.legado.app.ui.book.read.sheet.AiTextRewriteSheet
@@ -62,7 +66,6 @@ import io.legado.app.ui.widget.components.log.AppLogSheet
 import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
 import io.legado.app.utils.openUrl
 import io.legado.app.utils.toastOnUi
-import kotlinx.coroutines.flow.collectLatest
 
 /**
  * Stateless reader overlays: back handling, dialogs and sheets.
@@ -165,7 +168,46 @@ fun ReadBookScreen(
     val readRecordAliasDialog = state.activeDialog as? ReadBookDialog.ReadRecordAliasConflict
     val externalUrlDialog = state.activeDialog as? ReadBookDialog.ConfirmOpenExternalUrl
     val context = LocalContext.current
+    // 单章换源 ViewModel 常驻于阅读页顶层：关闭换源 Sheet 后正文获取、界面回写仍继续，
+    // 同时避免每次开关 Sheet 都重建 ViewModel 触发整源扫描。
+    val chapterSourceViewModel: ChangeChapterSourceViewModel = org.koin.androidx.compose.koinViewModel()
+    val currentIntent by rememberUpdatedState(onIntent)
+    LaunchedEffect(chapterSourceViewModel, context) {
+        chapterSourceViewModel.effects.collect { effect ->
+            when (effect) {
+                is ChangeChapterSourceEffect.RestoreDefault -> {
+                    currentIntent(ReadBookIntent.DismissSheetIfTop(ReadBookSheet.ChangeChapterSource(effect.target)))
+                    currentIntent(ReadBookIntent.RestoreSelectedChapter(effect.target))
+                }
+                is ChangeChapterSourceEffect.ReplaceContent -> {
+                    currentIntent(
+                        ReadBookIntent.SaveChapterContent(
+                            effect.target,
+                            effect.content,
+                            effect.origin,
+                            effect.originName,
+                            effect.themeFingerprint,
+                        )
+                    )
+                    currentIntent(ReadBookIntent.DismissSheetIfTop(ReadBookSheet.ChangeChapterSource(effect.target)))
+                }
+                is ChangeChapterSourceEffect.ShowToast -> context.toastOnUi(effect.message)
+                is ChangeChapterSourceEffect.ShowToastResource -> context.toastOnUi(context.getString(effect.messageRes))
+            }
+        }
+    }
     var rememberAliasChoice by remember(readRecordAliasDialog) { mutableStateOf(false) }
+
+    AppAlertDialog(
+        show = state.activeDialog == ReadBookDialog.ConfirmRestoreChapterSource,
+        onDismissRequest = { onIntent(ReadBookIntent.DismissDialog) },
+        title = stringResource(R.string.reader_source_restore),
+        text = stringResource(R.string.reader_source_restore_confirm),
+        confirmText = stringResource(R.string.ok),
+        onConfirm = { onIntent(ReadBookIntent.ConfirmRestoreChapterSource) },
+        dismissText = stringResource(R.string.cancel),
+        onDismiss = { onIntent(ReadBookIntent.DismissDialog) },
+    )
 
     AppAlertDialog(
         show = readRecordAliasDialog != null,
@@ -360,7 +402,8 @@ fun ReadBookScreen(
                 exitMillis = 600L
             )
             if (alive) {
-                val visible = layer.present && sheetsVisible && layer.id == topLayerId
+                val topSheet = layer.present && layer.id == topLayerId
+                val visible = topSheet && sheetsVisible
                 val layerIntent: (ReadBookIntent) -> Unit = { intent ->
                     if (layer.present) {
                         onIntent(
@@ -377,12 +420,14 @@ fun ReadBookScreen(
                         )
                     ),
                     sheetsVisible = visible,
+                    sourceSessionActive = topSheet,
                     onOpenBubbleManage = onOpenBubbleManage,
                     aiState = aiState,
                     highlightRuleState = highlightRuleState,
                     markingState = markingState,
                     contentEditState = contentEditState,
                     contentProcessState = contentProcessState,
+                    chapterSourceViewModel = chapterSourceViewModel,
                     preferences = preferences,
                     onIntent = layerIntent,
                     onOpenTextSelectMenuConfig = onOpenTextSelectMenuConfig,
@@ -425,11 +470,13 @@ internal data class ReaderSheetLayer(
 private fun ReadBookSheetContent(
     state: ReadBookUiState,
     sheetsVisible: Boolean,
+    sourceSessionActive: Boolean,
     aiState: ReadAiUiState,
     highlightRuleState: HighlightRuleConfigUiState,
     markingState: MarkingUiState,
     contentEditState: ContentEditUiState,
     contentProcessState: ContentProcessConfigUiState,
+    chapterSourceViewModel: ChangeChapterSourceViewModel,
     preferences: ReadPreferences,
     onIntent: (ReadBookIntent) -> Unit,
     onOpenTextSelectMenuConfig: () -> Unit,
@@ -931,68 +978,28 @@ private fun ReadBookSheetContent(
 
                 is ReadBookSheet.ChangeChapterSource -> {
                     val book = state.book
-                    if (book != null) {
-                        var showSheet by remember { mutableStateOf(true) }
-                        LaunchedEffect(showSheet) {
-                            if (!showSheet) {
-                                kotlinx.coroutines.delay(300)
-                                onIntent(ReadBookIntent.SetActiveSheet(null))
+                    if (book?.bookUrl == sheet.target.bookUrl && book.origin == sheet.target.defaultOrigin) {
+                        // 编辑页只遮住窗口，不解绑换源；真正退场的旧层不能解除新面板的观察。
+                        if (sourceSessionActive) {
+                            DisposableEffect(chapterSourceViewModel, sheet) {
+                                chapterSourceViewModel.initData(
+                                    book, sheet.target,
+                                    state.chapterSource?.origin ?: book.origin,
+                                )
+                                onDispose { chapterSourceViewModel.dispose() }
                             }
                         }
-                        val viewModel = androidx.compose.runtime.key(
-                            "chapter-source-${book.bookUrl}-${sheet.chapterIndex}"
-                        ) {
-                            org.koin.androidx.compose.koinViewModel<io.legado.app.ui.book.changesource.ChangeChapterSourceViewModel>()
-                        }
-                        androidx.compose.runtime.DisposableEffect(viewModel) {
-                            onDispose { viewModel.dispose() }
-                        }
-                        LaunchedEffect(book.bookUrl, sheet.chapterIndex) {
-                            viewModel.initData(
-                                book,
-                                sheet.chapterIndex,
-                                sheet.chapterTitle
-                            )
-                        }
-                        val context = androidx.compose.ui.platform.LocalContext.current
                         ChangeChapterSourceSheet(
-                            state = viewModel.uiState.collectAsStateWithLifecycle().value,
-                            onIntent = viewModel::onIntent,
-                            show = showSheet && sheetsVisible,
-                            onDismissRequest = { showSheet = false },
-                            onAnimationFinish = {
-                                if (!showSheet) onIntent(ReadBookIntent.SetActiveSheet(null))
-                            },
-                            bookScoreFlow = viewModel::bookScoreFlow,
-                            onBookScoreClick = viewModel::onBookScoreClick,
+                            uiState = chapterSourceViewModel.uiState,
+                            onIntent = chapterSourceViewModel::onIntent,
+                            show = sheetsVisible,
+                            onDismissRequest = dismissSheet,
+                            bookScoreFlow = chapterSourceViewModel::bookScoreFlow,
+                            onBookScoreClick = chapterSourceViewModel::onBookScoreClick,
                             onEditSource = { sourceUrl ->
                                 onIntent(ReadBookIntent.OpenSourceEditByUrl(sourceUrl))
                             },
                         )
-                        // Handle ReplaceContent effect
-                        LaunchedEffect(viewModel) {
-                            viewModel.effects.collectLatest { effect ->
-                                when (effect) {
-                                    is io.legado.app.ui.book.changesource.ChangeChapterSourceEffect.ReplaceContent -> {
-                                        showSheet = false
-                                        onIntent(
-                                            ReadBookIntent.SaveChapterContent(
-                                                effect.content,
-                                                sheet.chapterIndex
-                                            )
-                                        )
-                                    }
-
-                                    is io.legado.app.ui.book.changesource.ChangeChapterSourceEffect.ShowToast -> {
-                                        context.toastOnUi(effect.message)
-                                    }
-
-                                    is io.legado.app.ui.book.changesource.ChangeChapterSourceEffect.Dismiss -> {
-                                        // Handled by showSheet animation — no-op
-                                    }
-                                }
-                            }
-                        }
                     } else {
                         LaunchedEffect(sheet) {
                             onIntent(ReadBookIntent.DismissSheet)
@@ -1011,7 +1018,12 @@ private fun ReadBookSheetContent(
                     if (changeSourceBook != null) {
                         ChangeSourceSheet(
                             show = sheetsVisible,
-                            oldBook = changeSourceBook,
+                            sessionActive = sourceSessionActive,
+                            // 书架进度异步落盘，换源匹配应使用正在显示的章而非上次保存的位置。
+                            oldBook = changeSourceBook.copy(
+                                durChapterIndex = state.durChapterIndex,
+                                durChapterTitle = state.chapterName.ifBlank { changeSourceBook.durChapterTitle },
+                            ),
                             fromReadBookActivity = true,
                             allowAddAsNew = false,
                             dismissOnReplaceStart = true,

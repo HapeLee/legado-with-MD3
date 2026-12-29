@@ -1,5 +1,6 @@
 package io.legado.app.ui.main.bookshelf
 
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -39,6 +40,43 @@ class BookshelfGridMetricsTest {
         assertEquals(2, metrics.columns)
         // (336 - 8) / 2 = 164dp 单元格，封面 156dp，不再受 120dp 约束
         assertEquals(156, metrics.coverWidthDp)
+    }
+
+    @Test
+    fun `平板双栏左栏窄宽度时固定七列按可用宽度钳制`() {
+        // 420dp 左栏减去左右内边距后约 324dp：7 列会把卡片压成 40dp，需要收敛到 2 列。
+        assertEquals(
+            2,
+            effectiveBookshelfGridColumns(
+                availableWidth = 324.dp,
+                configuredColumns = 7,
+                coverWidthDp = 120,
+                coverPaddingDp = 4,
+                spacing = 8.dp,
+            ),
+        )
+        // 全屏宽屏仍保持用户设置的 7 列。
+        assertEquals(
+            7,
+            effectiveBookshelfGridColumns(
+                availableWidth = 1184.dp,
+                configuredColumns = 7,
+                coverWidthDp = 120,
+                coverPaddingDp = 4,
+                spacing = 8.dp,
+            ),
+        )
+        // 非沉浸网格最小只钳制到 1 列，不会产生 0 列。
+        assertEquals(
+            1,
+            effectiveBookshelfGridColumns(
+                availableWidth = 72.dp,
+                configuredColumns = 7,
+                coverWidthDp = 120,
+                coverPaddingDp = 4,
+                spacing = 8.dp,
+            ),
+        )
     }
 
     @Test

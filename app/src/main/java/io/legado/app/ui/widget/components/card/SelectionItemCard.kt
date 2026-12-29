@@ -77,7 +77,8 @@ fun SelectionItemCard(
     contentDescription: String? = null,
     enableSwitchContentDescription: String? = null,
     editContentDescription: String? = null,
-    moreContentDescription: String? = null
+    moreContentDescription: String? = null,
+    animateContentSize: Boolean = true,
 ) {
     val isMiuix = composeEngine == ComposeEngine.Miuix
     // 多选行只保留卡片一个焦点：名称（含副标题）提升为卡片描述，
@@ -137,7 +138,8 @@ fun SelectionItemCard(
             dropdownContent = dropdownContent,
             enableSwitchContentDescription = enableSwitchContentDescription,
             editContentDescription = editContentDescription,
-            moreContentDescription = moreContentDescription
+            moreContentDescription = moreContentDescription,
+            animateContentSize = animateContentSize,
         )
     }
 }
@@ -157,7 +159,8 @@ fun SelectionItemCardContent(
     dropdownContent: @Composable (ColumnScope.(onDismiss: () -> Unit) -> Unit)? = null,
     enableSwitchContentDescription: String? = null,
     editContentDescription: String? = null,
-    moreContentDescription: String? = null
+    moreContentDescription: String? = null,
+    animateContentSize: Boolean = true,
 ) {
     var showMenu by remember { mutableStateOf(false) }
     val defaultEditDescription = stringResource(R.string.edit)
@@ -166,7 +169,7 @@ fun SelectionItemCardContent(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .animateContentSize(),
+            .let { if (animateContentSize) it.animateContentSize() else it },
         verticalAlignment = Alignment.CenterVertically
     ) {
         AnimatedVisibility(

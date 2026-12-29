@@ -6,15 +6,15 @@ import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.SharedTransitionScope.ResizeMode
-import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.FrameRateCategory
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
@@ -22,6 +22,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import io.legado.app.ui.widget.components.image.cover.sharedCoverSourceRadius
@@ -50,7 +51,9 @@ fun Modifier.readerSharedBounds(
     }
     val targetRadius = displayCornerRadiusPx / density
     val startRadius = sharedCoverSourceRadius(sharedCoverKey)?.value ?: targetRadius
-    val radiusState = animatedVisibilityScope.transition.animateFloat(
+    val transition = animatedVisibilityScope.transition
+    val radiusState = transition.animateFloat(
+        transitionSpec = { readerCornerSpec },
         label = "reader-clip-corner-radius",
     ) { state ->
         if (state == EnterExitState.Visible) targetRadius else startRadius
@@ -59,25 +62,60 @@ fun Modifier.readerSharedBounds(
     // 值读进了重组：转场期间整个阅读页正文每帧重组一次，这就是「卡卡的」最直接的一处
     //（`PlayerMorphHost` 里对同一件事有同样的告诫）。
     val clipShape = remember(radiusState) { AnimatedCornerShape(radiusState::value) }
-    // 裁剪框的曲线用播放器那一份临界阻尼弹簧：一次到位、不回弹，收尾是硬边而不是「弹一下」。
+    // 只在进出阅读页时投高刷票，静止阅读交还系统调度。
+    val frameRate = if (transition.currentState != transition.targetState) {
+        FrameRateCategory.High
+    } else FrameRateCategory.Default
     return this.then(with(sharedTransitionScope) {
-        Modifier.sharedBounds(
+        Modifier.preferredFrameRate(frameRate).sharedBounds(
             sharedContentState = rememberSharedContentState(sharedCoverKey),
             animatedVisibilityScope = animatedVisibilityScope,
-            // 进入只留很短的淡入：这块面要读起来是「不透明的板子」，600ms 淡入会一路透出书架，
-            // 展开的就成了淡出的一张纸而不是一块板。
+            // 展开时尽早遮住书架；返回时正文随边界一起收起，始终在封面上方。
             enter = fadeIn(animationSpec = tween(140)),
-            // 返回书架时把正文压在封面之上：封面那一侧的 sharedBounds 用的是库默认 fadeIn()（spring），
-            // 几百毫秒就满了，而正文是自己的 600ms 淡出。overlay 里谁在上面谁决定观感——封面在上面
-            // 就是「先闪出封面、再看着它缩小」，正文在上面才是打开动画的倒放（边缩小边让正文化掉、露出封面）。
-            exit = fadeOut(animationSpec = tween(600)),
-            boundsTransform = BoundsTransform { _, _ -> readerBoundsSpring },
+            exit = fadeOut(animationSpec = tween(ReaderTransitionMillis)),
+            boundsTransform = readerBoundsTransform,
             resizeMode = ResizeMode.scaleToBounds(ContentScale.None, Alignment.TopStart),
             zIndexInOverlay = 1f,
             clipInOverlayDuringTransition = OverlayClip(clipShape),
         )
     })
 }
+
+/**
+ * 共享转场 overlay 里的三层顺序：封面等普通共享元素 `0f` < 书架外壳（顶栏 / 底栏）`0.5f` < 阅读页 `1f`。
+ *
+ * 书架外壳只在两种时刻进入 overlay：
+ * - 返回书架（MainRouteHome 正在进场）：外壳要盖住缩小中的封面；
+ * - 打开阅读页（阅读页路由已在栈顶且共享转场进行中）：外壳要盖住源封面，但必须低于阅读页，
+ *   让阅读页从封面展开时自然盖住书架，而不是让书架顶栏一直浮在阅读页上方。
+ *
+ * 离开书架去详情/搜索等页面时不抬高外壳，避免书架顶栏盖住新页面。
+ */
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+fun Modifier.shelfShellSharedTransitionOverlay(
+    sharedTransitionScope: SharedTransitionScope?,
+    animatedVisibilityScope: AnimatedVisibilityScope?,
+    readerRouteOnTop: Boolean,
+): Modifier {
+    if (sharedTransitionScope == null || animatedVisibilityScope == null) return this
+    val transition = animatedVisibilityScope.transition
+    return this.then(with(sharedTransitionScope) {
+        Modifier.renderInSharedTransitionScopeOverlay(
+            zIndexInOverlay = ShelfShellOverlayZIndex,
+        ) {
+            // 转场结束后立刻退出共享层：离场中的首页 entry 在收尾帧仍可能保持
+            // 非 Visible 状态；若此时继续画在 overlay，而阅读页已经回到普通层，
+            // 书架顶栏会在阅读页上方闪一帧。只在转场真正进行时抬高外壳。
+            isTransitionActive && (
+                transition.currentState != EnterExitState.Visible ||
+                    readerRouteOnTop
+            )
+        }
+    })
+}
+
+internal const val ShelfShellOverlayZIndex = 0.5f
 
 /**
  * 圆角值延迟读取的 [Shape]：`createOutline` 在绘制阶段被调用，那里读动画状态就只让轮廓重算，
@@ -96,6 +134,9 @@ private class AnimatedCornerShape(private val radiusDp: () -> Float) : Shape {
     }
 }
 
-/** 与 `ReadAloudMorphState.SETTLE_SPEC` 同一条弹簧（那里是 Float，这里要 Rect，只保留同样的阻尼与刚度）。 */
-private val readerBoundsSpring: FiniteAnimationSpec<Rect> =
-    spring(dampingRatio = 1f, stiffness = 260f)
+// 与 Nav3 同时收尾，避免全屏边界已经肉眼静止，仍等待弹簧收敛才提交阅读状态。
+internal const val ReaderTransitionMillis = 420
+private val readerEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+private val readerCornerSpec = tween<Float>(ReaderTransitionMillis, easing = readerEasing)
+private val readerBoundsSpec = tween<Rect>(ReaderTransitionMillis, easing = readerEasing)
+private val readerBoundsTransform = BoundsTransform { _, _ -> readerBoundsSpec }

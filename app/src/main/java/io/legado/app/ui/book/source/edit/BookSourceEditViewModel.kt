@@ -48,6 +48,7 @@ class BookSourceEditViewModel(
     val effects = _effects.asSharedFlow()
 
     private var originalSource: BookSource? = null
+    @Volatile private var savedSourceUrl = ""
     private var draftJson = JsonObject()
     private var baselineJson = ""
 
@@ -103,12 +104,12 @@ class BookSourceEditViewModel(
                 _uiState.update {
                     it.copy(activeDialog = BookSourceEditDialog.ConfirmDiscard)
                 }
-            } else _effects.tryEmit(BookSourceEditEffect.Finish(""))
+            } else _effects.tryEmit(BookSourceEditEffect.Finish(savedSourceUrl))
 
             BookSourceEditIntent.DismissDialog -> _uiState.update {
                 it.copy(activeDialog = null)
             }
-            BookSourceEditIntent.DiscardChanges -> _effects.tryEmit(BookSourceEditEffect.Finish(""))
+            BookSourceEditIntent.DiscardChanges -> _effects.tryEmit(BookSourceEditEffect.Finish(savedSourceUrl))
         }
     }
 
@@ -232,6 +233,7 @@ class BookSourceEditViewModel(
                 baselineJson = GSON.toJson(source)
                 source.bookSourceUrl
             }.onSuccess { url ->
+                savedSourceUrl = url
                 _uiState.update { it.copy(saving = false, dirty = false) }
                 when (val next = effect(url)) {
                     is BookSourceEditEffect.OpenVariable -> showVariable(next.sourceUrl)
