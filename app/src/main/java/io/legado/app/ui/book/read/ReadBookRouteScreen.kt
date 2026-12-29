@@ -373,6 +373,7 @@ fun ReadBookRouteScreen(
 
     val currentOpenBookInfo by rememberUpdatedState(onOpenBookInfo)
     val currentOpenSourceEdit by rememberUpdatedState(onOpenSourceEdit)
+    val externalDictEmptyText by rememberUpdatedState(stringResource(R.string.external_dict_empty))
 
     AutoSuggestDayNightObserver(
         viewModel = viewModel,
@@ -532,10 +533,7 @@ fun ReadBookRouteScreen(
                                         error,
                                         true,
                                     )
-                                    context.toastOnUi(
-                                        error.localizedMessage
-                                            ?: context.getString(R.string.external_dict_empty)
-                                    )
+                                    context.toastOnUi(error.localizedMessage ?: externalDictEmptyText)
                                     viewModel.onIntent(
                                         ReadBookIntent.TextActionExternalDict(
                                             text = effect.text,
