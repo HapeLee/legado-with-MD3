@@ -5,10 +5,11 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
@@ -20,6 +21,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.FloatState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -47,6 +50,8 @@ import androidx.navigation3.scene.SceneDecoratorStrategyScope
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.navigation3.ui.NavDisplay
 import androidx.navigationevent.NavigationEvent
+import androidx.navigationevent.NavigationEventTransitionState
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import io.legado.app.domain.model.settings.NavigationAnimationStyle
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.LocalAppUiConfiguration
@@ -107,16 +112,23 @@ private fun sidePushTransform(forward: Boolean, direction: Int, predictive: Bool
 // Gesture and exit curves from InstallerX Revived's Scale preset.
 private val GestureEasing = CubicBezierEasing(0.1f, 0.1f, 0f, 1f)
 private val QuickExitEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+// Nav3 alpha04 drives predictive progress by the tween's easing and ignores delay/duration.
+// Encode the original 220ms hold + 100ms fade into a single gesture-progress easing so the
+// deferred preview and the hand-off animation stay identical.
+private val ScaleFadeEasing = Easing { fraction ->
+    val fadeStart = (ScaleDurationMillis - ScaleFadeMillis).toFloat() / ScaleDurationMillis
+    if (fraction <= fadeStart) {
+        0f
+    } else {
+        FastOutSlowInEasing.transform((fraction - fadeStart) / (1f - fadeStart))
+    }
+}
 
 private fun scaleTransform(direction: Int, swipeEdge: Int?): ContentTransform {
     val pivot = TransformOrigin(if (swipeEdge == NavigationEvent.EDGE_LEFT) 0.8f else 0.2f, 0.5f)
     val exit = if (swipeEdge != null) {
         scaleOut(tween(ScaleDurationMillis, easing = GestureEasing), targetScale = 0.85f, transformOrigin = pivot) +
-            fadeOut(tween(
-                durationMillis = ScaleFadeMillis,
-                delayMillis = ScaleDurationMillis - ScaleFadeMillis,
-                easing = FastOutSlowInEasing,
-            ))
+            fadeOut(tween(durationMillis = ScaleDurationMillis, easing = ScaleFadeEasing))
     } else {
         scaleOut(tween(ScaleDurationMillis, easing = QuickExitEasing), targetScale = 0.85f, transformOrigin = pivot) +
             slideOutHorizontally(tween(ScaleDurationMillis, easing = QuickExitEasing)) { direction * it }
@@ -156,10 +168,54 @@ internal data class NavigationPageScene(
 
 @Composable
 private fun Modifier.scalePageCorners(): Modifier {
-    val corner = LocalNavAnimatedContentScope.current.transition.animateFloat(
-        transitionSpec = { tween(ScaleDurationMillis, easing = LinearEasing) },
-        label = "page-corner-progress",
-    ) { state -> if (state == EnterExitState.Visible) 0f else 1f }
+    val transition = LocalNavAnimatedContentScope.current.transition
+    val pendingTarget = transition.pendingTargetState
+    val currentState = transition.currentState
+    val targetState = transition.targetState
+    val gestureState = LocalNavigationEventDispatcherOwner.current
+        ?.navigationEventDispatcher
+        ?.transitionState
+        ?.collectAsState()
+        ?.value
+    val gesture = gestureState as? NavigationEventTransitionState.InProgress
+    // Alpha04 keeps the child transitions at Visible during a predictive gesture and applies
+    // progress through the scene's mutable transform. Drive the exiting page's corner from
+    // gesture progress and keep the revealed page square, then hand off to a remaining-
+    // duration animation.
+    val gestureCorner = when {
+        gesture == null -> null
+        pendingTarget == EnterExitState.PostExit -> gesture.latestEvent.progress.coerceIn(0f, 1f)
+        pendingTarget != null -> 0f
+        else -> null
+    }
+    val corner = remember {
+        Animatable(
+            when {
+                transition.currentState == EnterExitState.Visible &&
+                    transition.targetState == EnterExitState.Visible -> 0f
+                else -> 1f
+            }
+        )
+    }
+    LaunchedEffect(gestureCorner, currentState, targetState, pendingTarget) {
+        if (gestureCorner != null) {
+            corner.snapTo(gestureCorner)
+            return@LaunchedEffect
+        }
+        val target = if (targetState == EnterExitState.Visible) 0f else 1f
+        val remaining = abs(target - corner.value)
+        if (remaining <= 0.001f) {
+            corner.snapTo(target)
+        } else {
+            corner.animateTo(
+                targetValue = target,
+                animationSpec = tween(
+                    durationMillis = (remaining * ScaleDurationMillis).roundToInt().coerceAtLeast(1),
+                    easing = LinearEasing,
+                ),
+            )
+        }
+    }
     return graphicsLayer { applyPageCorner(corner.value) }
 }
 
