@@ -23,13 +23,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
-import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import java.time.ZoneId
 import java.time.LocalDate
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.time.Instant
 
 class ReadRecordRepository(
     private val dao: ReadRecordDao,
