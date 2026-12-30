@@ -277,8 +277,31 @@ fun AppAlertDialog(
                     dismissOnOutsideTap = dismissible,
                     dismissOnBack = dismissible,
                     // Native actions auto-dismiss. Forms keep ownership of their asynchronous
-                    // confirmation and validation, so render the app buttons in the content slot.
+                    // confirmation and validation, so pin the app buttons in the footer slot.
                     actions = persistentListOf(),
+                    footer = if (onDismiss != null || onConfirm != null) {
+                        {
+                            DisableEInkDialogWindowEffects()
+                            ProvideAppDensity {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 24.dp, end = 24.dp, top = actionTopPadding ?: 20.dp, bottom = 24.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    if (onDismiss != null) SecondaryButton(
+                                        text = dismissText, modifier = Modifier.weight(1f), onClick = onDismiss,
+                                    )
+                                    if (onConfirm != null) PrimaryButton(
+                                        text = confirmText, modifier = Modifier.weight(1f),
+                                        enabled = confirmEnabled, onClick = onConfirm,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        null
+                    },
                 ) {
                     DisableEInkDialogWindowEffects()
                     ProvideAppDensity {
@@ -292,7 +315,7 @@ fun AppAlertDialog(
                         ) {
                             Column(
                                 modifier = Modifier
-                                    .weight(1f, fill = false)
+                                    .fillMaxWidth()
                                     .verticalScroll(rememberScrollState())
                             ) {
                                 if (text != null) SelectionContainer {
@@ -300,8 +323,8 @@ fun AppAlertDialog(
                                 }
                                 if (content != null) {
                                     if (useScopedContentHeight) {
-                                        // 定高/限高只作用在内容区容器，并将正文与操作行拆分，避免长 text 或
-                                        // fillMaxHeight 内容把底部操作按钮挤出弹窗可视区域。
+                                        // 定高/限高只作用在内容区容器，避免长 text 或 fillMaxHeight 内容
+                                        // 把底部操作行挤出弹窗可视区域。
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -317,20 +340,6 @@ fun AppAlertDialog(
                                     } else {
                                         content()
                                     }
-                                }
-                            }
-                            if (onDismiss != null || onConfirm != null) {
-                                Row(
-                                    Modifier.fillMaxWidth().padding(top = actionTopPadding ?: 20.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    if (onDismiss != null) SecondaryButton(
-                                        text = dismissText, modifier = Modifier.weight(1f), onClick = onDismiss,
-                                    )
-                                    if (onConfirm != null) PrimaryButton(
-                                        text = confirmText, modifier = Modifier.weight(1f),
-                                        enabled = confirmEnabled, onClick = onConfirm,
-                                    )
                                 }
                             }
                         }

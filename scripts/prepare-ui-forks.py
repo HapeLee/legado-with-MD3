@@ -171,9 +171,20 @@ def prepare(
         subprocess.run(command, cwd=directory, env=environment, check=True)
         # 同时检查元数据，防止只复制 AAR 后遗漏传递依赖。
         for artifact in artifacts:
+            artifact_name = artifact
             base = REPOSITORY / group.replace(".", "/") / artifact / version
-            for extension in ("aar", "pom", "module"):
-                output = base / f"{artifact}-{version}.{extension}"
+            aar = base / f"{artifact}-{version}.aar"
+            if not aar.is_file():
+                # Mochi 0.8 起改为 Kotlin Multiplatform，Android 产物发布到 -android 坐标，
+                # 根坐标只保留 Gradle Module Metadata；两者都在本地仓库中校验。
+                artifact_name = f"{artifact}-android"
+                base = REPOSITORY / group.replace(".", "/") / artifact_name / version
+                aar = base / f"{artifact_name}-{version}.aar"
+            for output in (
+                aar,
+                base / f"{artifact_name}-{version}.pom",
+                base / f"{artifact_name}-{version}.module",
+            ):
                 if not output.is_file() or output.stat().st_size == 0:
                     raise RuntimeError(f"缺少有效 fork 产物: {output}")
 

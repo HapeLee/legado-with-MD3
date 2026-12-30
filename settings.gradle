@@ -41,7 +41,9 @@ dependencyResolutionManagement {
             }
             filter {
                 includeModule('io.github.feice11', 'mochi-compose')
+                includeModule('io.github.feice11', 'mochi-compose-android')
                 includeModule('io.github.feice11', 'mochi-ios')
+                includeModule('io.github.feice11', 'mochi-ios-android')
                 includeModule('io.github.itoseo', 'coui')
                 includeModule('io.github.itoseo', 'coui-material3')
                 includeModule('io.github.itoseo', 'coui-icons')
