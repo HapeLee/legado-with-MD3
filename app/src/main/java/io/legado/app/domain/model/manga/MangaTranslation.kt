@@ -96,6 +96,8 @@ data class MangaTranslationSettings(
     val imageModelId: String = "",
     val imageEditPath: String = "/images/edits",
     val fontScale: Float = 1f,
+    /** 译文强制横排：竖排原文也按横排输出译文；关闭（默认）时沿用原文方向。 */
+    val horizontalText: Boolean = false,
     val reasoningLevel: String = AiReasoningLevel.OFF.storageValue,
     val localOcrEngine: MangaLocalOcrEngine = MangaLocalOcrEngine.ML_KIT,
     /** Empty follows the translation model and preserves the legacy combined AI request. */
@@ -202,6 +204,8 @@ data class MangaTranslationPlan(
     val noText: Boolean = false,
     /** Version of client preparation/validation; authored AI geometry is retained, never claimed as locally measured. */
     val localGeometryVersion: Int = 0,
+    /** 生成这份本地几何时的目标排版方向：true 表示「译文横排」；方向改变时旧几何必须重算。 */
+    val horizontalText: Boolean = false,
     /** 生成这份本地几何时采信的气泡来源；来源变了就必须重算几何，不能跨来源复用遮罩。 */
     val geometrySource: String = "",
     val flows: List<MangaDialogueFlow> = emptyList(),

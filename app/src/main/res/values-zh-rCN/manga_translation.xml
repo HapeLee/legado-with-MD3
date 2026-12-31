@@ -50,6 +50,8 @@
     <string name="manga_translation_source">原文语言</string>
     <string name="manga_translation_target">目标语言</string>
     <string name="manga_translation_font_scale">译文字号</string>
+    <string name="manga_translation_horizontal_text">译文横排</string>
+    <string name="manga_translation_horizontal_text_summary">竖排原文也按横排输出译文；关闭则跟随原文方向。开启后需重新排版或重新翻译才会生效。</string>
     <string name="manga_translation_current">翻译当前页</string>
     <string name="manga_translation_chapter">翻译本章（%1$d 页）</string>
     <string name="manga_translation_retry_current">重新翻译当前页</string>

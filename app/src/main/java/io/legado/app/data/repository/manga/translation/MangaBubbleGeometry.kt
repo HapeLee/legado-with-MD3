@@ -11,7 +11,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** An enclosed flat balloon is a stronger spatial anchor than a partial AI lettering box. */
-internal fun recoverMangaBubbles(bitmap: Bitmap, plan: MangaTranslationPlan, withShapes: Boolean = false): MangaTranslationPlan {
+internal fun recoverMangaBubbles(bitmap: Bitmap, plan: MangaTranslationPlan, withShapes: Boolean = false, horizontal: Boolean = false): MangaTranslationPlan {
     var budget = min(4L * 1024 * 1024, bitmap.width.toLong() * bitmap.height * 2)
     return plan.copy(regions = plan.regions.mapIndexed { index, region ->
         val original = region.recognitionBox ?: region.textBox
@@ -36,7 +36,7 @@ internal fun recoverMangaBubbles(bitmap: Bitmap, plan: MangaTranslationPlan, wit
         val recovered = region.copy(textBox = normalized(enclosing), eraseBoxes = masks.map(::normalized),
             recognitionBox = original, sourceFontSize = null)
         val anchored = MangaPageComposer.anchor(bitmap, MangaTranslationPlan(listOf(recovered))).regions.single()
-        val layout = bubble.layout(anchored, bitmap.height) ?: return@mapIndexed region
+        val layout = bubble.layout(anchored, bitmap.height, horizontal) ?: return@mapIndexed region
         // 只有显式选择「本地轮廓推断」时才持久化 mask：其余来源的气泡几何仍由既有 owner 决定。
         anchored.copy(layoutBox = normalized(layout),
             bubbleShape = if (withShapes) bubble.shape("outline-$index", bitmap.width, bitmap.height) else null)
@@ -47,8 +47,8 @@ internal fun recoverMangaBubbles(bitmap: Bitmap, plan: MangaTranslationPlan, wit
  * Shape-only variant for AI-authored layout: the remote plan owns textBox/layoutBox and its explicit
  * rows, so this pass adds nothing but a locally verified mask.
  */
-internal fun outlineBubbleShapes(bitmap: Bitmap, plan: MangaTranslationPlan): MangaTranslationPlan {
-    val recovered = recoverMangaBubbles(bitmap, plan, withShapes = true)
+internal fun outlineBubbleShapes(bitmap: Bitmap, plan: MangaTranslationPlan, horizontal: Boolean = false): MangaTranslationPlan {
+    val recovered = recoverMangaBubbles(bitmap, plan, withShapes = true, horizontal = horizontal)
     return plan.copy(regions = plan.regions.mapIndexed { index, region ->
         recovered.regions.getOrNull(index)?.bubbleShape?.let { region.copy(bubbleShape = it) } ?: region
     })
@@ -126,7 +126,7 @@ private class BubbleInterior(
         return result
     }
 
-    fun layout(region: MangaTranslatedRegion, imageHeight: Int): Rect? {
+    fun layout(region: MangaTranslatedRegion, imageHeight: Int, horizontal: Boolean = false): Rect? {
         val candidates = mutableListOf<Rect>()
         val widest = (bounds.top until bounds.bottom).maxOf { right[it] - left[it] }
         // Trim thin tails/endpoints before centering, independently of writing direction.
@@ -142,15 +142,17 @@ private class BubbleInterior(
             val r = (top until bottom).minOf { right[it] } - 3
             if (r - l > 12 && height > 12) candidates += Rect(l, top, r, bottom)
         }
-        val vertical = MangaTextTypesetter.vertical(region.translation, region.vertical)
+        val vertical = MangaTextTypesetter.vertical(region.translation, region.vertical, horizontal)
+        // 横排时竖排原文的列换行只是版面提示，先归一化成整句再测量，与绘制阶段一致。
+        val text = if (vertical) region.translation else MangaShapeTextLayout.normalize(region.translation)
         val preferred = checkNotNull(region.sourceFontSize) * imageHeight / 1000
         var best = candidates.maxByOrNull { it.width() * it.height() } ?: return null
         var size = 0f
         for (area in candidates) {
-            if (MangaTextTypesetter.atSize(region.translation, vertical, area.width(), area.height(), preferred) != null) {
+            if (MangaTextTypesetter.atSize(text, vertical, area.width(), area.height(), preferred) != null) {
                 return Rect(area).apply { offset(crop.left, crop.top) }
             }
-            val fit = try { MangaTextTypesetter.fit(region.translation, vertical, area.width(), area.height(), preferred) }
+            val fit = try { MangaTextTypesetter.fit(text, vertical, area.width(), area.height(), preferred) }
                 catch (_: IllegalArgumentException) { null }
             if (fit != null && fit.fontSize > size) { best = area; size = fit.fontSize }
         }

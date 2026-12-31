@@ -53,6 +53,42 @@ class MangaPageComposerTest {
         } finally { bitmap.recycle() }
     }
 
+    @Test fun `horizontal switch lays out a vertical source translation as horizontal rows`() {
+        val bitmap = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        try {
+            val region = MangaTranslatedRegion("r", "原文竖排", "一二三四五六七八九十",
+                MangaTextBox(100f, 100f, 900f, 900f), vertical = true, sourceFontSize = 40f)
+            val plan = MangaTranslationPlan(listOf(region))
+            val verticalPlan = MangaPageComposer.planLayout(bitmap, plan, 1f, horizontal = false)
+            assertFalse(verticalPlan.horizontalText)
+            val verticalSheet = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+            try {
+                MangaPageComposer.draw(verticalSheet, verticalPlan, false, 1f)
+                val ink = inkBounds(verticalSheet)
+                assertTrue("vertical source should stay vertical: $ink", ink.height() > ink.width())
+            } finally { verticalSheet.recycle() }
+            val horizontalPlan = MangaPageComposer.planLayout(bitmap, plan, 1f, horizontal = true)
+            assertTrue(horizontalPlan.horizontalText)
+            val horizontalSheet = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+            try {
+                MangaPageComposer.draw(horizontalSheet, horizontalPlan, false, 1f, horizontal = true)
+                val ink = inkBounds(horizontalSheet)
+                assertTrue("horizontal switch should produce rows: $ink", ink.width() > ink.height())
+            } finally { horizontalSheet.recycle() }
+        } finally { bitmap.recycle() }
+    }
+
+    private fun inkBounds(bitmap: Bitmap): Rect {
+        val bounds = Rect(bitmap.width, bitmap.height, 0, 0)
+        for (y in 0 until bitmap.height) for (x in 0 until bitmap.width) {
+            if (Color.red(bitmap.getPixel(x, y)) < 100) {
+                bounds.left = minOf(bounds.left, x); bounds.top = minOf(bounds.top, y)
+                bounds.right = maxOf(bounds.right, x + 1); bounds.bottom = maxOf(bounds.bottom, y + 1)
+            }
+        }
+        return bounds
+    }
+
     @Test fun `AI authored overlapping layouts shrink without moving source or changing lines`() {
         val bitmap = Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
         try {

@@ -71,8 +71,9 @@ internal object MangaTextTypesetter {
             .div(100f).coerceAtLeast(0.1f)
     }
 
-    fun vertical(text: String, sourceVertical: Boolean): Boolean {
-        if (!sourceVertical) return false
+    /** [forceHorizontal]（译文横排）为真时一律按横排，即使原文是竖排的 CJK 文本。 */
+    fun vertical(text: String, sourceVertical: Boolean, forceHorizontal: Boolean = false): Boolean {
+        if (forceHorizontal || !sourceVertical) return false
         var letters = 0; var cjk = 0
         text.codePoints().forEach { code ->
             if (Character.isLetter(code)) {
