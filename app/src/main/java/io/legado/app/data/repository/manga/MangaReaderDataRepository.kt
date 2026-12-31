@@ -21,6 +21,7 @@ import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.isLocalManga
+import io.legado.app.help.book.isLocalMobiManga
 import io.legado.app.help.book.isLocalModified
 import io.legado.app.help.book.readSimulating
 import io.legado.app.help.book.simulatedTotalChapterNum
@@ -29,6 +30,7 @@ import io.legado.app.help.storage.Backup
 import io.legado.app.model.cache.CacheDownloadRequest
 import io.legado.app.model.cache.CacheDownloadSource
 import io.legado.app.model.cache.ChapterSelection
+import io.legado.app.model.localBook.LOCAL_MANGA_CHAPTER_URL_PREFIX
 import io.legado.app.model.localBook.LocalBook
 import io.legado.app.model.localBook.LocalMangaFiles
 import io.legado.app.model.localBook.isLocalMangaArchive
@@ -72,7 +74,7 @@ class MangaReaderDataRepository(
             database.bookDao.getBook(bookUrl)
         }) ?: throw NoStackTraceException(application.getString(R.string.no_book))
         if (book.isLocal) {
-            if (book.isLocalManga && !book.isLocalMangaArchive) {
+            if (book.isLocalManga && !book.isLocalMangaArchive && !book.isLocalMobiManga) {
                 LocalMangaFiles.checkDirectory(book)
             } else {
                 LocalBook.getBookInputStream(book).use { }
@@ -92,7 +94,11 @@ class MangaReaderDataRepository(
             }
         }
         var chapterCount = database.bookChapterDao.getChapterCount(book.bookUrl)
-        if (chapterCount == 0 || book.isLocalModified()) {
+        // 详情页把本地电子书改成图片类型后，旧的文本章节仍在库里，需按漫画目录重建。
+        val staleLocalMangaToc = book.isLocalManga && chapterCount > 0 &&
+            database.bookChapterDao.getChapterList(book.bookUrl)
+                .any { !it.url.startsWith(LOCAL_MANGA_CHAPTER_URL_PREFIX) }
+        if (chapterCount == 0 || book.isLocalModified() || staleLocalMangaToc) {
             if (book.isLocal) {
                 val chapters = LocalBook.getChapterList(book)
                 database.runInTransaction {

@@ -189,6 +189,13 @@ abstract class MobiBook(
         return pdbFile.getRecordData(resourceStart + index)
     }
 
+    /** 资源记录数量：优先 EXTH numResources，缺失时按 resourceStart 到文件末尾的记录数。 */
+    fun resourceCount(): Int {
+        val available = (pdbFile.recordCount - resourceStart).coerceAtLeast(0)
+        val fromExth = (exth["numResources"] as? Int) ?: 0
+        return if (fromExth in 1..available) fromExth else available
+    }
+
     fun getNCX(): List<NCX>? {
         val indxIndex = mobi.indx
         if (indxIndex == -1) {

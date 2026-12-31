@@ -150,6 +150,10 @@ class BookInfoEditViewModel(
                     BookType.text,
                 )
                 book.addType(bookType)
+                if (oldBook.type != book.type) {
+                    // 类型切换后旧章节缓存（文本偏移/目录）不再适用，置 0 让下次按新类型重建。
+                    book.latestChapterTime = 0
+                }
                 book.config.fixedType = currentState.fixedType
                 book.customCoverUrl = if (currentState.coverUrl == book.coverUrl) null else currentState.coverUrl
                 book.customIntro = if (currentState.intro == book.intro) null else currentState.intro

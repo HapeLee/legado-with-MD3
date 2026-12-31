@@ -7,8 +7,10 @@ import io.legado.app.domain.model.manga.MangaChapterContent
 import io.legado.app.domain.model.manga.MangaPageContent
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.book.getLocalUri
+import io.legado.app.help.book.isLocalMobiManga
 import io.legado.app.model.localBook.LEGACY_FLAT_MANGA_CHAPTER_URL
 import io.legado.app.model.localBook.LocalMangaFiles
+import io.legado.app.model.localBook.LocalMobiManga
 import io.legado.app.model.localBook.groupLocalMangaPages
 import io.legado.app.model.localBook.isLocalMangaArchive
 import io.legado.app.model.localBook.isLocalMangaImage
@@ -23,11 +25,16 @@ internal class LocalMangaLoader(private val cacheRoot: File) : AutoCloseable {
 
     @Synchronized
     fun load(book: Book, chapter: BookChapter): MangaChapterContent {
-        val images = if (book.isLocalMangaArchive) {
-            val uri = book.getLocalUri()
-            extractedBooks.getOrPut(book.bookUrl) { extract(uri) }.images
-        } else buildList {
-            LocalMangaFiles.visitDirectory(book) { path, url -> add(ImageEntry(path, url())) }
+        val images = when {
+            book.isLocalMangaArchive -> {
+                val uri = book.getLocalUri()
+                extractedBooks.getOrPut(book.bookUrl) { extract(uri) }.images
+            }
+            book.isLocalMobiManga ->
+                extractedBooks.getOrPut(book.bookUrl) { extractMobi(book) }.images
+            else -> buildList {
+                LocalMangaFiles.visitDirectory(book) { path, url -> add(ImageEntry(path, url())) }
+            }
         }
         val groups = groupLocalMangaPages(book.name, images, ImageEntry::path)
         // Older catalogs collapsed folders that each contained a single page. Honor a saved
@@ -67,6 +74,21 @@ internal class LocalMangaLoader(private val cacheRoot: File) : AutoCloseable {
             return ExtractedBook(root, files.map {
                 ImageEntry(it.relativeTo(common).invariantSeparatorsPath, it.toLocalMangaImageUrl())
             })
+        } catch (error: Exception) {
+            root.deleteRecursively()
+            throw error
+        }
+    }
+
+    private fun extractMobi(book: Book): ExtractedBook {
+        cacheRoot.mkdirs()
+        val root = Files.createTempDirectory(cacheRoot.toPath(), "mobi-").toFile()
+        try {
+            val pages = LocalMobiManga.extractPages(book, root)
+            if (pages.isEmpty()) {
+                throw NoStackTraceException("Mobi comic has no images: ${book.name}")
+            }
+            return ExtractedBook(root, pages.map { ImageEntry(it.name, it.toLocalMangaImageUrl()) })
         } catch (error: Exception) {
             root.deleteRecursively()
             throw error
