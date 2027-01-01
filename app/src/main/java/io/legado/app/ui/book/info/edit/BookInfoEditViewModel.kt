@@ -150,8 +150,9 @@ class BookInfoEditViewModel(
                     BookType.text,
                 )
                 book.addType(bookType)
-                if (oldBook.type != book.type) {
-                    // 类型切换后旧章节缓存（文本偏移/目录）不再适用，置 0 让下次按新类型重建。
+                if (book.isLocal && oldBook.type != book.type) {
+                    // 本地书类型切换后旧章节缓存（文本偏移/目录）不再适用，置 0 让下次按新类型重建。
+                    // 在线书的更新时间用于书架排序，不能因类型切换被清成 1970。
                     book.latestChapterTime = 0
                 }
                 book.config.fixedType = currentState.fixedType

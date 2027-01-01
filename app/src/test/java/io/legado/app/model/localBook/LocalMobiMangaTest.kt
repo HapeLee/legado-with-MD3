@@ -2,6 +2,7 @@ package io.legado.app.model.localBook
 
 import io.legado.app.constant.BookType
 import io.legado.app.data.entities.Book
+import io.legado.app.data.entities.BookChapter
 import io.legado.app.help.book.isLocalManga
 import io.legado.app.help.book.isLocalMobiManga
 import org.junit.Assert.assertEquals
@@ -13,13 +14,30 @@ import org.junit.Test
 class LocalMobiMangaTest {
 
     @Test
-    fun `recindex refs keep document order and deduplicate`() {
+    fun `recindex refs keep document order and repeated page refs`() {
         val html = """
             <div><img recindex="00003"/><img recindex="00001"/><img src="x" recindex="00003"/></div>
             <p><img recindex="00002"/></p>
         """.trimIndent()
-        // recindex 从 1 开始，转换成 0-based 资源下标
-        assertEquals(listOf(2, 0, 1), LocalMobiManga.parseImageRefs(html))
+        // recindex 从 1 开始，转换成 0-based 资源下标；重复引用按出现次数成页
+        assertEquals(listOf(2, 0, 2, 1), LocalMobiManga.parseImageRefs(html))
+    }
+
+    @Test
+    fun `unreferenced image resources append after referenced pages`() {
+        // 引用页 [1, 0, 1] 在前，未引用的封面/EXTH/CSS 图片 2 追加在末尾
+        assertEquals(listOf(1, 0, 1, 2), LocalMobiManga.mergeImageIndices(listOf(1, 0, 1), listOf(0, 1, 2)))
+        assertEquals(listOf(0, 1, 2), LocalMobiManga.mergeImageIndices(emptyList(), listOf(0, 1, 2)))
+    }
+
+    @Test
+    fun `stale local manga toc detects chapters outside local manga protocol`() {
+        fun chapter(url: String) = BookChapter(url = url, title = "c", bookUrl = "/books/a.mobi", index = 0)
+        assertTrue(hasStaleLocalMangaToc(listOf(chapter("txt-chapter-1"))))
+        assertTrue(hasStaleLocalMangaToc(listOf(chapter("local-manga://chapter/v2/0"), chapter("old-text"))))
+        assertFalse(hasStaleLocalMangaToc(listOf(chapter("local-manga://chapter/v2/0"))))
+        assertFalse(hasStaleLocalMangaToc(listOf(chapter(LEGACY_FLAT_MANGA_CHAPTER_URL))))
+        assertFalse(hasStaleLocalMangaToc(emptyList()))
     }
 
     @Test

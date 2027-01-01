@@ -49,6 +49,10 @@ internal val Book.isLocalMangaArchive: Boolean
 internal const val LEGACY_FLAT_MANGA_CHAPTER_URL = "local-manga://chapter/0"
 internal const val LOCAL_MANGA_CHAPTER_URL_PREFIX = "local-manga://"
 
+/** 库里章节不是当前 local-manga 协议（例如改图片类型前遗留的文本章节）时需要重建。 */
+internal fun hasStaleLocalMangaToc(chapters: List<BookChapter>): Boolean =
+    chapters.any { !it.url.startsWith(LOCAL_MANGA_CHAPTER_URL_PREFIX) }
+
 internal object LocalMangaFiles {
     fun chapters(book: Book): List<BookChapter> {
         if (book.isLocalMobiManga) {

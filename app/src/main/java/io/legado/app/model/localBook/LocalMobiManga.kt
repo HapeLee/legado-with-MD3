@@ -1,15 +1,19 @@
 package io.legado.app.model.localBook
 
+import android.net.Uri
+import android.provider.DocumentsContract
 import io.legado.app.data.entities.Book
 import io.legado.app.help.book.BookHelp
 import io.legado.app.lib.mobi.KF6Book
 import io.legado.app.lib.mobi.KF8Book
 import io.legado.app.lib.mobi.MobiBook
 import io.legado.app.lib.mobi.MobiReader
+import splitties.init.appCtx
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 本地 MOBI/AZW3 漫画：从资源记录里按阅读顺序取出内嵌图片。
@@ -21,11 +25,20 @@ internal object LocalMobiManga {
     private val recindexRegex = Regex("recindex\\s*=\\s*[\"']?(\\d+)", RegexOption.IGNORE_CASE)
     private val kindleEmbedRegex = Regex("kindle:embed:([0-9A-Za-z]+)", RegexOption.IGNORE_CASE)
 
+    private data class CachedIndices(val stamp: String, val indices: List<Int>)
+
+    // 同一本书的目录重建与阅读器提取共用一次扫描结果，避免打开/更新目录时重复解析整个 MOBI。
+    private val indexCache = ConcurrentHashMap<String, CachedIndices>()
+
     /** 按阅读顺序返回图片资源下标（0-based），没有图片时返回空列表。 */
     fun imageIndices(book: Book): List<Int> {
+        val stamp = fileStamp(book)
+        indexCache[book.bookUrl]?.takeIf { it.stamp == stamp }?.let { return it.indices }
         val mobi = openBook(book)
         try {
-            return imageIndices(mobi)
+            val indices = imageIndices(mobi)
+            indexCache[book.bookUrl] = CachedIndices(stamp, indices)
+            return indices
         } finally {
             runCatching { mobi.close() }
         }
@@ -33,9 +46,11 @@ internal object LocalMobiManga {
 
     /** 把图片资源按页序写入 [targetDir]，返回按页序排列的文件列表。 */
     fun extractPages(book: Book, targetDir: File): List<File> {
+        val stamp = fileStamp(book)
         val mobi = openBook(book)
         try {
-            val indices = imageIndices(mobi)
+            val indices = indexCache[book.bookUrl]?.takeIf { it.stamp == stamp }?.indices
+                ?: imageIndices(mobi).also { indexCache[book.bookUrl] = CachedIndices(stamp, it) }
             if (indices.isEmpty()) return emptyList()
             if (!targetDir.isDirectory && !targetDir.mkdirs()) {
                 throw IOException("无法创建 Mobi 漫画缓存目录: ${targetDir.path}")
@@ -49,6 +64,29 @@ internal object LocalMobiManga {
         } finally {
             runCatching { mobi.close() }
         }
+    }
+
+    private fun fileStamp(book: Book): String {
+        val url = book.bookUrl
+        if (url.startsWith("content://")) {
+            val uri = Uri.parse(url)
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_SIZE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+            )
+            val stamp = runCatching {
+                appCtx.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val size = if (cursor.isNull(0)) -1L else cursor.getLong(0)
+                        val modified = if (cursor.isNull(1)) -1L else cursor.getLong(1)
+                        "$size:$modified"
+                    } else null
+                }
+            }.getOrNull()
+            return stamp ?: url
+        }
+        val file = if (url.startsWith("file://")) File(Uri.parse(url).path ?: url) else File(url)
+        return "${file.length()}:${file.lastModified()}"
     }
 
     private fun openBook(book: Book): MobiBook {
@@ -71,7 +109,14 @@ internal object LocalMobiManga {
         }
         if (imageResources.isEmpty()) return emptyList()
         val ordered = readingOrderIndices(mobi).filter { it in imageResources }
-        return ordered.ifEmpty { imageResources.toList() }
+        return mergeImageIndices(ordered, imageResources)
+    }
+
+    /** 正文引用按出现顺序（保留重复页）在前，未被引用的图片（封面/EXTH/CSS）追加在后。 */
+    internal fun mergeImageIndices(ordered: List<Int>, imageResources: Collection<Int>): List<Int> {
+        if (ordered.isEmpty()) return imageResources.toList()
+        val referenced = ordered.toSet()
+        return ordered + imageResources.filter { it !in referenced }
     }
 
     private fun readingOrderIndices(mobi: MobiBook): List<Int> {
@@ -87,9 +132,9 @@ internal object LocalMobiManga {
         return parseImageRefs(html.toString())
     }
 
-    /** 从正文 HTML 的图片标签里按出现顺序提取图片资源下标（已去重）。 */
+    /** 从正文 HTML 的图片标签里按出现顺序提取图片资源下标；重复引用按出现次数保留。 */
     internal fun parseImageRefs(html: String): List<Int> {
-        val indices = LinkedHashSet<Int>()
+        val indices = ArrayList<Int>()
         for (tag in imageTagRegex.findAll(html)) {
             val recindex = recindexRegex.find(tag.value)?.groupValues?.get(1)?.toIntOrNull()
             if (recindex != null) {
@@ -99,7 +144,7 @@ internal object LocalMobiManga {
             val embed = kindleEmbedRegex.find(tag.value)?.groupValues?.get(1)?.toIntOrNull(32)
             if (embed != null && embed > 0) indices.add(embed - 1)
         }
-        return indices.toList()
+        return indices
     }
 
     /** 根据文件头识别常见图片扩展名，非图片返回 null。 */

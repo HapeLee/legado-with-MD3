@@ -30,9 +30,9 @@ import io.legado.app.help.storage.Backup
 import io.legado.app.model.cache.CacheDownloadRequest
 import io.legado.app.model.cache.CacheDownloadSource
 import io.legado.app.model.cache.ChapterSelection
-import io.legado.app.model.localBook.LOCAL_MANGA_CHAPTER_URL_PREFIX
 import io.legado.app.model.localBook.LocalBook
 import io.legado.app.model.localBook.LocalMangaFiles
+import io.legado.app.model.localBook.hasStaleLocalMangaToc
 import io.legado.app.model.localBook.isLocalMangaArchive
 import io.legado.app.model.webBook.WebBook
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -96,8 +96,7 @@ class MangaReaderDataRepository(
         var chapterCount = database.bookChapterDao.getChapterCount(book.bookUrl)
         // 详情页把本地电子书改成图片类型后，旧的文本章节仍在库里，需按漫画目录重建。
         val staleLocalMangaToc = book.isLocalManga && chapterCount > 0 &&
-            database.bookChapterDao.getChapterList(book.bookUrl)
-                .any { !it.url.startsWith(LOCAL_MANGA_CHAPTER_URL_PREFIX) }
+            hasStaleLocalMangaToc(database.bookChapterDao.getChapterList(book.bookUrl))
         if (chapterCount == 0 || book.isLocalModified() || staleLocalMangaToc) {
             if (book.isLocal) {
                 val chapters = LocalBook.getChapterList(book)

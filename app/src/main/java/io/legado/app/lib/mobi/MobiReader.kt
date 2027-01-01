@@ -22,7 +22,7 @@ class MobiReader {
         var mobiEntryHeaders = readMobiEntryHeaders(record0)
         val mobi = mobiEntryHeaders.mobi
         val exth = mobiEntryHeaders.exth
-        val resourceStart = mobi.resourceStart
+        var resourceStart = mobi.resourceStart
 
         var isKF8 = mobi.version >= 8
 
@@ -34,6 +34,8 @@ class MobiReader {
                 try {
                     val buffer = pdbFile.getRecordData(boundary)
                     mobiEntryHeaders = readMobiEntryHeaders(buffer)
+                    // 双格式（KF6+KF8）文件切到 KF8 header 后，资源记录起点也要以 KF8 header 为准。
+                    resourceStart = mobiEntryHeaders.mobi.resourceStart
                     kf8BoundaryOffset = boundary
                     isKF8 = true
                 } catch (e: Exception) {
