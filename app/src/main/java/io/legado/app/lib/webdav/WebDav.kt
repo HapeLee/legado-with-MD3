@@ -29,6 +29,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.intellij.lang.annotations.Language
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Element
 import org.jsoup.parser.Parser
 import java.io.File
 import java.io.FileOutputStream
@@ -629,19 +630,46 @@ open class WebDav(
 
 }
 
-/** 兼容默认命名空间和带前缀的 DAV 响应，排除登录页和仅包含失败属性的多状态响应。 */
+/** 兼容默认命名空间、带前缀或混用前缀的 DAV 响应，排除登录页和仅包含失败属性的多状态响应。 */
 internal fun isWebDavCollection(xml: String): Boolean {
     val root = Jsoup.parse(xml, Parser.xmlParser()).children().first() ?: return false
-    if (root.tagName().substringAfter(':') != "multistatus") return false
-    val prefix = root.tagName().removeSuffix("multistatus")
-    val xmlns = if (prefix.isEmpty()) "xmlns" else "xmlns:" + prefix.removeSuffix(":")
-    if (root.attr(xmlns) != "DAV:") return false
-    val response = root.getElementsByTag(prefix + "response").first() ?: return false
-    if (response.getElementsByTag(prefix + "href").text().isBlank()) return false
-    return response.getElementsByTag(prefix + "propstat").any { propstat ->
-        val status = propstat.getElementsByTag(prefix + "status").text()
-        val type = propstat.getElementsByTag(prefix + "resourcetype").first()
-        status.split(' ').getOrNull(1) == "200" &&
-            type?.getElementsByTag(prefix + "collection")?.isNotEmpty() == true
+    if (root.davLocalName() != "multistatus") return false
+    val declaresDavNamespace = root.attributes().any { attr ->
+        val key = attr.key.lowercase()
+        (key == "xmlns" || key.startsWith("xmlns:")) && attr.value == "DAV:"
     }
+    if (!declaresDavNamespace) return false
+    return root.children()
+        .filter { it.davLocalName() == "response" }
+        .any { response ->
+            val href = response.children().firstOrNull { it.davLocalName() == "href" }?.text()
+            if (href.isNullOrBlank()) return@any false
+            response.children()
+                .filter { it.davLocalName() == "propstat" }
+                .any { propstat ->
+                    isOkPropstatStatus(propstat) && isCollectionResourceType(propstat)
+                }
+        }
+}
+
+private fun Element.davLocalName(): String = tagName().substringAfterLast(':').lowercase()
+
+private fun isOkPropstatStatus(propstat: Element): Boolean {
+    val status = propstat.children()
+        .firstOrNull { it.davLocalName() == "status" }
+        ?.text()
+        ?: return false
+    val code = status.split(Regex("\\s+"))
+        .firstOrNull { token -> token.isNotEmpty() && token.all { it.isDigit() } }
+    return code == "200"
+}
+
+private fun isCollectionResourceType(propstat: Element): Boolean {
+    val resourceType = propstat.children()
+        .firstOrNull { it.davLocalName() == "prop" }
+        ?.children()
+        ?.firstOrNull { it.davLocalName() == "resourcetype" }
+        ?: return false
+    if (resourceType.children().any { it.davLocalName() == "collection" }) return true
+    return resourceType.text().contains("collection", ignoreCase = true)
 }

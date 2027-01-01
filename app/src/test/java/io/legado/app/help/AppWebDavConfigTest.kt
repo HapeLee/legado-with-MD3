@@ -99,6 +99,37 @@ class AppWebDavConfigTest {
     }
 
     @Test
+    fun `目录探测兼容同一响应内混用的命名空间前缀`() {
+        val mixed = directoryResponse.replace(
+            """<d:multistatus xmlns:d="DAV:">""",
+            """<multistatus xmlns="DAV:" xmlns:D="DAV:" xmlns:d="DAV:">""",
+        ).replace("</d:multistatus>", "</multistatus>")
+        assertTrue(isWebDavCollection(mixed))
+        val mixedPrefix = directoryResponse.replace(
+            """<d:multistatus xmlns:d="DAV:">""",
+            """<D:multistatus xmlns:D="DAV:" xmlns:d="DAV:">""",
+        ).replace("</d:multistatus>", "</D:multistatus>")
+        assertTrue(isWebDavCollection(mixedPrefix))
+    }
+
+    @Test
+    fun `目录探测跳过非目录条目并兼容状态码空白`() {
+        val fileResponse = """
+            <d:response>
+              <d:href>/legado/a.txt</d:href>
+              <d:propstat>
+                <d:prop><d:resourcetype/></d:prop>
+                <d:status>HTTP/1.1 200 OK</d:status>
+              </d:propstat>
+            </d:response>
+        """.trimIndent()
+        val withSibling = directoryResponse
+            .replace("<d:response>", "$fileResponse\n<d:response>")
+            .replace("HTTP/1.1 200 OK", "HTTP/1.1  200 OK")
+        assertTrue(isWebDavCollection(withSibling))
+    }
+
+    @Test
     fun `登录页和空响应不能当作有效目录`() {
         assertFalse(isWebDavCollection(""))
         assertFalse(isWebDavCollection("<html><body>Login</body></html>"))
