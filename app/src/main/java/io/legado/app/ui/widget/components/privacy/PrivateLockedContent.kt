@@ -38,6 +38,7 @@ import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.button.PrimaryButton
 import io.legado.app.ui.widget.components.icon.AppIcon
 import io.legado.app.ui.widget.components.image.cover.BookCoverImage
+import io.legado.app.ui.widget.components.image.cover.rememberSharedCoverState
 import io.legado.app.ui.widget.components.image.cover.rememberSharedCoverTransitionShape
 import io.legado.app.ui.widget.components.text.AppText
 
@@ -133,7 +134,7 @@ fun PrivateLockedCover(
                 with(sharedTransitionScope) {
                     if (this != null && animatedVisibilityScope != null && sharedCoverKey != null) {
                         Modifier.sharedBounds(
-                            sharedContentState = rememberSharedContentState(sharedCoverKey),
+                            sharedContentState = rememberSharedCoverState(sharedCoverKey),
                             animatedVisibilityScope = animatedVisibilityScope,
                             clipInOverlayDuringTransition = OverlayClip(shape)
                         )

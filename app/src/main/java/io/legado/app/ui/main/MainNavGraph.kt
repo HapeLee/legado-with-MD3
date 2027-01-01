@@ -294,6 +294,7 @@ fun MainActivity.mainEntryProvider(
     showMangaUi: Boolean,
     useRail: Boolean,
     sharedTransitionScope: SharedTransitionScope,
+    readerTransitionState: ReaderSharedTransitionState,
     navigateToRoute: (NavKey) -> Unit,
     panesEnabled: Boolean,
     onNavigationRailWidthChanged: (androidx.compose.ui.unit.Dp) -> Unit,
@@ -561,6 +562,8 @@ fun MainActivity.mainEntryProvider(
         val navBackStack by navRouteTracker.backStack.collectAsStateWithLifecycle()
         val topRoute = navBackStack.lastOrNull()
         val readerRouteOnTop = topRoute is MainRouteReadBook || topRoute is MainRouteReadManga
+        // 出栈后阅读页已不在栈顶，但退场动画可能仍在进行。
+        val readerInSharedTransition = readerRouteOnTop || readerTransitionState.isActive
         MainScreen(
             mainUiState = mainUiState,
             onIntent = mainViewModel::onIntent,
@@ -720,7 +723,7 @@ fun MainActivity.mainEntryProvider(
             },
             sharedTransitionScope = sharedTransitionScope,
             animatedVisibilityScope = LocalNavAnimatedContentScope.current,
-            readerRouteOnTop = readerRouteOnTop,
+            readerInSharedTransition = readerInSharedTransition,
         )
     }
 
@@ -964,6 +967,7 @@ fun MainActivity.mainEntryProvider(
             onExit = { exitReaderGate(backStack, route) },
             onOpenLocalPasswordSettings = { onNavigateToRoute(MainRouteSettingsPrivate) },
         ) {
+            TrackReaderSharedTransition(readerTransitionState, route)
             ReaderPerfTrace.marker("nav.entry.begin")
             val readBookViewModel = koinViewModel<ReadBookViewModel>(
                 key = "ReadBook:${route.bookUrl ?: "last-read"}"
@@ -1204,6 +1208,7 @@ fun MainActivity.mainEntryProvider(
             onExit = { exitReaderGate(backStack, route) },
             onOpenLocalPasswordSettings = { onNavigateToRoute(MainRouteSettingsPrivate) },
         ) {
+            TrackReaderSharedTransition(readerTransitionState, route)
             val mangaViewModel = koinViewModel<MangaReaderViewModel>(
                 key = "ReadManga:${route.bookUrl ?: "last-read"}",
             )

@@ -207,7 +207,7 @@ fun BookshelfRouteScreen(
     onNavigateToSettings: () -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
-    readerRouteOnTop: Boolean = false,
+    readerInSharedTransition: Boolean = false,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val allGroups by viewModel.allGroupsFlow.collectAsStateWithLifecycle()
@@ -242,7 +242,7 @@ fun BookshelfRouteScreen(
         onNavigateToSettings = onNavigateToSettings,
         sharedTransitionScope = sharedTransitionScope,
         animatedVisibilityScope = animatedVisibilityScope,
-        readerRouteOnTop = readerRouteOnTop,
+        readerInSharedTransition = readerInSharedTransition,
     )
 }
 
@@ -269,7 +269,7 @@ fun BookshelfScreen(
     onNavigateToSettings: () -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
-    readerRouteOnTop: Boolean = false,
+    readerInSharedTransition: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
 
@@ -833,7 +833,7 @@ fun BookshelfScreen(
                 val shellOverlayModifier = Modifier.shelfShellSharedTransitionOverlay(
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope,
-                    readerRouteOnTop = readerRouteOnTop,
+                    readerInSharedTransition = readerInSharedTransition,
                 )
                 BookshelfTopBar(
                     uiState = uiState,
@@ -860,7 +860,7 @@ fun BookshelfScreen(
                 val bottomBarOverlayModifier = Modifier.shelfShellSharedTransitionOverlay(
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope,
-                    readerRouteOnTop = readerRouteOnTop,
+                    readerInSharedTransition = readerInSharedTransition,
                 )
                 MainPagerBottomTabBar(
                     visible = bookGroupStyle == 0 &&

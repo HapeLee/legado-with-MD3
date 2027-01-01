@@ -9,8 +9,8 @@ adaptiveLayout = "1.3.0"
 adaptiveNavigation = "1.3.0"
 # Compose 整条线必须同版本。platform(compose-bom) 不是 enforcedPlatform，BOM 与显式 pin
 # 都会被"最高版本获胜"静默覆盖，升级时请把 composeTrain 下的全部构件一起升。
-# 1.13.0-beta01 包含 "LayoutNode not found in RectList"（b/549552303）的完整修复，1.13.1 为同线稳定补丁。
-composeTrain = "1.13.1"
+# 与 Navigation3 配套，提供预测性返回延迟阶段的 DeferredTransitionBehavior.SeekToTarget。
+composeTrain = "1.14.0-alpha03"
 biometric = "1.4.0-alpha07"
 coilCompose = "3.7.0"
 composeBom = "2026.12.00"
@@ -52,9 +52,8 @@ coroutines = "1.11.0"
 kotlinxDatetime = "0.9.1"
 lifecycleViewmodelCompose = "2.11.1"
 liveeventbus = "1.8.14"
-navigation3 = "1.3.0-alpha04"
-# 1.3.0-alpha04 用 DeferredAnimatedContent 重写 NavDisplay 转场交接，修复连续快速
-# 前进/出栈重叠时场景排除表与 SaveableStateHolder 冲突（issue #2813）；仍在 Compose 1.13 线内。
+# NavDisplay 将预测性返回进度传给 Compose 的 sharedElementProgress。
+navigation3 = "1.3.0-alpha07"
 # NavigationEvent 1.2 修复了预测式返回事件发往已分离输入时的崩溃；
 # 显式保持 1.2 系列，避免回退到尚未包含该修复的稳定版 1.1.2。
 navigationevent = "1.2.0"

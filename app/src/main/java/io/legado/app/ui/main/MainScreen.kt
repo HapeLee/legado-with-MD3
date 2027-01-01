@@ -229,7 +229,7 @@ fun MainScreen(
     onHomeFullScreenOverlayVisibleChanged: (Boolean) -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
-    readerRouteOnTop: Boolean = false,
+    readerInSharedTransition: Boolean = false,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -358,7 +358,7 @@ fun MainScreen(
     val shelfShellOverlay = Modifier.shelfShellSharedTransitionOverlay(
         sharedTransitionScope = sharedTransitionScope,
         animatedVisibilityScope = animatedVisibilityScope,
-        readerRouteOnTop = readerRouteOnTop,
+        readerInSharedTransition = readerInSharedTransition,
     )
     val mainBarOverlay = if (
         usePagerTopBar || destinations.getOrNull(pagerState.currentPage) == MainDestination.Bookshelf
@@ -918,7 +918,7 @@ fun MainScreen(
                                 onNavigateToSettings = onOpenSettings,
                                 sharedTransitionScope = sharedTransitionScope,
                                 animatedVisibilityScope = animatedVisibilityScope,
-                                readerRouteOnTop = readerRouteOnTop,
+                                readerInSharedTransition = readerInSharedTransition,
                             )
 
                                 MainDestination.Explore -> ExploreMainRoute(

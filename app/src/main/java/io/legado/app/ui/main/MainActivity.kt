@@ -608,6 +608,7 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
         val navigationAnimationEnabled = configuration.appShell.navigationAnimationEnabled
         val navigationLayoutDirection = LocalLayoutDirection.current
         val navigationDisplayLeft = remember { mutableFloatStateOf(0f) }
+        val readerTransitionState = remember { ReaderSharedTransitionState() }
         val navigationSceneDecorators = remember { listOf(NavigationPageSceneDecorator(navigationDisplayLeft)) }
         val predictiveBackEnabled by rememberUpdatedState(configuration.appShell.predictiveBackEnabled)
         val tabletInterface = configuration.appShell.tabletInterface
@@ -1069,6 +1070,7 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
                                 showMangaUi = mangaSettings.showMangaUi,
                                 useRail = useRail,
                                 sharedTransitionScope = this@SharedTransitionLayout,
+                                readerTransitionState = readerTransitionState,
                                 panesEnabled = listDetailEnabled,
                                 onNavigationRailWidthChanged = { navigationRailWidth = it },
                                 onHomeFullScreenOverlayVisibleChanged = {

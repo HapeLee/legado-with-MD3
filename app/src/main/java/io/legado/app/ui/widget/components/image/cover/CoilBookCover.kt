@@ -10,6 +10,7 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.SharedTransitionScope.DeferredTransitionBehavior
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -102,6 +103,15 @@ private fun cacheCoverAspectRatio(path: String, aspectRatio: Float) {
 internal fun sharedCoverSourceRadius(sharedCoverKey: String?): Dp? =
     sharedCoverKey?.let { sharedCoverRadiusCache[it] }
 
+// 普通和锁定封面两端都使用 NavDisplay 提供的手势进度，松手后由同一 sharedBounds 接续。
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+internal fun SharedTransitionScope.rememberSharedCoverState(key: String) =
+    rememberSharedContentState(
+        key = key,
+        config = SharedContentConfig(DeferredTransitionBehavior.SeekToTarget),
+    )
+
 @Composable
 internal fun usesDefaultBookCover(path: String?): Boolean {
     return LocalAppUiConfiguration.current.cover.useDefaultCover || isDefaultCoverPath(path)
@@ -184,7 +194,7 @@ fun BookCoverImage(
             with(sharedTransitionScope) {
                 if (this != null && animatedVisibilityScope != null && sharedCoverKey != null) {
                     Modifier.sharedBounds(
-                        sharedContentState = rememberSharedContentState(sharedCoverKey),
+                        sharedContentState = rememberSharedCoverState(sharedCoverKey),
                         animatedVisibilityScope = animatedVisibilityScope,
                     )
                 } else {
@@ -399,7 +409,7 @@ fun CoilBookCover(
                 with(sharedTransitionScope) {
                     if (this != null && animatedVisibilityScope != null && sharedCoverKey != null) {
                         Modifier.sharedBounds(
-                            sharedContentState = rememberSharedContentState(sharedCoverKey),
+                            sharedContentState = rememberSharedCoverState(sharedCoverKey),
                             animatedVisibilityScope = animatedVisibilityScope,
                             clipInOverlayDuringTransition = OverlayClip(shape)
                         )
