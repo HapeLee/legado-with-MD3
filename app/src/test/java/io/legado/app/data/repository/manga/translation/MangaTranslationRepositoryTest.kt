@@ -749,6 +749,23 @@ class MangaTranslationRepositoryTest {
         assertEquals(1, calls); assertEquals(1, edits)
     }
 
+    @Test fun `ignored horizontal text and local repair re-typeset do not repeat image edits`() = runBlocking {
+        saveOriginal(Color.WHITE, 1800, 2700)
+        repository.update(page.bookUrl) { it.copy(composition = MangaComposition.AI_REGION, imageModelId = "image") }
+        repository.translate(page, progress = {})
+        assertEquals(1, edits)
+        repository.update(page.bookUrl) { it.copy(horizontalText = true) }
+        repository.translate(page, progress = {})
+        assertEquals(1, edits)
+
+        repository.update(page.bookUrl) { it.copy(composition = MangaComposition.AI_REPAIR, horizontalText = false) }
+        repository.translate(page, progress = {})
+        assertEquals(2, edits)
+        repository.update(page.bookUrl) { it.copy(horizontalText = true) }
+        repository.translate(page, progress = {})
+        assertEquals(2, edits)
+    }
+
     @Test fun `AI whole-page editing remains a single request while PNG output is tiled`() = runBlocking {
         saveOriginal(Color.WHITE, 1800, 2700)
         repository.update(page.bookUrl) { it.copy(composition = MangaComposition.AI_PAGE, imageModelId = "image") }

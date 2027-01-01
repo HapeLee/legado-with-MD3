@@ -36,8 +36,9 @@ internal object MangaPageComposer {
      * - 12：`DEVICE` 不再采信识别结果的容器框，旧几何可能是模型框算出来的；
      * - 13：AI 排版也生成气泡遮罩，擦除范围从此受气泡约束（此前有 typesetting 反而没有遮罩）；
      * - 14：新增「译文横排」开关，目标排版方向参与本地几何，方向改变时旧几何必须重算。
+     * - 15：横排覆盖 AI 排版时按本地几何重算可写区域，不再沿用 AI 竖排 layoutBox。
      */
-    const val GEOMETRY_VERSION = 14
+    const val GEOMETRY_VERSION = 15
 
     /**
      * [bubbleSource] 决定气泡证据的采信范围，各来源的差异就在这一步：
@@ -60,12 +61,21 @@ internal object MangaPageComposer {
                 if (outline) outlineBubbleShapes(bitmap, plan, horizontal) else plan,
                 if (outline) emptyList() else containers,
                 acceptAiContainers = bubbleSource != MangaBubbleSource.DEVICE)
+            if (horizontal) {
+                // 横排强制覆盖时 AI 的竖排 typesetting/layoutBox 不再适用：保留正文与擦除锚点，
+                // 按本地横排几何重算可写区域，避免横排译文继续塞进窄高的竖排版框。
+                val rebased = shaped.copy(regions = shaped.regions.map { region ->
+                    region.copy(typesetting = null, layoutBox = region.bubbleShape?.bounds ?: region.textBox)
+                })
+                return constrainMangaAiSafety(bitmap, planLayout(bitmap, anchor(bitmap, rebased), fontScale, horizontal = true))
+                    .copy(localGeometryVersion = GEOMETRY_VERSION, geometrySource = bubbleSource.name, horizontalText = true).validate()
+            }
             // attach 会顺手把 layoutBox 改写成气泡 bounds；AI 排版的坐标优先。
             val authored = shaped.copy(regions = shaped.regions.mapIndexed { index, region ->
                 region.copy(layoutBox = plan.regions[index].layoutBox)
             })
             return separateLayouts(bitmap, authored)
-                .copy(localGeometryVersion = GEOMETRY_VERSION, geometrySource = bubbleSource.name, horizontalText = horizontal).validate()
+                .copy(localGeometryVersion = GEOMETRY_VERSION, geometrySource = bubbleSource.name, horizontalText = false).validate()
         }
         if (plan.localGeometryVersion >= GEOMETRY_VERSION && plan.horizontalText == horizontal) return plan
         // Re-estimate old baselines from the original pixels, including caches inflated in previews.
@@ -107,7 +117,7 @@ internal object MangaPageComposer {
             // A short translation does not need extra blank space. Keep relocated legacy anchors.
             // AI 排版自带字号收敛（MangaAiTypesetter 会缩到装得下），扩框只会把居中基准挪走；
             // 没有气泡几何的产物（core）一旦扩框就会整体偏移，所以这里必须原样返回。
-            if (region.bubbleShape != null || region.typesetting != null || fits() ||
+            if (region.bubbleShape != null || (region.typesetting != null && !horizontal) || fits() ||
                 region.layoutBox != region.textBox && !area.contains(source)) return@mapIndexed region
             val bg = background(bitmap, source)
             val baseMargin = min(font * 0.8f, min(bitmap.width, bitmap.height) * 0.08f).roundToInt().coerceIn(2, 48)

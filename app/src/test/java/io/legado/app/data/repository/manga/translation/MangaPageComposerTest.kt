@@ -78,6 +78,27 @@ class MangaPageComposerTest {
         } finally { bitmap.recycle() }
     }
 
+    @Test fun `horizontal override recomputes AI vertical layout box before local typesetting`() {
+        val bitmap = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        try {
+            val verticalLayout = MangaTextBox(430f, 120f, 570f, 880f)
+            val region = MangaTranslatedRegion("r", "縦書き", "一二三四五六七八九十",
+                MangaTextBox(400f, 100f, 600f, 900f), layoutBox = verticalLayout, vertical = true,
+                typesetting = MangaAiTypesetting(listOf("一二三四五六七八九十"), 40f, vertical = true))
+            val prepared = MangaPageComposer.prepare(bitmap, MangaTranslationPlan(listOf(region)), horizontal = true)
+            assertTrue(prepared.horizontalText)
+            val result = prepared.regions.single()
+            assertNotEquals(verticalLayout, result.layoutBox)
+            assertNull(result.typesetting)
+            val sheet = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+            try {
+                MangaPageComposer.draw(sheet, prepared, false, 1f, horizontal = true)
+                val ink = inkBounds(sheet)
+                assertTrue("horizontal override should produce rows: $ink", ink.width() > ink.height())
+            } finally { sheet.recycle() }
+        } finally { bitmap.recycle() }
+    }
+
     private fun inkBounds(bitmap: Bitmap): Rect {
         val bounds = Rect(bitmap.width, bitmap.height, 0, 0)
         for (y in 0 until bitmap.height) for (x in 0 until bitmap.width) {

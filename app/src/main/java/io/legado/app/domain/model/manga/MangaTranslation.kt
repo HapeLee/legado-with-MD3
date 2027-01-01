@@ -111,6 +111,10 @@ data class MangaTranslationSettings(
 ) {
     val usesAiTypesetting: Boolean get() = locator == MangaLocator.AI && composition != MangaComposition.AI_PAGE
 
+    /** 「译文横排」是否实际生效：图片模型独占排版（AI_REGION/AI_PAGE）时该开关被忽略。 */
+    val horizontalTextActive: Boolean
+        get() = horizontalText && composition != MangaComposition.AI_REGION && composition != MangaComposition.AI_PAGE
+
     /** 空 [ocrModelId] 表示识别由翻译模型兼任；非 AI 引擎下它需要单独跑一次识别。 */
     val fusedRecognition: Boolean get() = usesAiTypesetting && ocrModelId.isBlank()
 }
