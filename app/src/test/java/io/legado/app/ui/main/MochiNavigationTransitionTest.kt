@@ -128,6 +128,15 @@ class MochiNavigationTransitionTest {
                 compose.waitForIdle()
             }
         }
+        fun settleTransition() {
+            // 取消手势后的回弹时长由导航库决定，等动画结束再核对最终画面。
+            compose.mainClock.autoAdvance = true
+            try {
+                compose.waitForIdle()
+            } finally {
+                compose.mainClock.autoAdvance = false
+            }
+        }
         fun event(progress: Float) = NavigationEvent(
             swipeEdge = NavigationEvent.EDGE_LEFT,
             progress = progress,
@@ -173,7 +182,7 @@ class MochiNavigationTransitionTest {
         advance(5)
         assertTrue(redStart(row) > firstEdge)
         compose.runOnIdle { input.backCancelled() }
-        advance(30)
+        settleTransition()
         assertEquals(listOf(first, second), stack.toList())
         assertEquals(Color.Red, frame()[0, 0])
 
@@ -220,7 +229,7 @@ class MochiNavigationTransitionTest {
         val fade = frame()[initial.width / 2, row]
         assertTrue("Scale fades gradually in the final stretch: $fade", fade.red in 0.55f..0.98f && fade.green > 0.02f)
         compose.runOnIdle { input.backCancelled() }
-        advance(40)
+        settleTransition()
         assertEquals(listOf(first, second), stack.toList())
         assertEquals(Color.Red, frame()[0, 0])
 

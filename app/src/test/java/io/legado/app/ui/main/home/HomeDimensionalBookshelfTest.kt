@@ -57,7 +57,6 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
-import androidx.compose.ui.test.swipeWithVelocity
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import coil3.Image
@@ -666,10 +665,11 @@ class HomeDimensionalBookshelfTest {
         compose.mainClock.autoAdvance = false
         try {
             shelf.performTouchInput {
-                swipeWithVelocity(
+                // 32 px 匀速滑动 41 ms，松手速度约 780 px/s，避免短距离手势反算轨迹失败。
+                swipe(
                     start = center + Offset(16f, 0f),
                     end = center - Offset(16f, 0f),
-                    endVelocity = 780f,
+                    durationMillis = 41L,
                 )
             }
             compose.mainClock.advanceTimeBy(96)
