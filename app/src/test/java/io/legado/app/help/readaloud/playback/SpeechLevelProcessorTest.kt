@@ -1,6 +1,7 @@
 package io.legado.app.help.readaloud.playback
 
 import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.AudioProcessor.StreamMetadata
 import androidx.media3.common.util.UnstableApi
@@ -35,6 +36,19 @@ class SpeechLevelProcessorTest {
         repeat(samples) { pcm.putShort(amplitude.toShort()) }
         val result = ByteBuffer.wrap(feed(pcm.array())).order(ByteOrder.nativeOrder())
         return ShortArray(samples).also { result.asShortBuffer().get(it) }
+    }
+
+    @Test
+    fun sharedEmptyInputBeforeFirstFrameAndBetweenPartialFramesIsIgnored() {
+        configure()
+        // 首次取输出时 Media3 传入共享空缓冲区，另建零长度缓冲区无法复现自拷贝。
+        processor.queueInput(AudioProcessor.EMPTY_BUFFER)
+        assertFalse(processor.output.hasRemaining())
+
+        assertTrue(feed(byteArrayOf(1)).isEmpty())
+        processor.queueInput(AudioProcessor.EMPTY_BUFFER)
+        assertFalse(processor.output.hasRemaining())
+        assertArrayEquals(byteArrayOf(1, 2), feed(byteArrayOf(2)))
     }
 
     @Test

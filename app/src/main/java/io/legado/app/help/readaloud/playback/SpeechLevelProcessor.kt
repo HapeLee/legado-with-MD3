@@ -24,6 +24,8 @@ internal class SpeechLevelProcessor(@Volatile var enabled: Boolean) : BaseAudioP
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
+        // Media3 在首帧前可能传入共享空缓冲区，直接返回以免自拷贝，并保留待拼接的残帧。
+        if (!inputBuffer.hasRemaining()) return
         val frameSize = inputAudioFormat.bytesPerFrame
         val output = replaceOutputBuffer(tailSize + inputBuffer.remaining())
         if (tailSize > 0) output.put(tail, 0, tailSize)
