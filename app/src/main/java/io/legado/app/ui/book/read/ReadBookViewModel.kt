@@ -1177,7 +1177,7 @@ class ReadBookViewModel(
                             chapterInput.chapter.getFileName("nr")
                         )
                     ) {
-                        _effects.tryEmit(ReadBookEffect.ShowToast("未找到可移除的重复标题"))
+                        _effects.tryEmit(ReadBookEffect.ShowToast(context.getString(R.string.no_duplicate_title_to_remove)))
                     }
                 }
                 reverseRemoveSameTitle()
