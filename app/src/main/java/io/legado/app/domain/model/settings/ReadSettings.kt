@@ -57,6 +57,10 @@ data class ReadSettings(
     val expandTextMenu: Boolean = false,
     val showSelectMenuIcon: Boolean = true,
     val textSelectMenuConfig: String = "",
+    /** 应用辞典入口：true 直接打开默认外部辞典，false 弹出应用列表。 */
+    val externalDictDirectLaunch: Boolean = false,
+    /** 默认外部辞典组件（包名/类名）；空串表示自动取第一个可用应用。 */
+    val externalDictApp: String = "",
     val lastMarkingStyle: String = "",
     val showReadTitleAddition: Boolean = true,
     val autoReadSpeed: Int = 10,

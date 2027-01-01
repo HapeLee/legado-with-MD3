@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Save
@@ -46,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -55,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
 import io.legado.app.domain.model.BackupRestoreStage
+import io.legado.app.domain.model.settings.parseWebDavBackupLimitInput
 import io.legado.app.lib.permission.Permissions
 import io.legado.app.lib.permission.PermissionsCompat
 import io.legado.app.ui.theme.LegadoTheme
@@ -294,7 +298,7 @@ fun BackupConfigScreen(
         },
     ) { paddingValues ->
         SearchableSettingsList(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().imePadding(),
             state = listState,
             contentPadding = adaptiveContentPadding(
                 top = paddingValues.calculateTopPadding(),
@@ -380,6 +384,36 @@ fun BackupConfigScreen(
                             displayEntries = stringArrayResource(R.array.backup_sync_mode),
                             entryValues = stringArrayResource(R.array.backup_sync_mode_value),
                             onValueChange = { onIntent(BackupConfigIntent.SetBackupSyncMode(it)) },
+                        )
+                    }
+                    SearchableSetting("backup.webdav_backup_limit") {
+                        val currentLimit = settings.webDavBackupLimit.coerceAtLeast(0)
+                        val unlimitedLabel = stringResource(R.string.webdav_backup_limit_unlimited)
+                        InputSettingItem(
+                            title = stringResource(R.string.webdav_backup_limit),
+                            description = stringResource(R.string.webdav_backup_limit_summary),
+                            value = if (currentLimit > 0) currentLimit.toString() else "",
+                            defaultValue = "",
+                            displayValue = if (currentLimit > 0) currentLimit.toString() else unlimitedLabel,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Done,
+                            ),
+                            inputTransformation = InputTransformation {
+                                val input = asCharSequence().trim()
+                                if (input.isNotEmpty() && (input.any { !it.isDigit() } ||
+                                        input.toString().toIntOrNull() == null)
+                                ) {
+                                    revertAllChanges()
+                                }
+                            },
+                            onConfirm = { input ->
+                                onIntent(
+                                    BackupConfigIntent.SetWebDavBackupLimit(
+                                        parseWebDavBackupLimitInput(input)
+                                    )
+                                )
+                            },
                         )
                     }
                 }

@@ -2,28 +2,25 @@ package io.legado.app.domain.usecase
 
 import io.legado.app.constant.AppLog
 import io.legado.app.data.entities.BookSource
-import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.domain.gateway.BookSearchGateway
 import io.legado.app.domain.model.BookSearchScope
 import io.legado.app.domain.model.MatchMode
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.model.webBook.WebBook
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapMerge
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.coroutineContext
 
@@ -81,31 +78,32 @@ class SearchBooksUseCase(
         val keyword = request.keyword.trim()
         if (keyword.isBlank()) return@flow
 
+        control.awaitResumed()
         val sourceParts = gateway.getBookSourceParts(request.scope)
         if (sourceParts.isEmpty()) {
             throw NoStackTraceException("启用书源为空")
         }
 
-        val searchableSources = coroutineScope {
-            sourceParts.map { part ->
-                async(Dispatchers.IO) {
-                    val source = gateway.getBookSource(part.bookSourceUrl) ?: return@async null
-                    if (source.searchUrl.isNullOrBlank()) {
-                        return@async null
+        val concurrency = request.concurrency.coerceAtLeast(1)
+        // 每完成一次准备即补入下一项，避免慢源阻塞整批；发起搜索仍按原书源顺序。
+        val searchableSources = sourceParts.withIndex().asFlow()
+            .flatMapMerge(concurrency) { (index, part) ->
+                flow {
+                    control.awaitResumed()
+                    val source = gateway.getBookSource(part.bookSourceUrl)
+                    if (source != null && !source.searchUrl.isNullOrBlank() &&
+                        (request.types == null || source.bookSourceType in request.types)
+                    ) {
+                        emit(IndexedValue(index, source))
                     }
-                    if (request.types != null && !request.types.contains(source.bookSourceType)) {
-                        return@async null
-                    }
-                    SearchableSource(part, source)
                 }
-            }.awaitAll().filterNotNull()
-        }
+            }.toList().sortedBy { it.index }.map { it.value }
+        control.awaitResumed()
         if (searchableSources.isEmpty()) {
             throw NoStackTraceException("可搜索书源为空")
         }
 
         val merger = SearchResultMerger(keyword, request.matchMode)
-        val concurrency = request.concurrency.coerceAtLeast(1)
         var hasMore = false
         var processedSources = 0
         var failedSources = 0
@@ -117,15 +115,23 @@ class SearchBooksUseCase(
             .flatMapMerge(concurrency) { searchableSource ->
                 flow {
                     control.awaitResumed()
-                    emit(searchSource(searchableSource, keyword, request.page, request.matchMode))
-                }.flowOn(Dispatchers.IO)
+                    val result = searchSource(searchableSource, keyword, request.page, request.matchMode)
+                    if (result is SourceSearchResult.Found) {
+                        result.books.forEach { it.releaseHtmlData() }
+                    }
+                    // 已发出的请求返回时如果用户正处于暂停状态，结果也先挂起，
+                    // 保证暂停期间进度/列表冻结，点继续后再继续交付结果。
+                    control.awaitResumed()
+                    emit(result)
+                }
             }
+            .buffer(0)
             .collect { result ->
                 currentCoroutineContext().ensureActive()
+                control.awaitResumed()
                 processedSources++
                 when (result) {
                     is SourceSearchResult.Found -> {
-                        result.books.forEach { it.releaseHtmlData() }
                         hasMore = hasMore || (result.supportsNextPage && result.books.isNotEmpty())
                         if (result.books.isNotEmpty()) {
                             gateway.saveSearchBooks(result.books)
@@ -175,13 +181,12 @@ class SearchBooksUseCase(
     }.flowOn(Dispatchers.IO)
 
     private suspend fun searchSource(
-        searchableSource: SearchableSource,
+        source: BookSource,
         keyword: String,
         page: Int,
         matchMode: MatchMode,
     ): SourceSearchResult {
         return try {
-            val source = searchableSource.source
             val supportsSearchPage = source.supportsSearchPage()
             if (page > 1 && !supportsSearchPage) {
                 return SourceSearchResult.Found(emptyList())
@@ -208,10 +213,6 @@ class SearchBooksUseCase(
 
 
 
-    private data class SearchableSource(
-        val part: BookSourcePart,
-        val source: BookSource,
-    )
     private sealed interface SourceSearchResult {
         data class Found(
             val books: List<SearchBook>,
@@ -240,43 +241,31 @@ class SearchBooksUseCase(
         val count: Int
             get() = equalBooks.size + tagsBooks.size + containsBooks.size + otherBooks.size
 
-        private fun allBuckets(): Sequence<Map.Entry<SearchBookKey, SearchBook>> =
-            sequenceOf(equalBooks, tagsBooks, containsBooks, otherBooks).flatMap { it.entries }
-
         suspend fun merge(newBooks: List<SearchBook>): SearchBookChange {
             if (newBooks.isEmpty()) return SearchBookChange()
 
             val upsertBooks = arrayListOf<SearchBook>()
             val removedBookUrls = linkedSetOf<String>()
-            val touchedBuckets = linkedSetOf<LinkedHashMap<SearchBookKey, SearchBook>>()
+            // 不对可变 Map 求 hashCode；只有来源数增加才可能改变桶内的稳定顺序。
+            val touchedBuckets = mutableListOf<LinkedHashMap<SearchBookKey, SearchBook>>()
             newBooks.forEach { newBook ->
                 coroutineContext.ensureActive()
                 val existingKey = bookUrlIndex[newBook.bookUrl]
-                if (existingKey != null) {
-                    val existingEntry = allBuckets().firstOrNull { it.key == existingKey }
-                    val existingBook = existingEntry?.value
-                    if (existingBook != null) {
-                        existingBook.addOrigin(newBook.origin)
-                        upsertBooks.add(existingBook)
-                        val existingBucket = findBucket(existingKey)
-                        if (existingBucket != null) {
-                            touchedBuckets.add(existingBucket)
-                        }
-                        return@forEach
-                    }
-                }
-                val bucket = classifyBucket(newBook) ?: return@forEach
-                val key = SearchBookKey(newBook.name, newBook.author)
+                val bucket = existingKey?.let(::findBucket) ?: classifyBucket(newBook) ?: return@forEach
+                val key = existingKey ?: SearchBookKey(newBook.name, newBook.author)
                 val currentBook = bucket[key]
                 if (currentBook == null) {
                     bucket[key] = newBook
                     bookUrlIndex[newBook.bookUrl] = key
                     upsertBooks.add(newBook)
                 } else {
-                    currentBook.addOrigin(newBook.origin)
-                    upsertBooks.add(currentBook)
+                    val updated = currentBook.withSearchOrigins(setOf(newBook.origin))
+                    if (updated !== currentBook) {
+                        bucket[key] = updated
+                        if (touchedBuckets.none { it === bucket }) touchedBuckets.add(bucket)
+                    }
+                    upsertBooks.add(updated)
                 }
-                touchedBuckets.add(bucket)
                 trimSearchBooks()?.let { removed ->
                     removedBookUrls.add(removed.bookUrl)
                     bookUrlIndex.remove(removed.bookUrl)
@@ -376,6 +365,15 @@ class SearchBooksUseCase(
         val upsertBooks: List<SearchBook> = emptyList(),
         val removedBookUrls: List<String> = emptyList(),
     )
+}
+
+// IO 合并器与会话、UI 异步消费同一本书，不能原地修改已发布的 origins。
+internal fun SearchBook.withSearchOrigins(additional: Set<String>): SearchBook {
+    if (origins.containsAll(additional)) return this
+    return copy().also { updated ->
+        updated.origins.addAll(origins)
+        updated.origins.addAll(additional)
+    }
 }
 
 internal fun BookSource.supportsSearchPage(): Boolean {

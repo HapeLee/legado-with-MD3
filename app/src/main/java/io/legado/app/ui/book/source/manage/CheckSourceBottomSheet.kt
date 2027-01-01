@@ -71,6 +71,7 @@ fun CheckSourceBottomSheet(
                     title = stringResource(R.string.check_source_timeout),
                     value = timeoutSeconds.toFloat(),
                     defaultValue = (CheckSourceSettings.DEFAULT_TIMEOUT_MILLIS / 1000).toFloat(),
+                    description = timeoutSeconds.toString(),
                     onValueChange = { onTimeoutChange(it.toLong()) },
                     valueRange = TimeoutSecondsRange,
                 )
@@ -78,6 +79,7 @@ fun CheckSourceBottomSheet(
                     title = stringResource(R.string.check_source_thread_count),
                     value = threadCount.toFloat(),
                     defaultValue = CheckSourceSettings.DEFAULT_THREAD_COUNT.toFloat(),
+                    description = threadCount.toString(),
                     onValueChange = { onThreadCountChange(it.toInt()) },
                     valueRange = ThreadCountRange,
                 )

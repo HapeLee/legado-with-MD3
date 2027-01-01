@@ -8,6 +8,7 @@ import io.legado.app.exception.TocEmptyException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.mozilla.javascript.WrappedException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -25,9 +26,20 @@ import org.robolectric.annotation.Config
 class BookSourceCheckRuleTest {
 
     @Test
-    fun `normalized clamps zero timeout so check cannot fail instantly`() {
-        val settings = CheckSourceSettings(timeoutMillis = 0).normalized()
-        assertEquals(CheckSourceSettings.MIN_TIMEOUT_MILLIS, settings.timeoutMillis)
+    fun `normalized falls back to the default timeout for legacy invalid values`() {
+        assertEquals(
+            CheckSourceSettings.DEFAULT_TIMEOUT_MILLIS,
+            CheckSourceSettings(timeoutMillis = 0).normalized().timeoutMillis,
+        )
+        assertEquals(
+            CheckSourceSettings.DEFAULT_TIMEOUT_MILLIS,
+            CheckSourceSettings(timeoutMillis = 999).normalized().timeoutMillis,
+        )
+        assertEquals(
+            CheckSourceSettings.MIN_TIMEOUT_MILLIS,
+            CheckSourceSettings(timeoutMillis = CheckSourceSettings.MIN_TIMEOUT_MILLIS)
+                .normalized().timeoutMillis,
+        )
     }
 
     @Test
@@ -69,6 +81,7 @@ class BookSourceCheckRuleTest {
     @Test
     fun `no stack trace failure keeps the group it already carries`() {
         assertNull(checkFailureGroup(NoStackTraceException(GROUP_SEARCH_INVALID)))
+        assertNull(checkFailureGroup(WrappedException(NoStackTraceException("skip"))))
         assertNull(checkFailureGroup(ContentEmptyException("正文为空")))
     }
 

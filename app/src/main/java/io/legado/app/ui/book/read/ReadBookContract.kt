@@ -16,6 +16,7 @@ import io.legado.app.data.entities.HighlightRule
 import io.legado.app.data.entities.ReplaceRule
 import io.legado.app.data.repository.ReadAloudSettingsRepository
 import io.legado.app.domain.model.AiReasoningLevel
+import io.legado.app.domain.model.ChapterSourceOverride
 import io.legado.app.domain.model.TextProcessStyle
 import io.legado.app.domain.model.readaloud.SpeechRoleType
 import io.legado.app.domain.model.settings.ReadAloudContentSplitMode
@@ -23,8 +24,11 @@ import io.legado.app.domain.model.settings.ReadAloudTimerMode
 import io.legado.app.domain.model.settings.ReadStyleItem
 import io.legado.app.domain.usecase.BookmarkTargetVerdict
 import io.legado.app.model.translation.TranslationChapterStatus
+import io.legado.app.ui.book.changesource.ChapterSourceTarget
 import io.legado.app.ui.book.read.sheet.ReaderBookSheetTab
 import io.legado.app.ui.book.searchContent.SearchResult
+import io.legado.app.ui.dict.ColorDictApp
+import io.legado.app.ui.dict.ColorDictGeometry
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.ImmutableSet
@@ -251,6 +255,8 @@ data class ReadBookUiState(
     val book: Book? = null,
     val inBookshelf: Boolean = true,
     val bookSource: BookSource? = null,
+    val chapterSource: ChapterSourceOverride? = null,
+    val restoringChapterSource: Boolean = false,
     val bookName: String = "",
     val chapterName: String = "",
     val chapterUrl: String = "",
@@ -307,6 +313,9 @@ data class ReadBookUiState(
     val pendingBookmarkTarget: PendingBookmarkTarget? = null,
     /** 离线缓存弹窗的范围预览，由输入防抖后回填。 */
     val cacheRangePreview: CacheRangePreview? = null,
+    /** 支持 ColorDict/GoldenDict 协议的已安装辞典应用（ViewModel 查询）。 */
+    val externalDictApps: ImmutableList<ColorDictApp> = persistentListOf(),
+    val externalDictLoading: Boolean = false,
     // Menu state (for overflow menu)
     val isLocalTxt: Boolean = false,
     val isEpub: Boolean = false,
@@ -922,6 +931,29 @@ sealed interface ReadBookIntent {
     data class TextActionReplace(val text: String) : ReadBookIntent
     data class TextActionSearchContent(val text: String) : ReadBookIntent
     data class TextActionDict(val text: String) : ReadBookIntent
+    data class TextActionExternalDict(
+        val text: String,
+        val gravity: Int? = null,
+        val height: Int? = null,
+        val width: Int? = null,
+    ) : ReadBookIntent
+    /** 加载支持 ColorDict/GoldenDict 协议的已安装辞典应用。 */
+    data object LoadExternalDictApps : ReadBookIntent
+    /** 按设置直达默认辞典，否则弹出应用列表。 */
+    data class RequestExternalDict(
+        val text: String,
+        val gravity: Int? = null,
+        val height: Int? = null,
+        val width: Int? = null,
+    ) : ReadBookIntent
+    /** 用户在应用列表中点选了一个辞典应用。 */
+    data class SelectExternalDictApp(
+        val app: ColorDictApp,
+        val text: String,
+        val gravity: Int? = null,
+        val height: Int? = null,
+        val width: Int? = null,
+    ) : ReadBookIntent
     data class OpenAiTextClean(
         val text: String,
         val chapterIndex: Int,
@@ -1174,7 +1206,16 @@ sealed interface ReadBookIntent {
     data class ScanCacheRange(val start: Int, val end: Int) : ReadBookIntent
 
     // Save chapter content (from chapter source change)
-    data class SaveChapterContent(val content: String, val chapterIndex: Int) : ReadBookIntent
+    data class SaveChapterContent(
+        val target: ChapterSourceTarget,
+        val content: String,
+        val origin: String,
+        val originName: String,
+        val themeFingerprint: String?,
+    ) : ReadBookIntent
+    data class RestoreSelectedChapter(val target: ChapterSourceTarget) : ReadBookIntent
+    data object RestoreChapterSource : ReadBookIntent
+    data object ConfirmRestoreChapterSource : ReadBookIntent
 
     // Lifecycle (from route DisposableEffect)
     data object OnResume : ReadBookIntent
@@ -1263,6 +1304,13 @@ sealed interface ReadBookEffect {
     data object MenuSettingReplace : ReadBookEffect
     data class MenuTocRegex(val bookUrl: String, val tocRegex: String?) : ReadBookEffect
     data class MenuImageStyleChanged(val style: String) : ReadBookEffect
+
+    // 应用辞典：由 Route/Activity 构造并启动外部辞典 Intent
+    data class LaunchExternalDict(
+        val app: ColorDictApp,
+        val text: String,
+        val geometry: ColorDictGeometry?,
+    ) : ReadBookEffect
 
     // Text action menu (needs Activity for View operations)
     data class TextActionAloudPosition(val chapterPosition: Int) : ReadBookEffect
@@ -1353,7 +1401,7 @@ sealed interface ReadBookSheet {
     data object AiTextRewrite : ReadBookSheet
     data object AiRewritePresetConfig : ReadBookSheet
     data object AppLog : ReadBookSheet
-    data class ChangeChapterSource(val chapterIndex: Int, val chapterTitle: String) : ReadBookSheet
+    data class ChangeChapterSource(val target: ChapterSourceTarget) : ReadBookSheet
     data object ChangeBookSource : ReadBookSheet
     data object ShadowSet : ReadBookSheet
 
@@ -1395,6 +1443,12 @@ sealed interface ReadBookSheet {
     data object PageKeyConfig : ReadBookSheet
     data object InfoConfig : ReadBookSheet
     data class Dict(val word: String) : ReadBookSheet
+    data class ExternalDict(
+        val word: String,
+        val gravity: Int? = null,
+        val height: Int? = null,
+        val width: Int? = null,
+    ) : ReadBookSheet
     data class Bookmark(
         val bookmark: io.legado.app.data.entities.Bookmark,
         val editPos: Int = -1,
@@ -1418,6 +1472,7 @@ sealed interface ReadBookDialog {
     data object RestoreLastBookProgress : ReadBookDialog
     data object ConfirmSkipToChapter : ReadBookDialog
     data class ConfirmChapterPay(val chapterTitle: String) : ReadBookDialog
+    data object ConfirmRestoreChapterSource : ReadBookDialog
     data class ConfirmAddToBookshelf(val bookName: String) : ReadBookDialog
     data class ConfirmOpenExternalUrl(val url: String) : ReadBookDialog
     data object ConfirmRetranslate : ReadBookDialog
@@ -2123,6 +2178,12 @@ sealed interface ConfigUpdate {
         override val actions = emptySet<ConfigUpdateAction>()
     }
     data class ShowSelectMenuIcon(val value: Boolean) : ConfigUpdate {
+        override val actions = emptySet<ConfigUpdateAction>()
+    }
+    data class ExternalDictDirectLaunch(val value: Boolean) : ConfigUpdate {
+        override val actions = emptySet<ConfigUpdateAction>()
+    }
+    data class ExternalDictApp(val value: String) : ConfigUpdate {
         override val actions = emptySet<ConfigUpdateAction>()
     }
     data class ShowReadTitleAddition(val value: Boolean) : ConfigUpdate {

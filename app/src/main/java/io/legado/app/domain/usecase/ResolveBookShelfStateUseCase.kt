@@ -10,6 +10,19 @@ data class BookShelfKey(
 
 class ResolveBookShelfStateUseCase {
 
+    /** 搜索结果分批到达时复用同一份书架索引，避免每本书都全量扫描书架。 */
+    fun indexed(shelf: Set<BookShelfKey>): (String, String, String) -> BookShelfState {
+        val urls = shelf.mapNotNullTo(hashSetOf()) { it.url }
+        val names = shelf.mapTo(hashSetOf()) { it.name to it.author }
+        return { name, author, url ->
+            when {
+                url in urls -> BookShelfState.IN_SHELF
+                (name to author) in names -> BookShelfState.SAME_NAME_AUTHOR
+                else -> BookShelfState.NOT_IN_SHELF
+            }
+        }
+    }
+
     fun execute(
         name: String,
         author: String,

@@ -26,6 +26,7 @@ import io.legado.app.help.http.CookieManager.cookieJarHeader
 import io.legado.app.help.http.CookieStore
 import io.legado.app.help.http.SSLHelper
 import io.legado.app.help.http.StrResponse
+import io.legado.app.help.source.SourceCheckMode
 import io.legado.app.help.source.SourceVerificationHelp
 import io.legado.app.help.source.getSourceType
 import io.legado.app.model.Debug
@@ -342,7 +343,18 @@ interface JsExtensions : JsEncodeUtils {
 
     fun startBrowser(url: String, title: String, html: String?) {
         rhinoContext.ensureActive()
+        skipManualVerificationDuringCheck()
         SourceVerificationHelp.startBrowser(getSource(), url, title, html = html)
+    }
+
+    /**
+     * 书源校验是后台批量任务：人工验证（浏览器、图片验证码）会无限等待且持有全局锁，
+     * 一个源就会拖住整批校验。校验模式下直接判该源失败，让用户单独调试/登录后再校验。
+     */
+    private fun skipManualVerificationDuringCheck() {
+        if (rhinoContextOrNull?.coroutineContext?.get(SourceCheckMode.Key) != null) {
+            throw NoStackTraceException("校验时跳过需要人工验证的书源")
+        }
     }
 
     /**
@@ -363,6 +375,7 @@ interface JsExtensions : JsEncodeUtils {
         html: String?
     ): StrResponse {
         rhinoContext.ensureActive()
+        skipManualVerificationDuringCheck()
         val pair = SourceVerificationHelp.getVerificationResult(
             getSource(), url, title, true, refetchAfterSuccess, html
         )
@@ -375,6 +388,7 @@ interface JsExtensions : JsEncodeUtils {
      */
     fun getVerificationCode(imageUrl: String): String {
         rhinoContext.ensureActive()
+        skipManualVerificationDuringCheck()
         return SourceVerificationHelp.getVerificationResult(getSource(), imageUrl, "", false).second
     }
 

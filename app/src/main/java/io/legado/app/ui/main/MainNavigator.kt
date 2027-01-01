@@ -137,6 +137,7 @@ object MainNavigator {
 
             is MainRouteBookSourceManage,
             is MainRouteBookSourceEdit,
+            is MainRouteBookSourceEditOverlay,
             MainRouteRssSourceManage,
             is MainRouteRssSourceEdit,
             is MainRouteBookSourceDebug,
@@ -176,12 +177,28 @@ object MainNavigator {
                 }
             }
 
+            MainRouteSettingsBackup -> {
+                // 首页 WebDAV 卡片的「设置」直接进入备份设置；返回应回到首页而不是设置根页。
+                // 从设置根页进入时仍保留设置页作为返回目标，其它深链再走原来的补栈逻辑。
+                when (currentRoute) {
+                    MainRouteSettingsBackup -> return
+                    MainRouteHome,
+                    MainRouteSettings -> backStack.add(route)
+
+                    else -> {
+                        backStack.clear()
+                        backStack.add(MainRouteHome)
+                        backStack.add(MainRouteSettings)
+                        backStack.add(route)
+                    }
+                }
+            }
+
             MainRouteSettingsOther,
             MainRouteSettingsRead,
             is MainRouteSettingsManga,
             MainRouteSettingsCover,
             MainRouteSettingsTheme,
-            MainRouteSettingsBackup,
             MainRouteSettingsAi,
             is MainRouteSettingsAiProviderEdit,
             is MainRouteSettingsAiModelEdit,

@@ -847,6 +847,21 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     }
 
     @Synchronized
+    internal fun onChapterSourceContentChanged(bookUrl: String, chapterIndex: Int) {
+        if (book?.bookUrl != bookUrl) return
+        val window = readerChapterInputWindow
+        readerChapterInputWindow = window.copy(
+            previous = window.previous?.takeUnless { it.chapter.index == chapterIndex },
+            next = window.next?.takeUnless { it.chapter.index == chapterIndex },
+            nextPlus = window.nextPlus?.takeUnless { it.chapter.index == chapterIndex },
+            current = window.current?.let {
+                if (it.chapter.index == chapterIndex) it.copy(chapterSource = BookHelp.chapterSource(it.book, it.chapter)) else it
+            },
+        )
+        publishSnapshot()
+    }
+
+    @Synchronized
     fun clearTextChapter() {
         clearExpiredChapterLoadingJob(true)
         clearTranslationObserverJobs()
@@ -1901,8 +1916,13 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             book.getUseReplaceRule(otherSettingsGateway.currentSettings.replaceEnableDefault),
             chineseConverterType = readSettingsGateway.currentSettings.chineseConverterType,
         )
+        val chapterSource = BookHelp.chapterSource(book, chapter)
         val contents = ReaderPerfTrace.section("content.process") {
-            contentProcessor.getContent(book, chapter, resolvedContent, includeTitle = false, paragraphIndent = null, includePresentation = true)
+            contentProcessor.getContent(
+                book, chapter, resolvedContent, includeTitle = false, paragraphIndent = null,
+                includePresentation = true, chapterOverridden = chapterSource != null,
+                localPresentationProvider = null,
+            )
         }
         ensureActive()
         if (themeLoadGeneration != chapterThemeLoadGeneration) return
@@ -1953,6 +1973,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             bookSourceHash = bookSource.hashCode(),
             pageEstimateGeneration = pageEstimateGeneration,
             castRenderHash = castRenderHash,
+            chapterSource = chapterSource,
         )
         ensureActive()
         if (themeLoadGeneration != chapterThemeLoadGeneration) return
@@ -2028,6 +2049,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             ) {
                 appDb.bookChapterDao.delByBook(book.bookUrl)
                 appDb.bookChapterDao.insert(*cList.toTypedArray())
+                BookHelp.pruneChapterSources(book, cList)
                 saveRead()
                 chapterSize = cList.size
                 simulatedChapterSize = book.simulatedTotalChapterNum()

@@ -92,6 +92,7 @@ sealed interface BackupConfigIntent {
     data class SetWebDavUrl(val value: String) : BackupConfigIntent
     data class SetWebDavDir(val value: String) : BackupConfigIntent
     data class SetWebDavDeviceName(val value: String) : BackupConfigIntent
+    data class SetWebDavBackupLimit(val value: Int) : BackupConfigIntent
     data class SetSyncBookProgress(val value: Boolean) : BackupConfigIntent
     data class SetSyncBookProgressPlus(val value: Boolean) : BackupConfigIntent
     data class SetAutoCheckNewBackup(val value: Boolean) : BackupConfigIntent

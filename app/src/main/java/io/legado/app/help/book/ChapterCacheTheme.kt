@@ -53,6 +53,6 @@ internal class ChapterCacheTheme(
                 null
             }
 
-        private fun capture() = ChapterCacheTheme(ReadBookConfig.durConfig, ReadStyleResolver.currentMode())
+        internal fun capture() = ChapterCacheTheme(ReadBookConfig.durConfig, ReadStyleResolver.currentMode())
     }
 }

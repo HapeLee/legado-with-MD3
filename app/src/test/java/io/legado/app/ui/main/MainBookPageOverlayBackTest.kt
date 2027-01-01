@@ -7,6 +7,7 @@ import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.navigation3.runtime.NavEntry
@@ -36,6 +37,7 @@ class MainBookPageOverlayBackTest {
         val rules = MainRouteReplaceRules("book")
         val stack = mutableStateListOf<NavKey>(MainRouteHome, reader, toc, rules)
         var closes = 0
+        var routeBacks = 0
         val close: () -> Unit = { closes++; stack.removeLast() }
         try {
             activity.setContent {
@@ -64,6 +66,11 @@ class MainBookPageOverlayBackTest {
                                 close
                             )
                         ) {
+                            val back = checkNotNull(LocalPageSlideBack.current)
+                            DisposableEffect(back) {
+                                back.value = { routeBacks++; close() }
+                                onDispose { back.value = null }
+                            }
                             BasicText("Rules")
                         }
                     },
@@ -95,18 +102,21 @@ class MainBookPageOverlayBackTest {
             frames()
             assertEquals(listOf(MainRouteHome, reader, toc, rules), stack.toList())
             assertEquals(0, closes)
+            assertEquals(0, routeBacks)
 
             gesture()
             activity.onBackPressedDispatcher.onBackPressed()
             frames()
             assertEquals(listOf(MainRouteHome, reader, toc), stack.toList())
             assertEquals(1, closes)
+            assertEquals(1, routeBacks)
 
             gesture()
             activity.onBackPressedDispatcher.onBackPressed()
             frames()
             assertEquals(listOf(MainRouteHome, reader), stack.toList())
             assertEquals(2, closes)
+            assertEquals(1, routeBacks)
             assertFalse(activity.isFinishing)
         } finally {
             controller.pause().stop().destroy()

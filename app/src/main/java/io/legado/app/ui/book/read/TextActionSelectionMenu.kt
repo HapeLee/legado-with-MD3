@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.SmartToy
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
@@ -588,6 +589,7 @@ private fun ActionMenuItem.builtInIcon(): ImageVector? = when (id) {
     R.id.menu_mark -> Icons.Outlined.BorderColor
     R.id.menu_extend_selection -> Icons.AutoMirrored.Outlined.ArrowForward
     R.id.menu_dict -> Icons.AutoMirrored.Outlined.MenuBook
+    R.id.menu_external_dict -> Icons.Outlined.Translate
     R.id.menu_replace -> Icons.Outlined.FindReplace
     R.id.menu_edit -> Icons.Outlined.Edit
     R.id.menu_ai_clean, R.id.menu_ai_rewrite -> Icons.Outlined.SmartToy

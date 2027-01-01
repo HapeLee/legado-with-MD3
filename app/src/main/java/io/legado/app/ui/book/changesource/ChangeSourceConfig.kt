@@ -13,6 +13,7 @@ object ChangeSourceConfig {
     val loadInfo get() = settings.loadInfo
     val loadToc get() = settings.loadToc
     val loadWordCount get() = settings.loadWordCount
+    val chapterMatchMode get() = settings.chapterMatchMode
     val migrateChapters get() = settings.migrateChapters
     val migrateReadingProgress get() = settings.migrateReadingProgress
     val migrateGroup get() = settings.migrateGroup

@@ -66,6 +66,7 @@ import io.legado.app.ui.widget.components.SearchBar
 import io.legado.app.ui.widget.components.alert.AppAlertDialog
 import io.legado.app.ui.widget.components.button.ActionChip
 import io.legado.app.ui.widget.components.button.series.SmallPlainButton
+import io.legado.app.ui.widget.components.card.GlassCard
 import io.legado.app.ui.widget.components.card.ReorderableSelectionItem
 import io.legado.app.ui.widget.components.dialog.TextListInputDialog
 import io.legado.app.ui.widget.components.menu.AppAction
@@ -213,19 +214,6 @@ fun BookSourceScreen(
         // 数据源追上顺序，或者条目集合已经变了（删源/过滤）就以数据源为准，避免本地副本卡死
         if (!isDragging && (ruleIds == pendingIds || ruleIds.toSet() != pendingIds.toSet())) {
             dragOrder = null
-        }
-    }
-    val cancelLabel = stringResource(R.string.cancel)
-    LaunchedEffect(state.checkProgress) {
-        val progress = state.checkProgress ?: return@LaunchedEffect
-        val result = snackbarHostState.showSnackbar(
-            message = progress,
-            actionLabel = cancelLabel,
-            withDismissAction = false,
-            duration = androidx.compose.material3.SnackbarDuration.Indefinite,
-        )
-        if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
-            onIntent(BookSourceIntent.CancelCheck)
         }
     }
     val importDocument =
@@ -619,6 +607,14 @@ fun BookSourceScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                state.checkProgress?.let { progress ->
+                    item(key = "book-source-check-progress", contentType = "check-progress") {
+                        BookSourceCheckProgressCard(
+                            progress = progress,
+                            onCancel = { onIntent(BookSourceIntent.CancelCheck) },
+                        )
+                    }
+                }
                 displayedRules.forEachIndexed { index, item ->
                     if (state.groupByDomain && (index == 0 || displayedRules[index - 1].domain != item.domain)) {
                         item(key = "domain:${item.domain}", contentType = "domain-header") {
@@ -764,6 +760,40 @@ fun BookSourceScreen(
                     .fillMaxHeight()
                     .width(60.dp)
                     .align(Alignment.TopStart)
+            )
+        }
+    }
+}
+
+/**
+ * 固定展示在列表顶部的校验进度。之前用 snackbar 显示进度，文本每次变化都会
+ * 取消并重新弹出，表现为进度乱跳、延后；这里直接随 state 重绘文本。
+ */
+@Composable
+private fun BookSourceCheckProgressCard(
+    progress: String,
+    onCancel: () -> Unit,
+) {
+    GlassCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AppText(
+                text = progress,
+                style = LegadoTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            SmallPlainButton(
+                onClick = onCancel,
+                text = stringResource(R.string.cancel),
             )
         }
     }
