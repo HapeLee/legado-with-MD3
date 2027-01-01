@@ -596,7 +596,6 @@ private fun BookshelfManageScreen(
                                 }
                             ),
                         onClick = { toggleBookSelection(book) },
-                        onLongClick = { toggleBookSelection(book) },
                         containerColor = animatedContainerColor
                     ) {
                         Column(

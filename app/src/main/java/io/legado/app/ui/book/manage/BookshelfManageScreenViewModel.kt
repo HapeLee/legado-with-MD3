@@ -766,7 +766,14 @@ class BookshelfManageScreenViewModel(
             )
         }
         execute {
-            bookRepository.update(*reorderedBooks.toTypedArray())
+            // uiState.books 是 toLightBook() 裁剪过的展示模型，直接整行 update 会把简介、目录、阅读进度等
+            // 未携带字段写回默认值；先按 bookUrl 取完整实体，只改 order 再写库。
+            val updates = reorderedBooks.mapNotNull { book ->
+                bookRepository.getBook(book.bookUrl)?.apply { order = book.order }
+            }
+            if (updates.isNotEmpty()) {
+                bookRepository.update(*updates.toTypedArray())
+            }
         }.onError {
             _effects.tryEmit(BookshelfManageScreenEffect.ShowMessage("排序保存失败\n${it.localizedMessage}"))
         }
