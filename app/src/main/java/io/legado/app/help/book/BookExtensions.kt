@@ -78,6 +78,10 @@ val Book.isLocal: Boolean
 val Book.isLocalManga: Boolean
     get() = isLocal && (isImage || originName.endsWith(".cbz", ignoreCase = true))
 
+/** 手改成图片类型的本地 MOBI/AZW3：漫画阅读器按内嵌图片资源分页，而非当目录或压缩包解析。 */
+val Book.isLocalMobiManga: Boolean
+    get() = isLocal && isImage && isMobi
+
 /**
  * 阅读器统一分流（书架 / 详情页 / 各入口共用，勿再手写条件）：
  * - 本地漫画恒进漫画阅读器——旧阅读器无法读取图片目录，不受 showMangaUi 开关影响；

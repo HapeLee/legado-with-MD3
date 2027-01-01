@@ -13,6 +13,7 @@ import io.legado.app.exception.TocEmptyException
 import io.legado.app.help.book.getLocalUri
 import io.legado.app.help.book.isArchive
 import io.legado.app.help.book.isImage
+import io.legado.app.help.book.isLocalMobiManga
 import io.legado.app.utils.AlphanumComparator
 import io.legado.app.utils.FileDoc
 import io.legado.app.utils.compress.LibArchiveUtils
@@ -46,9 +47,26 @@ internal val Book.isLocalMangaArchive: Boolean
     get() = isArchive || (!isImage && originName.endsWith(".cbz", ignoreCase = true))
 
 internal const val LEGACY_FLAT_MANGA_CHAPTER_URL = "local-manga://chapter/0"
+internal const val LOCAL_MANGA_CHAPTER_URL_PREFIX = "local-manga://"
+
+/** 库里章节不是当前 local-manga 协议（例如改图片类型前遗留的文本章节）时需要重建。 */
+internal fun hasStaleLocalMangaToc(chapters: List<BookChapter>): Boolean =
+    chapters.any { !it.url.startsWith(LOCAL_MANGA_CHAPTER_URL_PREFIX) }
 
 internal object LocalMangaFiles {
     fun chapters(book: Book): List<BookChapter> {
+        if (book.isLocalMobiManga) {
+            // MOBI 漫画没有目录结构，全部内嵌图片合成一章扁平阅读。
+            if (LocalMobiManga.imageIndices(book).isEmpty()) throw emptyMangaToc()
+            return listOf(
+                BookChapter(
+                    url = "local-manga://chapter/v2/0",
+                    title = book.name,
+                    bookUrl = book.bookUrl,
+                    index = 0,
+                )
+            )
+        }
         val firstPages = mutableMapOf<String, String>()
         fun visit(path: String) {
             val title = localMangaChapterTitle(book.name, path)
