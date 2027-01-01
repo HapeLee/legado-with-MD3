@@ -590,8 +590,12 @@ private val PaneContentTransition =
 private val PaneSceneMetadata = metadata {
     put(NavDisplay.TransitionKey) { EnterTransition.None togetherWith ExitTransition.None }
     put(NavDisplay.PopTransitionKey) {
-        if (targetState is ListDetailScene || (initialState as? ListDetailScene)?.layout?.usesHinge == true) {
+        if ((initialState as? ListDetailScene)?.layout?.usesHinge == true) {
             EnterTransition.None togetherWith ExitTransition.None
+        } else if (targetState is ListDetailScene) {
+            // 下钻后返回上一对窗格时，让 NavDisplay 完成一次转场并释放旧场景，
+            // 否则共享的首页条目可能仍被旧场景占用，导致左栏空白。
+            PaneContentTransition
         } else if (targetState.entries.size == 2 &&
             targetState.entries.last().metadata[ListDetailSceneStrategy.DynamicPairKey] != null
         ) {

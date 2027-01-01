@@ -231,7 +231,8 @@ class ContentProcessor private constructor(
         if (content != "null") {
             //去除重复标题
             val fileName = chapter.getFileName("nr")
-            if (!removeSameTitleCache.contains(fileName)) try {
+            // 空章名会让正则只匹配前缀，误删正文开头的标点和书名。
+            if (chapter.title.isNotBlank() && !removeSameTitleCache.contains(fileName)) try {
                 val name = Regex.escape(book.name)
                 var title = chapter.title.escapeRegex().replace(spaceRegex, "\\\\s*")
                 var match = Regex("^(\\s|\\p{P}|${name})*${title}(\\s)*")

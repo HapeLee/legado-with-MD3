@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.core.net.toUri
@@ -172,6 +173,7 @@ fun ReadBookScreen(
     // 同时避免每次开关 Sheet 都重建 ViewModel 触发整源扫描。
     val chapterSourceViewModel: ChangeChapterSourceViewModel = org.koin.androidx.compose.koinViewModel()
     val currentIntent by rememberUpdatedState(onIntent)
+    val resources by rememberUpdatedState(LocalResources.current)
     LaunchedEffect(chapterSourceViewModel, context) {
         chapterSourceViewModel.effects.collect { effect ->
             when (effect) {
@@ -192,7 +194,8 @@ fun ReadBookScreen(
                     currentIntent(ReadBookIntent.DismissSheetIfTop(ReadBookSheet.ChangeChapterSource(effect.target)))
                 }
                 is ChangeChapterSourceEffect.ShowToast -> context.toastOnUi(effect.message)
-                is ChangeChapterSourceEffect.ShowToastResource -> context.toastOnUi(context.getString(effect.messageRes))
+                is ChangeChapterSourceEffect.ShowToastResource ->
+                    context.toastOnUi(resources.getString(effect.messageRes))
             }
         }
     }

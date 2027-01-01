@@ -26,6 +26,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -33,6 +35,7 @@ import org.mozilla.javascript.WrappedException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import kotlin.coroutines.coroutineContext
 
@@ -44,24 +47,31 @@ class BookSourceCheckRepository(
     override val state = _state.asStateFlow()
 
     override suspend fun check(sourceIds: Set<String>, keyword: String) {
-        if (sourceIds.isEmpty() || _state.value.isRunning) return
-        val settings = settingsGateway.currentSettings
-        _state.value = BookSourceCheckState(
+        val previous = _state.value
+        if (sourceIds.isEmpty() || previous.isRunning) return
+        val settings = settingsGateway.currentSettings.normalized()
+        val initial = BookSourceCheckState(
             isRunning = true,
             total = sourceIds.size,
             results = sourceIds.associateWith {
                 BookSourceCheckResult(BookSourceCheckStatus.Pending)
             },
         )
-        val dispatcher = Executors.newFixedThreadPool(settings.threadCount)
+        // 同时收到多个请求时只能启动一批，避免相互覆盖进度和结果。
+        if (!_state.compareAndSet(previous, initial)) return
+        val workerCount = minOf(settings.threadCount, initial.total)
+        val dispatcher = Executors.newFixedThreadPool(workerCount)
             .asCoroutineDispatcher()
         var completedNormally = false
         try {
             coroutineScope {
-                sourceIds.map { id ->
-                    async(dispatcher) {
-                        runCatching { checkOne(id, keyword, settings) }
-                            .onFailure { error ->
+                // 网络和数据库挂起时会让出线程。每个协程完成当前书源后再领取下一个。
+                val pending = ConcurrentLinkedQueue(initial.results.keys)
+                repeat(workerCount) {
+                    launch(dispatcher) {
+                        while (isActive) {
+                            val id = pending.poll() ?: break
+                            runCatching { checkOne(id, keyword, settings) }.onFailure { error ->
                                 coroutineContext.ensureActive()
                                 updateResult(
                                     id = id,
@@ -71,8 +81,9 @@ class BookSourceCheckRepository(
                                     detail = error.displayMessage(),
                                 )
                             }
+                        }
                     }
-                }.awaitAll()
+                }
             }
             completedNormally = true
         } finally {
