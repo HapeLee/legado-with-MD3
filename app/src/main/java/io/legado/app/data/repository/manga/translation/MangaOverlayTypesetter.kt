@@ -35,14 +35,14 @@ internal object MangaOverlayTypesetter {
         return solve(textPaint(), MangaShapeTextLayout.normalize(text), vertical, width, height, null, font, font).accepted
     }
 
-    fun draw(bitmap: Bitmap, region: MangaTranslatedRegion, sourceSize: Float, scale: Float, patch: Boolean, background: Int, protectedRects: List<Rect> = emptyList()) {
+    fun draw(bitmap: Bitmap, region: MangaTranslatedRegion, sourceSize: Float, scale: Float, patch: Boolean, background: Int, protectedRects: List<Rect> = emptyList(), horizontal: Boolean = false) {
         val area = region.layoutBox.layoutPixels(bitmap.width, bitmap.height)
         val mask = region.bubbleShape?.let { MangaContainerGeometry.raster(it, bitmap.width, bitmap.height, area) }
         val paint = textPaint()
         val text = MangaShapeTextLayout.normalize(region.translation)
         val range = requireNotNull(measureTranslationGlyphRange(paint, text, sourceSize * scale, constrainToBounds = true,
             measuredInk = region.fontMeasurement != null))
-        val vertical = MangaTextTypesetter.vertical(text, region.vertical)
+        val vertical = MangaTextTypesetter.vertical(text, region.vertical, horizontal)
         val primary = solve(paint, text, vertical, area.width(), area.height(), mask, range.minPx, range.targetPx, mangaSourceColumnCount(region))
         // Source ink size is uncertain for coarse AI boxes. Keep the normal overlay range as
         // first choice, then fit the complete text below 35%, with the legacy 8px safety floor.

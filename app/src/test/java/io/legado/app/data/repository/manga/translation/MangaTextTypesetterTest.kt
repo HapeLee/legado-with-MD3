@@ -52,6 +52,12 @@ class MangaTextTypesetterTest {
         assertFalse(MangaTextTypesetter.vertical("你好", false))
     }
 
+    @Test fun `horizontal override disables vertical lettering for CJK source text`() {
+        assertTrue(MangaTextTypesetter.vertical("你好", true))
+        assertFalse(MangaTextTypesetter.vertical("你好", true, forceHorizontal = true))
+        assertFalse(MangaTextTypesetter.vertical("你好", false, forceHorizontal = true))
+    }
+
     @Test fun `vertical glyph ink and outlines stay clear of all layout edges`() {
         val bitmap = Bitmap.createBitmap(500, 220, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
         val area = Rect(20, 20, 480, 200)

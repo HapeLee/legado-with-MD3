@@ -19,6 +19,7 @@ class MangaSettingsRelevanceTest {
         assertTrue(relevance.isActive(MangaSettingField.INPAINT_ENGINE))
         assertTrue(relevance.isActive(MangaSettingField.BUBBLE_SOURCE))
         assertTrue(relevance.isActive(MangaSettingField.FONT_SCALE))
+        assertTrue(relevance.isActive(MangaSettingField.HORIZONTAL_TEXT))
         assertTrue(relevance.isActive(MangaSettingField.GEOMETRY_DIAGNOSTICS))
         // 本地排版不经过图片模型。
         assertEquals(MangaSettingReason.LOCAL_COMPOSITION, relevance.ignored[MangaSettingField.IMAGE_MODEL])
@@ -30,17 +31,20 @@ class MangaSettingsRelevanceTest {
         assertEquals(MangaSettingReason.SOURCE_TEXT_KEPT, relevance.ignored[MangaSettingField.INPAINT_ENGINE])
         assertTrue(relevance.isActive(MangaSettingField.BUBBLE_SOURCE))
         assertTrue(relevance.isActive(MangaSettingField.FONT_SCALE))
+        assertTrue(relevance.isActive(MangaSettingField.HORIZONTAL_TEXT))
     }
 
     @Test fun `ai repair still typesets locally but never erases locally`() {
         val relevance = smart { it.copy(composition = MangaComposition.AI_REPAIR) }
         assertEquals(MangaSettingReason.AI_IMAGE_OWNS_COMPOSITION, relevance.ignored[MangaSettingField.INPAINT_ENGINE])
         assertTrue(relevance.isActive(MangaSettingField.FONT_SCALE))
+        assertTrue(relevance.isActive(MangaSettingField.HORIZONTAL_TEXT))
     }
 
     @Test fun `ai region hands both erase and fit to the model`() {
         val relevance = smart { it.copy(composition = MangaComposition.AI_REGION) }
         assertEquals(MangaSettingReason.AI_IMAGE_OWNS_COMPOSITION, relevance.ignored[MangaSettingField.FONT_SCALE])
+        assertEquals(MangaSettingReason.AI_IMAGE_OWNS_COMPOSITION, relevance.ignored[MangaSettingField.HORIZONTAL_TEXT])
         assertTrue(relevance.isActive(MangaSettingField.IMAGE_MODEL))
     }
 
@@ -50,7 +54,7 @@ class MangaSettingsRelevanceTest {
             MangaSettingField.LOCATOR, MangaSettingField.TEXT_ENGINE, MangaSettingField.TEXT_MODEL,
             MangaSettingField.REASONING_LEVEL, MangaSettingField.INPAINT_ENGINE,
             MangaSettingField.BUBBLE_SOURCE, MangaSettingField.FONT_SCALE,
-            MangaSettingField.GEOMETRY_DIAGNOSTICS,
+            MangaSettingField.HORIZONTAL_TEXT, MangaSettingField.GEOMETRY_DIAGNOSTICS,
         ).forEach { assertEquals(it.name, MangaSettingReason.PAGE_EDIT_OWNS_PAGE, relevance.ignored[it]) }
         assertTrue(relevance.isActive(MangaSettingField.IMAGE_MODEL))
         assertTrue(relevance.isActive(MangaSettingField.IMAGE_EDIT_PATH))

@@ -20,7 +20,7 @@ enum class MangaSettingField {
     OCR_MODEL, LOCAL_OCR_ENGINE, CLOUD_OCR, OCR_OPTIONS,
     TEXT_ENGINE, TEXT_MODEL, REASONING_LEVEL, RETRY_COUNT,
     INPAINT_ENGINE, BUBBLE_SOURCE, IMAGE_MODEL, IMAGE_EDIT_PATH,
-    FONT_SCALE, GEOMETRY_DIAGNOSTICS,
+    FONT_SCALE, HORIZONTAL_TEXT, GEOMETRY_DIAGNOSTICS,
 }
 
 /** Why a stored value currently has no effect, or cannot be honored by this product. */
@@ -102,7 +102,7 @@ data class MangaSettingsRelevance(
                         MangaSettingField.CLOUD_OCR, MangaSettingField.OCR_OPTIONS, MangaSettingField.TEXT_ENGINE,
                         MangaSettingField.TEXT_MODEL, MangaSettingField.REASONING_LEVEL,
                         MangaSettingField.INPAINT_ENGINE, MangaSettingField.BUBBLE_SOURCE,
-                        MangaSettingField.FONT_SCALE, MangaSettingField.GEOMETRY_DIAGNOSTICS,
+                        MangaSettingField.FONT_SCALE, MangaSettingField.HORIZONTAL_TEXT, MangaSettingField.GEOMETRY_DIAGNOSTICS,
                     ),
                     MangaSettingReason.PAGE_EDIT_OWNS_PAGE,
                 )
@@ -172,7 +172,7 @@ data class MangaSettingsRelevance(
                     is MangaTranslationPipeline.Composition.AiImage -> {
                         ignore(listOf(MangaSettingField.INPAINT_ENGINE), MangaSettingReason.AI_IMAGE_OWNS_COMPOSITION)
                         if (composition.mode != MangaComposition.AI_REPAIR) ignore(
-                            listOf(MangaSettingField.FONT_SCALE), MangaSettingReason.AI_IMAGE_OWNS_COMPOSITION,
+                            listOf(MangaSettingField.FONT_SCALE, MangaSettingField.HORIZONTAL_TEXT), MangaSettingReason.AI_IMAGE_OWNS_COMPOSITION,
                         )
                     }
                 }

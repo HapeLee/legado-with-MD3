@@ -34,9 +34,11 @@ internal object MangaPageComposer {
      * 本地几何算法版本：输出语义变化必须加一，旧 plan 会因此重算。
      * - 11：AI 排版不再扩框（core 无气泡几何时扩框会把居中基准挪走）；
      * - 12：`DEVICE` 不再采信识别结果的容器框，旧几何可能是模型框算出来的；
-     * - 13：AI 排版也生成气泡遮罩，擦除范围从此受气泡约束（此前有 typesetting 反而没有遮罩）。
+     * - 13：AI 排版也生成气泡遮罩，擦除范围从此受气泡约束（此前有 typesetting 反而没有遮罩）；
+     * - 14：新增「译文横排」开关，目标排版方向参与本地几何，方向改变时旧几何必须重算。
+     * - 15：横排覆盖 AI 排版时按本地几何重算可写区域，不再沿用 AI 竖排 layoutBox。
      */
-    const val GEOMETRY_VERSION = 13
+    const val GEOMETRY_VERSION = 15
 
     /**
      * [bubbleSource] 决定气泡证据的采信范围，各来源的差异就在这一步：
@@ -45,7 +47,8 @@ internal object MangaPageComposer {
      * - [MangaBubbleSource.AI] 只用模型容器框（端侧检测框为空，`attach` 自然只看到 AI 框）。
      */
     fun prepare(bitmap: Bitmap, input: MangaTranslationPlan, containers: List<MangaBubbleDetection> = emptyList(),
-        fontScale: Float = 1f, bubbleSource: MangaBubbleSource = MangaBubbleSource.DEVICE): MangaTranslationPlan {
+        fontScale: Float = 1f, bubbleSource: MangaBubbleSource = MangaBubbleSource.DEVICE,
+        horizontal: Boolean = false): MangaTranslationPlan {
         val outline = bubbleSource == MangaBubbleSource.OUTLINE
         val plan = input.copy(regions = input.regions.map { region ->
             if (!region.vertical || region.sourceColumnCount != null) region else
@@ -55,17 +58,26 @@ internal object MangaPageComposer {
             // AI 已给出排版坐标：本地不再推 layoutBox，但仍要把气泡框变成擦除遮罩，
             // 否则"有 typesetting"反而比"没有"擦得更宽。
             val shaped = MangaContainerGeometry.attach(bitmap,
-                if (outline) outlineBubbleShapes(bitmap, plan) else plan,
+                if (outline) outlineBubbleShapes(bitmap, plan, horizontal) else plan,
                 if (outline) emptyList() else containers,
                 acceptAiContainers = bubbleSource != MangaBubbleSource.DEVICE)
+            if (horizontal) {
+                // 横排强制覆盖时 AI 的竖排 typesetting/layoutBox 不再适用：保留正文与擦除锚点，
+                // 按本地横排几何重算可写区域，避免横排译文继续塞进窄高的竖排版框。
+                val rebased = shaped.copy(regions = shaped.regions.map { region ->
+                    region.copy(typesetting = null, layoutBox = region.bubbleShape?.bounds ?: region.textBox)
+                })
+                return constrainMangaAiSafety(bitmap, planLayout(bitmap, anchor(bitmap, rebased), fontScale, horizontal = true))
+                    .copy(localGeometryVersion = GEOMETRY_VERSION, geometrySource = bubbleSource.name, horizontalText = true).validate()
+            }
             // attach 会顺手把 layoutBox 改写成气泡 bounds；AI 排版的坐标优先。
             val authored = shaped.copy(regions = shaped.regions.mapIndexed { index, region ->
                 region.copy(layoutBox = plan.regions[index].layoutBox)
             })
             return separateLayouts(bitmap, authored)
-                .copy(localGeometryVersion = GEOMETRY_VERSION, geometrySource = bubbleSource.name).validate()
+                .copy(localGeometryVersion = GEOMETRY_VERSION, geometrySource = bubbleSource.name, horizontalText = false).validate()
         }
-        if (plan.localGeometryVersion >= GEOMETRY_VERSION) return plan
+        if (plan.localGeometryVersion >= GEOMETRY_VERSION && plan.horizontalText == horizontal) return plan
         // Re-estimate old baselines from the original pixels, including caches inflated in previews.
         val unmeasured = plan.copy(regions = plan.regions.map { it.copy(sourceFontSize = it.fontMeasurement?.glyphHeight, bubbleShape = null) })
         // 「本地轮廓推断」只认像素证据：模型容器框与端侧气泡框都不参与，其余来源的输入保持原样。
@@ -73,11 +85,11 @@ internal object MangaPageComposer {
             region.aiGeometry?.let { geometry -> region.copy(aiGeometry = geometry.copy(containerId = null, containerBox = null)) } ?: region
         })
         val refined = MangaContainerGeometry.attach(bitmap,
-            refineMangaLettering(bitmap, recoverMangaBubbles(bitmap, pixelOnly, withShapes = outline)),
+            refineMangaLettering(bitmap, recoverMangaBubbles(bitmap, pixelOnly, withShapes = outline, horizontal = horizontal)),
             if (outline) emptyList() else containers,
             acceptAiContainers = bubbleSource != MangaBubbleSource.DEVICE)
-        return constrainMangaAiSafety(bitmap, planLayout(bitmap, anchor(bitmap, refined), fontScale))
-            .copy(localGeometryVersion = GEOMETRY_VERSION, geometrySource = bubbleSource.name).validate()
+        return constrainMangaAiSafety(bitmap, planLayout(bitmap, anchor(bitmap, refined), fontScale, horizontal))
+            .copy(localGeometryVersion = GEOMETRY_VERSION, geometrySource = bubbleSource.name, horizontalText = horizontal).validate()
     }
 
     /** Persist a source-size estimate before erasing; never infer it from a repaired background. */
@@ -90,7 +102,7 @@ internal object MangaPageComposer {
      * [fontScale] is the user's target text size multiplier: the writable area must grow with it,
      * otherwise a 150%+ request can only shrink back to the source size or fail outright.
      */
-    fun planLayout(bitmap: Bitmap, plan: MangaTranslationPlan, fontScale: Float = 1f): MangaTranslationPlan {
+    fun planLayout(bitmap: Bitmap, plan: MangaTranslationPlan, fontScale: Float = 1f, horizontal: Boolean = false): MangaTranslationPlan {
         val stripPixels = IntArray(max(bitmap.width, bitmap.height))
         val reserved = plan.regions.map { region ->
             region.layoutBox.layoutPixels(bitmap.width, bitmap.height).apply { union(region.textBox.pixels(bitmap.width, bitmap.height)) }
@@ -99,13 +111,13 @@ internal object MangaPageComposer {
             val masks = region.eraseBoxes.map { it.pixels(bitmap.width, bitmap.height) }
             val source = Rect(masks.first()).apply { masks.drop(1).forEach(::union) }
             val area = region.layoutBox.layoutPixels(bitmap.width, bitmap.height)
-            val vertical = MangaTextTypesetter.vertical(region.translation, region.vertical)
+            val vertical = MangaTextTypesetter.vertical(region.translation, region.vertical, horizontal)
             val font = (region.sourceFontSize?.let { it * bitmap.height / 1000 } ?: sourceSize(bitmap, region)) * fontScale
             fun fits() = MangaOverlayTypesetter.fitsAtSize(region.translation, vertical, area.width(), area.height(), font)
             // A short translation does not need extra blank space. Keep relocated legacy anchors.
             // AI 排版自带字号收敛（MangaAiTypesetter 会缩到装得下），扩框只会把居中基准挪走；
             // 没有气泡几何的产物（core）一旦扩框就会整体偏移，所以这里必须原样返回。
-            if (region.bubbleShape != null || region.typesetting != null || fits() ||
+            if (region.bubbleShape != null || (region.typesetting != null && !horizontal) || fits() ||
                 region.layoutBox != region.textBox && !area.contains(source)) return@mapIndexed region
             val bg = background(bitmap, source)
             val baseMargin = min(font * 0.8f, min(bitmap.width, bitmap.height) * 0.08f).roundToInt().coerceIn(2, 48)
@@ -149,7 +161,7 @@ internal object MangaPageComposer {
                 if (area.bottom == previous.bottom) region.layoutBox.bottom else area.bottom * 1000f / bitmap.height,
             ))
         })
-        return separateLayouts(bitmap, positioned)
+        return separateLayouts(bitmap, positioned).copy(horizontalText = horizontal)
     }
 
     fun hasLayoutOverlap(plan: MangaTranslationPlan): Boolean = plan.regions.indices.any { i ->
@@ -331,15 +343,17 @@ internal object MangaPageComposer {
         bitmap.setPixels(output, 0, width, 0, 0, width, height)
     }
 
-    fun draw(bitmap: Bitmap, plan: MangaTranslationPlan, patch: Boolean, fontScale: Float, protectedRects: List<Rect> = emptyList()) {
+    fun draw(bitmap: Bitmap, plan: MangaTranslationPlan, patch: Boolean, fontScale: Float, protectedRects: List<Rect> = emptyList(), horizontal: Boolean = false) {
         plan.regions.forEach { region ->
-            if (region.typesetting != null) {
+            // 「译文横排」开启时，AI 排版的竖排坐标同样按横排重新排：改走本地排版器，
+            // 仍使用 AI 给的 layoutBox / 气泡遮罩，只是不再沿用模型写的竖排行。
+            if (region.typesetting != null && !horizontal) {
                 MangaAiTypesetter.draw(bitmap, region, fontScale, patch, protectedRects)
                 return@forEach
             }
             val bg = background(bitmap, region.textBox.pixels(bitmap.width, bitmap.height))
             val originalSize = region.sourceFontSize?.let { it * bitmap.height / 1000 } ?: sourceSize(bitmap, region)
-            MangaOverlayTypesetter.draw(bitmap, region, originalSize, fontScale, patch, bg, protectedRects)
+            MangaOverlayTypesetter.draw(bitmap, region, originalSize, fontScale, patch, bg, protectedRects, horizontal)
         }
     }
     internal fun sourceSize(bitmap: Bitmap, region: MangaTranslatedRegion): Float {

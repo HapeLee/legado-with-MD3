@@ -50,6 +50,8 @@
     <string name="manga_translation_source">Source language</string>
     <string name="manga_translation_target">Target language</string>
     <string name="manga_translation_font_scale">Text size</string>
+    <string name="manga_translation_horizontal_text">Horizontal translated text</string>
+    <string name="manga_translation_horizontal_text_summary">Typeset translated text in horizontal rows even when the source is vertical; off keeps the source direction. Takes effect after re-typesetting or re-translating.</string>
     <string name="manga_translation_current">Translate current page</string>
     <string name="manga_translation_chapter">Translate chapter (%1$d pages)</string>
     <string name="manga_translation_retry_current">Translate current page again</string>

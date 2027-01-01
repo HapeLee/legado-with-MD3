@@ -291,6 +291,7 @@ internal fun MangaTranslationOptions(
                         MangaSettingField.IMAGE_MODEL,
                         MangaSettingField.IMAGE_EDIT_PATH,
                         MangaSettingField.FONT_SCALE,
+                        MangaSettingField.HORIZONTAL_TEXT,
                         MangaSettingField.GEOMETRY_DIAGNOSTICS,
                     )
                 ),
@@ -383,6 +384,14 @@ internal fun MangaTranslationOptions(
                 enabled = relevance.isActive(MangaSettingField.FONT_SCALE)
             ) { value ->
                 onIntent(MangaTranslationIntent.ChangeSettings { it.copy(fontScale = value.toFloat()) })
+            }
+            MangaOptionSwitch(
+                title = stringResource(R.string.manga_translation_horizontal_text),
+                checked = settings.horizontalText,
+                description = stringResource(R.string.manga_translation_horizontal_text_summary),
+                enabled = relevance.isActive(MangaSettingField.HORIZONTAL_TEXT)
+            ) { value ->
+                onIntent(MangaTranslationIntent.ChangeSettings { it.copy(horizontalText = value) })
             }
         }
         // 三段关系横跨所有分组，不归属某一组；整页重绘没有识别与翻译，不显示。
@@ -486,6 +495,7 @@ internal fun mangaSettingFieldName(field: MangaSettingField): String = when (fie
     MangaSettingField.IMAGE_MODEL -> stringResource(R.string.manga_translation_image_model)
     MangaSettingField.IMAGE_EDIT_PATH -> stringResource(R.string.manga_translation_edit_path)
     MangaSettingField.FONT_SCALE -> stringResource(R.string.manga_translation_font_scale)
+    MangaSettingField.HORIZONTAL_TEXT -> stringResource(R.string.manga_translation_horizontal_text)
     MangaSettingField.GEOMETRY_DIAGNOSTICS -> stringResource(R.string.manga_ai_geometry_diagnostics)
 }
 
