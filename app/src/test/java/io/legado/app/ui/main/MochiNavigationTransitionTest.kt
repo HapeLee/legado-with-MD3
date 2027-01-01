@@ -128,6 +128,15 @@ class MochiNavigationTransitionTest {
                 compose.waitForIdle()
             }
         }
+        fun settleTransition() {
+            // 仅在检查转场中间帧时手动推进时钟，最终画面等导航动画结束再核对。
+            compose.mainClock.autoAdvance = true
+            try {
+                compose.waitForIdle()
+            } finally {
+                compose.mainClock.autoAdvance = false
+            }
+        }
         fun event(progress: Float) = NavigationEvent(
             swipeEdge = NavigationEvent.EDGE_LEFT,
             progress = progress,
@@ -154,7 +163,7 @@ class MochiNavigationTransitionTest {
             abs(parentX + (initial.width - childX) * 0.25f) <= 2f,
         )
         assertTrue("Push dims the exposed parent", frame()[4, row].green in 0.8f..0.99f)
-        advance(48)
+        settleTransition()
         assertEquals(Color.Red, frame()[0, 0])
 
         compose.runOnIdle { input.backStarted(event(0f)) }
@@ -173,7 +182,7 @@ class MochiNavigationTransitionTest {
         advance(5)
         assertTrue(redStart(row) > firstEdge)
         compose.runOnIdle { input.backCancelled() }
-        advance(30)
+        settleTransition()
         assertEquals(listOf(first, second), stack.toList())
         assertEquals(Color.Red, frame()[0, 0])
 
@@ -182,22 +191,22 @@ class MochiNavigationTransitionTest {
         compose.runOnIdle { input.backProgressed(event(0.5f)) }
         advance(5)
         compose.runOnIdle { input.backCompleted() }
-        advance(36)
+        settleTransition()
         assertEquals(listOf(first), stack.toList())
         assertEquals(Color.Green, frame()[0, 0])
 
         compose.runOnIdle { stack.add(second) }
-        advance(48)
+        settleTransition()
         compose.runOnIdle { stack.removeLastOrNull() }
         advance(10)
         assertTrue(redStart(row) in 1 until initial.width)
-        advance(48)
+        settleTransition()
         assertEquals(Color.Green, frame()[0, 0])
 
         compose.runOnIdle { style.value = NavigationAnimationStyle.Scale }
         advance(3)
         compose.runOnIdle { stack.add(second) }
-        advance(48)
+        settleTransition()
         assertEquals(Color.Red, frame()[0, 0])
 
         compose.runOnIdle { input.backStarted(event(0f)) }
@@ -220,7 +229,7 @@ class MochiNavigationTransitionTest {
         val fade = frame()[initial.width / 2, row]
         assertTrue("Scale fades gradually in the final stretch: $fade", fade.red in 0.55f..0.98f && fade.green > 0.02f)
         compose.runOnIdle { input.backCancelled() }
-        advance(40)
+        settleTransition()
         assertEquals(listOf(first, second), stack.toList())
         assertEquals(Color.Red, frame()[0, 0])
 
@@ -229,7 +238,7 @@ class MochiNavigationTransitionTest {
         compose.runOnIdle { input.backProgressed(event(0.5f)) }
         advance(5)
         compose.runOnIdle { input.backCompleted() }
-        advance(50)
+        settleTransition()
         assertEquals(listOf(first), stack.toList())
         assertEquals(Color.Green, frame()[0, 0])
         compose.mainClock.autoAdvance = true
