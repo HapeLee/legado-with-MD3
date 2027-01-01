@@ -39,6 +39,7 @@ fun SetListPage(
     onDeleteSet: (String) -> Unit,
     onCreateSet: () -> Unit,
     onBrowseSources: () -> Unit,
+    onAddHtmlModule: () -> Unit,
 ) {
     var localSets by remember { mutableStateOf(sets.distinctBy { it.sourceUrl }) }
     val setsListState = rememberLazyListState()
@@ -120,6 +121,13 @@ fun SetListPage(
             SecondaryButton(
                 text = stringResource(R.string.homepage_browse_source_modules),
                 onClick = onBrowseSources,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        item(key = "add_custom_html") {
+            SecondaryButton(
+                text = stringResource(R.string.homepage_add_custom_html),
+                onClick = onAddHtmlModule,
                 modifier = Modifier.fillMaxWidth()
             )
         }

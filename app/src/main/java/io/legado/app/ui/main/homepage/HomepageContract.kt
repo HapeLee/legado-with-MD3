@@ -42,6 +42,7 @@ data class HomepageManageActions(
     val onToggleModule: (String, Boolean) -> Unit = { _, _ -> },
     val onJoinModule: (String, String?, ModuleDef) -> Unit = { _, _, _ -> },
     val onAddCustomModule: (String, String?, ModuleDef) -> Unit = { _, _, _ -> },
+    val onAddHtmlModule: (String?, ModuleDef) -> Unit = { _, _ -> },
     val onAddButtonGroupFromKinds: (String, String?, String, List<String>) -> Unit = { _, _, _, _ -> },
     val onAddRankingFromKinds: (String, String?, String, String, List<String>) -> Unit =
         { _, _, _, _, _ -> },
@@ -127,6 +128,10 @@ sealed interface ModuleLoadState {
     data class Rankings(
         val sources: ImmutableList<HomepageRankingSourceUi>
     ) : ModuleLoadState
+
+    /** 自定义 HTML 模板：文案直接存放在模块 args 中，无需书源网络请求 */
+    @Stable
+    data class Html(val html: String, val payloadJson: String = "{}") : ModuleLoadState
 
     @Stable
     data class Error(val message: String) : ModuleLoadState

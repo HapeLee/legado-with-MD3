@@ -7,9 +7,12 @@ import io.legado.app.base.BaseViewModel
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.data.entities.SearchBook
+import io.legado.app.data.repository.BookmarkRepository
+import io.legado.app.data.repository.ReadRecordRepository
 import io.legado.app.data.repository.BookSourceRepository
 import io.legado.app.data.repository.SearchRepository
 import io.legado.app.domain.gateway.HomepageModulesGateway
+import io.legado.app.domain.gateway.HomeDashboardGateway
 import io.legado.app.domain.gateway.HomepageSettingsGateway
 import io.legado.app.domain.model.BookShelfState
 import io.legado.app.domain.model.BookshelfConflict
@@ -32,7 +35,9 @@ import io.legado.app.utils.fromJsonArray
 import io.legado.app.utils.stackTraceStr
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -48,9 +53,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import splitties.init.appCtx
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 class HomepageViewModel(
@@ -64,7 +72,16 @@ class HomepageViewModel(
     private val resolveBookShelfStateUseCase: ResolveBookShelfStateUseCase,
     private val addToBookshelfUseCase: AddToBookshelfUseCase,
     private val resolveBookshelfConflictUseCase: ResolveBookshelfConflictUseCase,
+    private val homeDashboardGateway: HomeDashboardGateway,
+    private val readRecordRepository: ReadRecordRepository,
+    private val bookmarkRepository: BookmarkRepository,
 ) : BaseViewModel(application) {
+
+    private val htmlTemplatePayloadBuilder = HtmlTemplatePayloadBuilder(
+        homeDashboardGateway = homeDashboardGateway,
+        readRecordRepository = readRecordRepository,
+        bookmarkRepository = bookmarkRepository,
+    )
 
     private val _bookshelf = MutableStateFlow<Set<BookShelfKey>>(emptySet())
 
@@ -84,6 +101,7 @@ class HomepageViewModel(
 
         private fun parseModuleDefs(source: BookSource, json: String): List<ModuleDef> =
             GSON.fromJsonArray<ModuleDef>(json).getOrDefault(emptyList())
+                .filterNot { it.type == HomepageModuleType.CustomHtml.key }
                 .map { it.copy(sourceUrl = source.bookSourceUrl) }
 
         private fun jsonHash(json: String): String {
@@ -112,6 +130,15 @@ class HomepageViewModel(
     )
 
     private val loadJobs = ConcurrentHashMap<String, Job>()
+
+    /**
+     * HTML 模板 payload 与具体模块无关，但每个模块都各构建一次会重复执行
+     * 「全量阅读记录查询 + 12 张封面解码/JPG 编码 + base64」。
+     * 这里在 ViewModel 生命周期内共享一份，首页刷新时失效。
+     */
+    private val htmlPayloadLock = Mutex()
+    @Volatile
+    private var htmlPayloadCache: String? = null
     private val exploreSourcePartsFlow = bookSourceRepository.flowExploreSourceParts()
 
     // 1. 基础原始状态
@@ -463,8 +490,42 @@ class HomepageViewModel(
         if (parsedIds.isNotEmpty()) gateway.deleteStale(source.bookSourceUrl, parsedIds.toList())
     }
 
+    /**
+     * 多个 HTML 模块并发加载时只真正构建一次；构建失败不写缓存，下次加载重试。
+     */
+    private suspend fun sharedHtmlTemplatePayload(): String {
+        htmlPayloadCache?.let { return it }
+        return htmlPayloadLock.withLock {
+            htmlPayloadCache?.let { return@withLock it }
+            val built = try {
+                htmlTemplatePayloadBuilder.build()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "{}"
+            }
+            if (built != "{}") {
+                htmlPayloadCache = built
+            }
+            built
+        }
+    }
+
     private fun loadModule(module: ModuleItem) {
         loadJobs[module.id]?.cancel()
+        if (module.type == HomepageModuleType.CustomHtml.key) {
+            loadJobs[module.id] = viewModelScope.launch {
+                val html = module.args.orEmpty().takeIf { module.isUserCreated }.orEmpty()
+                val payloadJson = if (html.isNotBlank() && htmlReadingDataAllowed(module.layoutConfig)) {
+                    sharedHtmlTemplatePayload()
+                } else {
+                    "{}"
+                }
+                ensureActive()
+                _moduleContentStates.update { it + (module.id to ModuleLoadState.Html(html, payloadJson)) }
+            }
+            return
+        }
         val rankingKindTitles = module.rankingKindTitles()
         if (rankingKindTitles != null) {
             loadJobs[module.id] = viewModelScope.launch {
@@ -650,6 +711,7 @@ class HomepageViewModel(
             _isRefreshing.value = true
             loadJobs.values.forEach { it.cancel() }
             loadJobs.clear()
+            htmlPayloadCache = null
             uiState.value.modules.map { it.sourceUrl }.distinct().forEach { url ->
                 resolveBookSource(url)?.let { syncModulesFromSource(it) }
             }
@@ -709,7 +771,8 @@ class HomepageViewModel(
     }
 
     fun addCustomModule(sourceUrl: String, targetSetId: String?, def: ModuleDef) {
-        val key = def.key.ifBlank { def.title };
+        val key = if (def.type == HomepageModuleType.CustomHtml.key) UUID.randomUUID().toString()
+        else def.key.ifBlank { def.title }
         val setId = targetSetId ?: "src_$sourceUrl"
         if (isInfinite(def.type, def.layoutConfig)) {
             if (allModulesCache.value.any {
@@ -739,6 +802,40 @@ class HomepageViewModel(
         viewModelScope.launch {
             val source = bookSourceRepository.getBookSource(sourceUrl)
             if (source != null) ensureSetForSource(sourceUrl, source.bookSourceName)
+            gateway.upsertAll(listOf(module))
+            _pendingUserModules.update { list -> if (list.any { it.id == id }) list else list + module }
+            notifyConfigChanged()
+        }
+    }
+
+    /**
+     * 从「首页模块管理」直接添加自定义 HTML 模块。
+     * 未指定分组时自动创建/复用一个本地分组，不依赖任何书源。
+     */
+    fun addHtmlModule(targetSetId: String?, def: ModuleDef) {
+        val key = UUID.randomUUID().toString()
+        val sourceUrl = "local_html"
+        viewModelScope.launch {
+            val setId = targetSetId?.takeIf { it.isNotBlank() } ?: run {
+                val localSetId = "local_html"
+                if (gateway.getCustomSetById(localSetId) == null) {
+                    gateway.upsertCustomSet(
+                        CustomSetItem(
+                            id = localSetId,
+                            name = getApplication<Application>().getString(
+                                R.string.homepage_custom_html_set_name
+                            )
+                        )
+                    )
+                }
+                localSetId
+            }
+            val id = ModuleDef.globalIdOf(sourceUrl, key, setId)
+            val module = ModuleItem(
+                id = id, sourceUrl = sourceUrl, moduleKey = key, type = def.type, title = def.title,
+                args = def.args, layoutConfig = def.layoutConfig, url = def.url, isEnabled = true,
+                isUserCreated = true, customSetId = setId, syncedAt = System.currentTimeMillis()
+            )
             gateway.upsertAll(listOf(module))
             _pendingUserModules.update { list -> if (list.any { it.id == id }) list else list + module }
             notifyConfigChanged()
@@ -778,6 +875,14 @@ class HomepageViewModel(
                     )
                 )
             )
+            val htmlType = HomepageModuleType.CustomHtml.key
+            if ((existing.type == htmlType || def.type == htmlType) &&
+                (!existing.isUserCreated || existing.type != def.type || existing.args != def.args ||
+                    htmlReadingDataAllowed(existing.layoutConfig) != htmlReadingDataAllowed(def.layoutConfig))
+            ) {
+                loadJobs.remove(globalId)?.cancel()
+                _moduleContentStates.update { it - globalId }
+            }
             notifyConfigChanged()
         }
     }
