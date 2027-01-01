@@ -9,8 +9,6 @@ import io.legado.app.help.http.text
 import io.legado.app.model.analyzeRule.AnalyzeUrl
 import io.legado.app.model.analyzeRule.CustomUrl
 import io.legado.app.utils.NetworkUtils
-import io.legado.app.utils.findNS
-import io.legado.app.utils.findNSPrefix
 import io.legado.app.utils.printOnDebug
 import io.legado.app.utils.toRequestBody
 import kotlinx.coroutines.CancellationException
@@ -29,18 +27,23 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.intellij.lang.annotations.Language
 import org.jsoup.Jsoup
-import org.jsoup.parser.Parser
+import org.w3c.dom.Element
+import org.xml.sax.InputSource
+import org.xml.sax.SAXException
+import org.xml.sax.helpers.DefaultHandler
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.StringReader
 import java.net.MalformedURLException
 import java.net.URL
 import java.net.URLEncoder
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
+import javax.xml.parsers.DocumentBuilderFactory
 
 @Suppress("unused", "MemberVisibilityCanBePrivate")
 open class WebDav(
@@ -183,7 +186,7 @@ open class WebDav(
     @Throws(WebDavException::class)
     suspend fun getWebDavFile(): WebDavFile? {
         return propFindResponse(depth = 0)?.let {
-            parseBody(it).firstOrNull()
+            parseFiles(davResponseElements(it).take(1)).firstOrNull()
         }
     }
 
@@ -194,7 +197,7 @@ open class WebDav(
     @Throws(WebDavException::class)
     suspend fun listFiles(): List<WebDavFile> {
         propFindResponse()?.let { body ->
-            return parseBody(body).filter {
+            return parseFiles(davResponseElements(body)).filter {
                 it.path != path
             }
         }
@@ -234,22 +237,14 @@ open class WebDav(
     }
 
     /**
-     * 解析webDav返回的xml
+     * 按 WebDAV 响应中的实际路径和成功属性生成文件列表。
      */
-    private fun parseBody(s: String): List<WebDavFile> {
+    private fun parseFiles(responses: Sequence<Element>): List<WebDavFile> {
         val list = ArrayList<WebDavFile>()
-        val document = kotlin.runCatching {
-            Jsoup.parse(s, Parser.xmlParser())
-        }.getOrElse {
-            Jsoup.parse(s)
-        }
-        val ns = document.findNSPrefix("DAV:")
-        val elements = document.findNS("response", ns)
         val urlStr = httpUrl ?: return list
         val baseUrl = NetworkUtils.getBaseUrl(urlStr)
-        for (element in elements) {
-            //依然是优化支持 caddy 自建的 WebDav ，其目录后缀都为“/”, 所以删除“/”的判定，不然无法获取该目录项
-            val href = element.findNS("href", ns)[0].text()
+        for (entry in responses.mapNotNull { it.toDavResponse() }) {
+            val href = entry.href
             val hrefDecode = decodeForPath(href)
             val fileName = hrefDecode.removeSuffix("/").substringAfterLast("/")
             val webDavFile: WebDav
@@ -257,27 +252,14 @@ open class WebDav(
                 val urlName = hrefDecode.ifEmpty {
                     url.file.replace("/", "")
                 }
-                val displayName = element
-                    .findNS("displayname", ns)
-                    .firstOrNull()?.text()?.takeIf { it.isNotEmpty() }
-                    ?.let { decodeForPath(it) } ?: fileName
-                val contentType = element
-                    .findNS("getcontenttype", ns)
-                    .firstOrNull()?.text().orEmpty()
-                val resourceType = element
-                    .findNS("resourcetype", ns)
-                    .firstOrNull()?.html()?.trim().orEmpty()
-                val size = kotlin.runCatching {
-                    element.findNS("getcontentlength", ns)
-                        .firstOrNull()?.text()?.toLong() ?: 0
-                }.getOrDefault(0)
-                val lastModify: Long = kotlin.runCatching {
-                    element.findNS("getlastmodified", ns)
-                        .firstOrNull()?.text()?.let {
-                            ZonedDateTime.parse(it, dateTimeFormatter)
-                                .toInstant().toEpochMilli()
-                        }
-                }.getOrNull() ?: 0
+                val displayName = entry.property("displayname")?.let { decodeForPath(it) } ?: fileName
+                val contentType = entry.property("getcontenttype").orEmpty()
+                val resourceType = if (entry.isCollection) "collection" else ""
+                val size = entry.property("getcontentlength")?.toLongOrNull() ?: 0L
+                val lastModify = entry.property("getlastmodified")?.let {
+                    runCatching { ZonedDateTime.parse(it, dateTimeFormatter).toInstant().toEpochMilli() }
+                        .getOrNull()
+                } ?: 0L
                 var fullURL = NetworkUtils.getAbsoluteURL(baseUrl, hrefDecode)
                 if (WebDavFile.isDir(contentType, resourceType) && !fullURL.endsWith("/")) {
                     fullURL += "/"
@@ -349,8 +331,16 @@ open class WebDav(
                 "${response.code}:${response.message}".trimEnd(':', ' '),
             )
         }
-        if (!isWebDavCollection(response.body.string())) {
-            throw WebDavException("未收到有效的 WebDAV 目录响应")
+        val xml = response.body.string()
+        if (!isWebDavCollection(xml)) {
+            // 日志仅保留状态码和原因，避免泄露响应中的账户或文件信息。
+            val reason = when {
+                xml.isBlank() -> "响应为空"
+                response.body.contentType()?.subtype == "html" ||
+                    xml.trimStart().startsWith("<html", ignoreCase = true) -> "返回了 HTML 页面"
+                else -> "未识别到有效的 DAV 目录属性"
+            }
+            throw WebDavException("未收到有效的 WebDAV 目录响应（HTTP ${response.code}，$reason）")
         }
         true
     }
@@ -629,19 +619,60 @@ open class WebDav(
 
 }
 
-/** 兼容默认命名空间和带前缀的 DAV 响应，排除登录页和仅包含失败属性的多状态响应。 */
-internal fun isWebDavCollection(xml: String): Boolean {
-    val root = Jsoup.parse(xml, Parser.xmlParser()).children().first() ?: return false
-    if (root.tagName().substringAfter(':') != "multistatus") return false
-    val prefix = root.tagName().removeSuffix("multistatus")
-    val xmlns = if (prefix.isEmpty()) "xmlns" else "xmlns:" + prefix.removeSuffix(":")
-    if (root.attr(xmlns) != "DAV:") return false
-    val response = root.getElementsByTag(prefix + "response").first() ?: return false
-    if (response.getElementsByTag(prefix + "href").text().isBlank()) return false
-    return response.getElementsByTag(prefix + "propstat").any { propstat ->
-        val status = propstat.getElementsByTag(prefix + "status").text()
-        val type = propstat.getElementsByTag(prefix + "resourcetype").first()
-        status.split(' ').getOrNull(1) == "200" &&
-            type?.getElementsByTag(prefix + "collection")?.isNotEmpty() == true
+private const val DAV_NAMESPACE = "DAV:"
+private val okStatus = Regex("""HTTP/\d+(?:\.\d+)?\s+200(?:\s.*)?""")
+
+/** 由 XML 解析器按每个节点的实际作用域解析前缀，避免默认命名空间或局部重绑造成误判。 */
+private fun Element.davChildren(name: String): Sequence<Element> =
+    generateSequence(firstChild) { it.nextSibling }
+        .filterIsInstance<Element>()
+        .filter { it.namespaceURI == DAV_NAMESPACE && it.localName == name }
+
+private class DavResponse(val href: String, private val props: List<Element>) {
+    fun property(name: String): String? = props.firstNotNullOfOrNull { prop ->
+        prop.davChildren(name).firstOrNull()?.textContent?.trim()?.takeIf { it.isNotEmpty() }
     }
+
+    val isCollection: Boolean
+        get() = props.any { prop ->
+            prop.davChildren("resourcetype").any { it.davChildren("collection").any() }
+        }
 }
+
+private fun davResponseElements(xml: String): Sequence<Element> {
+    // 响应来自远端，解析前排除 DTD，避免读取外部实体。
+    if (xml.isBlank() || "<!DOCTYPE" in xml) return emptySequence()
+    val root = try {
+        val parser = DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = true
+            isExpandEntityReferences = false
+        }.newDocumentBuilder()
+        parser.setEntityResolver { _, _ -> throw SAXException("WebDAV 响应不允许外部实体") }
+        parser.setErrorHandler(DefaultHandler())
+        parser.parse(InputSource(StringReader(xml.trimStart('\uFEFF')))).documentElement
+    } catch (_: SAXException) {
+        return emptySequence()
+    }
+    if (root == null || root.namespaceURI != DAV_NAMESPACE || root.localName != "multistatus") {
+        return emptySequence()
+    }
+    return root.davChildren("response")
+}
+
+private fun Element.toDavResponse(): DavResponse? {
+    val href = davChildren("href").firstOrNull()?.textContent?.trim()
+    if (href.isNullOrEmpty()) return null
+    // 同一资源可同时包含成功和失败的属性组，只读取成功组内的属性。
+    val props = davChildren("propstat")
+        .filter { group ->
+            val status = group.davChildren("status").firstOrNull()?.textContent?.trim()
+            status != null && okStatus.matches(status)
+        }
+        .flatMap { it.davChildren("prop") }
+        .toList()
+    return if (props.isEmpty()) null else DavResponse(href, props)
+}
+
+// Depth 为 0 时先选择目标响应，不能用后续子目录的成功状态代替目标目录的失败。
+internal fun isWebDavCollection(xml: String): Boolean =
+    davResponseElements(xml).firstOrNull()?.toDavResponse()?.isCollection == true

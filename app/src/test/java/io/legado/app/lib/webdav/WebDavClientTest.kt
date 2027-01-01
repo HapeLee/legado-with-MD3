@@ -129,6 +129,60 @@ class WebDavClientTest {
     }
 
     @Test
+    fun `混合命名空间列表按成功属性组解析并保留资源实际路径`() = runBlocking {
+        val body = """
+            <multistatus xmlns="DAV:" xmlns:d="DAV:">
+              <response><d:href>/dav/</d:href><propstat>
+                <prop><d:resourcetype><collection/></d:resourcetype></prop>
+                <status>HTTP/1.1 200 OK</status>
+              </propstat></response>
+              <r:response xmlns:r="DAV:">
+                <href>/dav/resource</href>
+                <propstat><prop><displayname>错误名称</displayname></prop>
+                  <d:status>HTTP/1.1 403 Forbidden</d:status></propstat>
+                <d:propstat><prop>
+                  <displayname>backup.zip</displayname>
+                  <d:getcontentlength>42</d:getcontentlength>
+                  <resourcetype><d:collection xmlns:d="urn:other"/></resourcetype>
+                </prop><status>HTTP/1.1 200 OK</status></d:propstat>
+              </r:response>
+              <response><href>/dav/books</href><propstat>
+                <prop><resourcetype><c:collection xmlns:c="DAV:"/></resourcetype></prop>
+                <status>HTTP/1.1 200 OK</status>
+              </propstat></response>
+            </multistatus>
+        """.trimIndent()
+        handlerRef.set { exchange -> respond(exchange, 207, body) }
+        val client = WebDav(baseUrl, auth)
+        assertTrue(client.check())
+        val entries = client.listFiles()
+        assertEquals(listOf("backup.zip", "books"), entries.map { it.displayName })
+        assertEquals("${baseUrl}resource", entries[0].path)
+        assertEquals(42L, entries[0].size)
+        assertFalse(entries[0].isDir)
+        assertTrue(entries[1].isDir)
+        assertEquals("${baseUrl}books/", entries[1].path)
+    }
+
+    @Test
+    fun `单项查询不借用子项的属性而目录列表保留可读子项`() = runBlocking {
+        val body = """
+            <multistatus xmlns="DAV:">
+              <response><href>/dav/</href><status>HTTP/1.1 403 Forbidden</status></response>
+              <response><href>/dav/books/</href><propstat>
+                <prop><resourcetype><collection/></resourcetype></prop>
+                <status>HTTP/1.1 200 OK</status>
+              </propstat></response>
+            </multistatus>
+        """.trimIndent()
+        handlerRef.set { exchange -> respond(exchange, 207, body) }
+        val client = WebDav(baseUrl, auth)
+        assertFalse(client.check())
+        assertNull(client.getWebDavFile())
+        assertEquals(listOf("books"), client.listFiles().map { it.displayName })
+    }
+
+    @Test
     fun `check and checkOrThrow reject login HTML and empty 200 responses`() = runBlocking {
         listOf("", "<html><body>Login</body></html>").forEach { body ->
             handlerRef.set { exchange -> respond(exchange, 200, body) }
@@ -137,8 +191,9 @@ class WebDavClientTest {
             try {
                 client.checkOrThrow()
                 fail("Expected WebDavException for non-DAV response")
-            } catch (_: WebDavException) {
-                // expected
+            } catch (e: WebDavException) {
+                val reason = if (body.isBlank()) "响应为空" else "返回了 HTML 页面"
+                assertEquals("未收到有效的 WebDAV 目录响应（HTTP 200，$reason）", e.message)
             }
         }
     }
