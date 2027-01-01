@@ -110,23 +110,29 @@ class AppWebDavConfigTest {
             """<D:multistatus xmlns:D="DAV:" xmlns:d="DAV:">""",
         ).replace("</d:multistatus>", "</D:multistatus>")
         assertTrue(isWebDavCollection(mixedPrefix))
+        assertTrue(isWebDavCollection(directoryResponse.replace("HTTP/1.1 200 OK", "HTTP/1.1  200 OK")))
     }
 
     @Test
-    fun `目录探测跳过非目录条目并兼容状态码空白`() {
-        val fileResponse = """
-            <d:response>
-              <d:href>/legado/a.txt</d:href>
-              <d:propstat>
-                <d:prop><d:resourcetype/></d:prop>
-                <d:status>HTTP/1.1 200 OK</d:status>
-              </d:propstat>
-            </d:response>
-        """.trimIndent()
-        val withSibling = directoryResponse
-            .replace("<d:response>", "$fileResponse\n<d:response>")
-            .replace("HTTP/1.1 200 OK", "HTTP/1.1  200 OK")
-        assertTrue(isWebDavCollection(withSibling))
+    fun `目录探测允许同一响应混用默认命名空间和多个局部前缀`() {
+        val mixed = directoryResponse
+            .replace("<d:response>", """<r:response xmlns:r="DAV:">""")
+            .replace("</d:response>", "</r:response>")
+            .replace("<d:href>", """<href xmlns="DAV:">""")
+            .replace("</d:href>", "</href>")
+            .replace("<d:collection/>", """<folder:collection xmlns:folder="DAV:"/>""")
+        assertTrue(isWebDavCollection(mixed))
+        assertTrue(isWebDavCollection(mixed.replace("200 OK", "200")))
+    }
+
+    @Test
+    fun `子元素改绑前缀或退出默认命名空间时拒绝同名属性`() {
+        val foreign = directoryResponse.replace("<d:collection/>", """<d:collection xmlns:d="urn:other"/>""")
+        assertFalse(isWebDavCollection(foreign))
+        val unprefixed = directoryResponse.replace("xmlns:d", "xmlns").replace("d:", "")
+        assertFalse(isWebDavCollection(unprefixed.replace("<collection/>", """<collection xmlns=""/>""")))
+        assertFalse(isWebDavCollection(directoryResponse.replace("<d:prop>", """<d:prop xmlns:d="urn:other">""")))
+        assertFalse(isWebDavCollection(directoryResponse.replace("d:href", "href")))
     }
 
     @Test
@@ -143,6 +149,19 @@ class AppWebDavConfigTest {
         assertFalse(isWebDavCollection(denied))
         val unrelated = "<d:propstat><d:prop/><d:status>HTTP/1.1 200 OK</d:status></d:propstat>"
         assertFalse(isWebDavCollection(denied.replace("</d:response>", unrelated + "</d:response>")))
+    }
+
+    @Test
+    fun `目录探测不能用后续子目录替代失败或无效的首项`() {
+        val child = directoryResponse.substringAfter("<d:response>").substringBefore("</d:response>")
+            .replace("/legado/", "/legado/books/")
+        for (invalid in listOf(
+            directoryResponse.replace("200 OK", "403 Forbidden"),
+            directoryResponse.replace("<d:href>/legado/</d:href>", ""),
+        )) {
+            val xml = invalid.replace("</d:multistatus>", "<d:response>$child</d:response></d:multistatus>")
+            assertFalse(isWebDavCollection(xml))
+        }
     }
 
     private val directoryResponse = """
