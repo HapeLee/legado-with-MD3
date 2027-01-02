@@ -36,6 +36,60 @@ class BookSourceImportParseTest {
     }
 
     @Test
+    fun `blank bookSourceUrl entry is skipped without rejecting valid sources`() {
+        // 复现 legado.aoaostar.com/sources/b778fe6b.json 第 2148 项空书源条目
+        val document = parse(
+            """[
+              {"bookSourceUrl":"https://a.example","bookSourceName":"A"},
+              {"bookSourceComment":"","bookSourceGroup":"搜索链接规则为空,天龙","bookSourceName":"","bookSourceType":0,"bookSourceUrl":"","customOrder":188,"enabled":true,"enabledCookieJar":false,"enabledExplore":false,"lastUpdateTime":0,"respondTime":0,"ruleBookInfo":{},"ruleContent":{"content":""},"ruleExplore":{},"ruleSearch":{},"ruleToc":{},"weight":0},
+              {"bookSourceUrl":"   ","bookSourceName":"Blank URL"},
+              {"bookSourceUrl":null,"bookSourceName":"Null URL"},
+              {"bookSourceUrl":"https://b.example","bookSourceName":"B"}
+            ]"""
+        ) as BookSourceImportDocument.Sources
+        assertEquals(
+            listOf("https://a.example", "https://b.example"),
+            document.sources.map { it.bookSourceUrl }
+        )
+    }
+
+    @Test
+    fun `non-object and malformed entries in array are skipped`() {
+        val document = parse(
+            """[
+              "not-an-object",
+              123,
+              {"bookSourceUrl":"https://broken.example","weight":"not-an-int"},
+              {"bookSourceUrl":"https://valid.example","bookSourceName":"Valid"}
+            ]"""
+        ) as BookSourceImportDocument.Sources
+        assertEquals(
+            listOf("https://valid.example"),
+            document.sources.map { it.bookSourceUrl }
+        )
+    }
+
+    @Test
+    fun `array containing only invalid entries yields empty list`() {
+        val document = parse(
+            """[
+              null,
+              {"bookSourceUrl":"","bookSourceName":""},
+              {"bookSourceUrl":"   "}
+            ]"""
+        ) as BookSourceImportDocument.Sources
+        assertEquals(emptyList<String>(), document.sources.map { it.bookSourceUrl })
+    }
+
+    @Test
+    fun `single source object with blank bookSourceUrl yields empty list`() {
+        val document = parse(
+            """{"bookSourceUrl":"","bookSourceName":""}"""
+        ) as BookSourceImportDocument.Sources
+        assertEquals(emptyList<String>(), document.sources.map { it.bookSourceUrl })
+    }
+
+    @Test
     fun `single source object is supported`() {
         val sources = parse(
             """{"bookSourceUrl":"https://a.example","bookSourceName":"A"}"""
