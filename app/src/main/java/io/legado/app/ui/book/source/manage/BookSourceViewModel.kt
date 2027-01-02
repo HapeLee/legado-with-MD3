@@ -542,7 +542,7 @@ class BookSourceViewModel(
             is BookSourceImportDocument.Sources -> document.sources
             is BookSourceImportDocument.RemoteUrls -> document.urls.flatMap { readRemoteSources(it) }
         }
-        require(sources.all { it.bookSourceUrl.isNotBlank() }) {
+        require(sources.isNotEmpty()) {
             application.getString(io.legado.app.R.string.book_source_invalid_source)
         }
         return sources
@@ -726,10 +726,18 @@ private fun readSourceArray(jsonReader: JsonReader): List<BookSource> {
     val sources = ArrayList<BookSource>()
     jsonReader.beginArray()
     while (jsonReader.hasNext()) {
-        // reader 版的 fromJson 只消费一个值，不校验其后的文档内容；
-        // 数组后面残留其他内容会被忽略，用于兼容手工拼接的导入文件。
-        val source: BookSource? = GSON.fromJson(jsonReader, BookSource::class.java)
-        if (source != null) sources.add(source)
+        // 逐个解析元素节点：仍保持流式读取（不建整棵数组树），同时避免单个无效元素
+        // 或字段类型不符导致 JsonReader 停在对象内部或直接中断整个数组。
+        val element = JsonParser.parseReader(jsonReader)
+        if (!element.isJsonObject) continue
+        val source: BookSource? = try {
+            GSON.fromJson(element, BookSource::class.java)
+        } catch (_: RuntimeException) {
+            null
+        }
+        if (source != null && source.hasValidUrl()) {
+            sources.add(source)
+        }
     }
     jsonReader.endArray()
     return sources
@@ -739,9 +747,9 @@ private fun readSourceObject(jsonReader: JsonReader): BookSourceImportDocument {
     val objectValue = JsonParser.parseReader(jsonReader).asJsonObject
     val sourceUrls = objectValue.get("sourceUrls")
     if (sourceUrls == null) {
-        return BookSourceImportDocument.Sources(
-            listOfNotNull(GSON.fromJson(objectValue, BookSource::class.java))
-        )
+        val source = GSON.fromJson(objectValue, BookSource::class.java)
+            ?.takeIf { it.hasValidUrl() }
+        return BookSourceImportDocument.Sources(listOfNotNull(source))
     }
     if (!sourceUrls.isJsonArray) throw BookSourceImportFormatException()
     return BookSourceImportDocument.RemoteUrls(
@@ -751,6 +759,10 @@ private fun readSourceObject(jsonReader: JsonReader): BookSourceImportDocument {
         }
     )
 }
+
+// Gson 反序列化可通过反射把 Kotlin 非空 String 字段写成 null，这里先按可空判断避免 NPE。
+private fun BookSource.hasValidUrl(): Boolean =
+    !(bookSourceUrl as String?).isNullOrBlank()
 
 internal fun reorderBookSources(
     stored: List<BookSourcePart>,
