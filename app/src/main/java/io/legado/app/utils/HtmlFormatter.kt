@@ -73,6 +73,39 @@ object HtmlFormatter {
     //只有符号没有文字的分隔行/占位行
     private val decorationLineRegex = "^[^\\p{L}\\p{N}]+$".toRegex()
 
+    // 命名/十进制/十六进制实体; 可带一层 amp; 前缀(书源双重转义 &amp;#10084;),
+    // 裸 &amp; 由第二分支处理。单趟扫描, 解码结果不再回扫, 不会连环解码。
+    private val entityRegex =
+        Regex("""&(?:amp;)?(#\d+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]{1,31});|&amp;""")
+
+    /**
+     * 解码正文里残留的 HTML 实体(#2837): 抓取层只解一层, 双重转义的书源、
+     * 本地 txt、在线 txt 副内容与旧缓存仍会把 &#10084; 原样显示。
+     * 解码成 < 或 > 的实体不解, 避免纯文本被拼成标签(img/usehtml 注入);
+     * 未知命名实体与非法码点原样保留。
+     */
+    fun decodeEntities(text: String): String {
+        if ('&' !in text) return text
+        return entityRegex.replace(text) { match ->
+            val body = match.groupValues[1]
+            val decoded = when {
+                body.isEmpty() -> "&"
+                body.startsWith("#x") || body.startsWith("#X") ->
+                    body.substring(2).toIntOrNull(16)?.let(::codePointToString)
+                body.startsWith("#") ->
+                    body.substring(1).toIntOrNull()?.let(::codePointToString)
+                else -> StringEscapeUtils.unescapeHtml4("&$body;")
+                    .takeIf { it != "&$body;" }
+            }
+            if (decoded == null || '<' in decoded || '>' in decoded) match.value else decoded
+        }
+    }
+
+    private fun codePointToString(codePoint: Int): String? {
+        if (codePoint <= 0 || codePoint > 0x10FFFF || codePoint in 0xD800..0xDFFF) return null
+        return String(Character.toChars(codePoint))
+    }
+
     fun format(html: String?, otherRegex: Regex = otherHtmlRegex): String =
         format(html, otherRegex, "　　")
 

@@ -20,6 +20,7 @@ import io.legado.app.domain.gateway.OtherSettingsGateway
 import io.legado.app.domain.gateway.ReadSettingsGateway
 import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.utils.ChineseUtils
+import io.legado.app.utils.HtmlFormatter
 import io.legado.app.utils.GSON
 import io.legado.app.utils.escapeRegex
 import io.legado.app.utils.fromJsonObject
@@ -373,6 +374,17 @@ class ContentProcessor private constructor(
                     it.kind != BookContentProcess.KIND_USER_HIGHLIGHT && it.kind != BookContentProcess.KIND_USER_UNDERLINE }
                 mContent = if (editInput != original && !edited) original else applyResult.text
                 effectiveContentProcesses = applyResult.effectiveProcesses
+            }
+            // HTML 实体统一在显示层解码(#2837): 放在净化规则之后, 已有规则仍可
+            // 匹配原始实体写法; 只解纯文本段, img 等标签与 <usehtml> 富文本不动
+            // (后者由 HtmlCompat 解码)。有呈现投影时语义层已解码且坐标锚定原文,
+            // 不再介入。解码成 < > 的实体在解码器内已拦截, 不会拼出新标签。
+            if (projection == null && '&' in mContent) {
+                mContent = MixedContentSegments.transform(
+                    mContent,
+                    plain = { MixedContentSegments.transformPlainText(it, HtmlFormatter::decodeEntities) },
+                    rich = { it },
+                )
             }
         }
         if (includeTitle) {

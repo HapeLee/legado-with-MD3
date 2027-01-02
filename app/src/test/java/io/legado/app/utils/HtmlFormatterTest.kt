@@ -72,6 +72,42 @@ class HtmlFormatterTest {
     }
 
     @Test
+    fun decodeEntities_decodesNumericHexAndNamed() {
+        // #2837: &#10084; 应显示为 ❤
+        assertEquals("她笑了❤", HtmlFormatter.decodeEntities("她笑了&#10084;"))
+        assertEquals("她笑了❤", HtmlFormatter.decodeEntities("她笑了&#x2764;"))
+        assertEquals("她笑了❤", HtmlFormatter.decodeEntities("她笑了&#X2764;"))
+        assertEquals("她笑了♥", HtmlFormatter.decodeEntities("她笑了&hearts;"))
+        assertEquals("版权©所有", HtmlFormatter.decodeEntities("版权&copy;所有"))
+        assertEquals("A&B", HtmlFormatter.decodeEntities("A&amp;B"))
+        assertEquals("😀", HtmlFormatter.decodeEntities("&#128512;"))
+    }
+
+    @Test
+    fun decodeEntities_decodesDoubleEscapedOnce() {
+        // 书源双重转义: &amp;#10084; 一趟解到 ❤, 不连环解码
+        assertEquals("她笑了❤", HtmlFormatter.decodeEntities("她笑了&amp;#10084;"))
+        assertEquals("她笑了♥", HtmlFormatter.decodeEntities("她笑了&amp;hearts;"))
+        assertEquals("A&B", HtmlFormatter.decodeEntities("A&amp;B"))
+    }
+
+    @Test
+    fun decodeEntities_keepsAngleBracketEntitiesAndInvalid() {
+        // 解成 < > 会让纯文本拼出标签, 保持原样
+        assertEquals("&lt;img&gt;", HtmlFormatter.decodeEntities("&lt;img&gt;"))
+        assertEquals("&#60;img&#62;", HtmlFormatter.decodeEntities("&#60;img&#62;"))
+        assertEquals("&amp;lt;", HtmlFormatter.decodeEntities("&amp;lt;"))
+        // 未知命名实体、非法码点、无分号与裸 & 原样保留
+        assertEquals("&foobar;", HtmlFormatter.decodeEntities("&foobar;"))
+        assertEquals("&#0;", HtmlFormatter.decodeEntities("&#0;"))
+        assertEquals("&#xD800;", HtmlFormatter.decodeEntities("&#xD800;"))
+        assertEquals("&#1114112;", HtmlFormatter.decodeEntities("&#1114112;"))
+        assertEquals("&#10084", HtmlFormatter.decodeEntities("&#10084"))
+        assertEquals("A&B", HtmlFormatter.decodeEntities("A&B"))
+        assertEquals("普通正文", HtmlFormatter.decodeEntities("普通正文"))
+    }
+
+    @Test
     fun formatDisplayText_keepsStrayAngleBracketsAsText() {
         assertEquals(
             "　　战力 1<2 且 3>2",
