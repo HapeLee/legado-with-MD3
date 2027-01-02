@@ -170,6 +170,15 @@ object AiProviderPresets {
             modelsUrl = "https://opencode.ai/zen/go/v1/models",
             modelName = "DeepSeek V4.1 Flash",
             modelId = "deepseek-v4-flash"
+        ),
+        AiProviderPreset(
+            id = "aiapi_network",
+            name = "AI API (aiapi.network)",
+            protocol = AiProtocol.OPENAI_CHAT_COMPLETIONS,
+            baseUrl = "https://api.aiapi.network/v1",
+            modelsUrl = "https://api.aiapi.network/v1/models",
+            modelName = "GLM 5.3 Flash",
+            modelId = "glm-5.3-flash"
         )
     )
 }
